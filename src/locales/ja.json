@@ -1354,6 +1354,7 @@
       "preview": "SQL プレビュー",
       "missingCount_other": "未入力 {{count}} 件",
       "required": "必須",
+      "invalid": "無効な値",
       "runWithParams": "実行",
       "valuePlaceholder": "値...",
       "clear": "パラメーターをクリア",

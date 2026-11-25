@@ -1367,6 +1367,7 @@
       "missingCount_many": "{{count}} faltando",
       "missingCount_other": "{{count}} faltando",
       "required": "Obrigatório",
+      "invalid": "Valor inválido",
       "runWithParams": "Executar",
       "valuePlaceholder": "Valor...",
       "clear": "Limpar parâmetros",

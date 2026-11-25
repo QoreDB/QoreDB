@@ -143,4 +143,24 @@ describe('dialect-aware parameters', () => {
     expect(formatQueryParameter({ value: '0', type: 'auto' })).toBe('0');
     expect(formatQueryParameter({ value: '007', type: 'number' })).toBe('007');
   });
+
+  it('ignores parameters inside PostgreSQL E-string literals with escaped quotes', () => {
+    const sql = "SELECT E'it\\'s :not_a_param', e'also \\':nope' FROM t WHERE id = :id";
+    expect(extractQueryParameters(sql, Driver.Postgres)).toEqual([':id']);
+  });
+
+  it('allows an explicit empty string in text mode while keeping auto mode required', () => {
+    expect(formatQueryParameter({ value: '', type: 'text' })).toBe("''");
+    expect(formatQueryParameter({ value: '', type: 'auto' })).toBeNull();
+    expect(
+      substituteQueryParameters('SELECT * FROM t WHERE note = :note', {
+        ':note': { value: '', type: 'text' },
+      })
+    ).toBe("SELECT * FROM t WHERE note = ''");
+    expect(
+      areAllQueryParametersFilled('SELECT * FROM t WHERE note = :note', {
+        ':note': { value: '', type: 'text' },
+      })
+    ).toBe(true);
+  });
 });

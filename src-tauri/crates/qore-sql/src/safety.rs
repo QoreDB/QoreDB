@@ -629,7 +629,7 @@ fn classify_set_expr_operation(expr: &SetExpr) -> SqlOperationKind {
     }
 }
 
-fn query_is_mutation(query: &Query) -> bool {
+pub fn query_is_mutation(query: &Query) -> bool {
     // A data-modifying CTE (`WITH x AS (UPDATE … RETURNING *) SELECT * FROM x`)
     // keeps a SELECT on the surface but mutates rows inside `query.with`. The
     // body alone classifies it as read-only, so inspect each CTE body too.

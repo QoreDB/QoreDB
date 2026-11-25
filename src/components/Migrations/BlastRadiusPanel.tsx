@@ -8,7 +8,7 @@ import {
   Loader2,
   ShieldAlert,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -24,6 +24,19 @@ const PREFLIGHT_CAPABLE_KINDS = new Set([
   'shrink_varchar',
 ]);
 const RENAME_KINDS = new Set(['rename_table', 'rename_column']);
+
+function assignUniqueKeys<T>(
+  items: T[],
+  baseKey: (item: T) => string
+): Array<{ item: T; key: string }> {
+  const seen = new Map<string, number>();
+  return items.map(item => {
+    const base = baseKey(item);
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    return { item, key: count === 1 ? base : `${base}#${count}` };
+  });
+}
 
 interface BlastRadiusPanelProps {
   sql: string;
@@ -41,10 +54,13 @@ export function BlastRadiusPanel({ sql, sessionId, database, driver }: BlastRadi
   const [error, setError] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [runningPreflight, setRunningPreflight] = useState(false);
+  const preflightRequestIdRef = useRef(0);
 
   const trimmedSql = sql.trim();
 
   useEffect(() => {
+    preflightRequestIdRef.current += 1;
+    setRunningPreflight(false);
     setError(null);
     if (!trimmedSql) {
       setAnalysis(null);
@@ -80,6 +96,7 @@ export function BlastRadiusPanel({ sql, sessionId, database, driver }: BlastRadi
 
   const handleRunPreflight = useCallback(async () => {
     if (!trimmedSql || !sessionId) return;
+    const requestId = ++preflightRequestIdRef.current;
     setRunningPreflight(true);
     try {
       const res = await analyzeMigrationBlastRadius({
@@ -89,12 +106,16 @@ export function BlastRadiusPanel({ sql, sessionId, database, driver }: BlastRadi
         sql: trimmedSql,
         runPreflight: true,
       });
+      if (preflightRequestIdRef.current !== requestId) return;
       setAnalysis({ sql: trimmedSql, report: res });
       setError(null);
     } catch (err) {
+      if (preflightRequestIdRef.current !== requestId) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setRunningPreflight(false);
+      if (preflightRequestIdRef.current === requestId) {
+        setRunningPreflight(false);
+      }
     }
   }, [trimmedSql, sessionId, database, driver]);
 
@@ -193,9 +214,13 @@ export function BlastRadiusPanel({ sql, sessionId, database, driver }: BlastRadi
             {t('migrations.blastRadius.hazardsSection')}
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {hazards.map(hazard => (
+            {assignUniqueKeys(
+              hazards,
+              hazard =>
+                `${hazard.kind}-${hazard.table}-${hazard.columns.join(',')}-${hazard.detail ?? ''}`
+            ).map(({ item: hazard, key }) => (
               <div
-                key={`${hazard.kind}-${hazard.table}-${hazard.columns.join(',')}-${hazard.detail ?? ''}`}
+                key={key}
                 className="flex items-center gap-1.5 rounded border border-border/80 bg-background px-2 py-1"
               >
                 <Badge
@@ -280,9 +305,12 @@ export function BlastRadiusPanel({ sql, sessionId, database, driver }: BlastRadi
             {t('migrations.blastRadius.preflightSection')}
           </div>
           <div className="space-y-1">
-            {preflightChecks.map(check => (
+            {assignUniqueKeys(
+              preflightChecks,
+              check => `${check.kind}-${check.table}-${check.columns.join(',')}`
+            ).map(({ item: check, key }) => (
               <div
-                key={`${check.kind}-${check.table}-${check.columns.join(',')}`}
+                key={key}
                 className="flex items-center justify-between gap-2 rounded border border-border/70 bg-background px-2 py-1"
               >
                 <span className="font-mono">

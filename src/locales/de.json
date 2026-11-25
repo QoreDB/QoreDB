@@ -1366,6 +1366,7 @@
       "missingCount_one": "{{count}} fehlt",
       "missingCount_other": "{{count}} fehlen",
       "required": "Erforderlich",
+      "invalid": "Ungültiger Wert",
       "runWithParams": "Ausführen",
       "valuePlaceholder": "Wert...",
       "clear": "Parameter zurücksetzen",

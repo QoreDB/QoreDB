@@ -1401,6 +1401,7 @@
       "missingCount_one": "{{count}} missing",
       "missingCount_other": "{{count}} missing",
       "required": "Required",
+      "invalid": "Invalid value",
       "runWithParams": "Run query",
       "valuePlaceholder": "Value...",
       "clear": "Clear parameters",

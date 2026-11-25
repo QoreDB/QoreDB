@@ -16,6 +16,7 @@ use tauri::State;
 use uuid::Uuid;
 
 const TOKEN_TTL_SECS: u64 = 60;
+const MAX_PENDING_TOKENS: usize = 256;
 
 /// Acknowledges a dangerous query or mutation (production confirmation,
 /// destructive statement) on one session.
@@ -67,6 +68,16 @@ impl ConfirmationTokenStore {
             .expect("confirmation token mutex poisoned");
         let now = Instant::now();
         map.retain(|_, e| e.expires_at > now);
+        while map.len() >= MAX_PENDING_TOKENS {
+            let Some(oldest_key) = map
+                .iter()
+                .min_by_key(|(_, entry)| entry.expires_at)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            map.remove(&oldest_key);
+        }
 
         let token = format!("ctok-{}", Uuid::new_v4());
         map.insert(
@@ -305,5 +316,17 @@ mod tests {
                 .consume_for_session(DANGEROUS_OPERATION_ACTION, "same-id", &token)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn pending_tokens_are_bounded() {
+        let store = ConfirmationTokenStore::new();
+        let mut last = String::new();
+        for _ in 0..(MAX_PENDING_TOKENS + 32) {
+            let (tok, _) = store.issue("clear_audit_log");
+            last = tok;
+        }
+        assert!(store.tokens.lock().unwrap().len() <= MAX_PENDING_TOKENS);
+        assert!(store.consume("clear_audit_log", &last).is_ok());
     }
 }

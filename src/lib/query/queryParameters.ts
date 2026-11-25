@@ -28,12 +28,17 @@ const NUMBER_LITERAL_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const LEADING_ZERO_RE = /^[+-]?0\d/;
 const DATE_LITERAL_RE = /^\d{4}-\d{2}-\d{2}(?:[T ][\d:.+\-Z]+)?$/;
 
-const DOLLAR_TAG_RE = /^\$([a-zA-Z_][a-zA-Z0-9_]*)?\$/;
-const BRACED_PARAM_RE = /^\{\{(\w+)\}\}/;
-const POSITIONAL_PARAM_RE = /^\$(\d+)(?![a-zA-Z0-9_.])/;
-const DOLLAR_NAME_PARAM_RE = /^\$([a-zA-Z_][a-zA-Z0-9_]*)(\.\w+)?/;
-const COLON_PARAM_RE = /^:([a-zA-Z_][a-zA-Z0-9_]*)/;
-const AT_PARAM_RE = /^@([a-zA-Z_][a-zA-Z0-9_]*)/;
+const DOLLAR_TAG_RE = /\$([a-zA-Z_][a-zA-Z0-9_]*)?\$/y;
+const BRACED_PARAM_RE = /\{\{(\w+)\}\}/y;
+const POSITIONAL_PARAM_RE = /\$(\d+)(?![a-zA-Z0-9_.])/y;
+const DOLLAR_NAME_PARAM_RE = /\$([a-zA-Z_][a-zA-Z0-9_]*)(\.\w+)?/y;
+const COLON_PARAM_RE = /:([a-zA-Z_][a-zA-Z0-9_]*)/y;
+const AT_PARAM_RE = /@([a-zA-Z_][a-zA-Z0-9_]*)/y;
+
+function execAt(re: RegExp, sql: string, index: number): RegExpExecArray | null {
+  re.lastIndex = index;
+  return re.exec(sql);
+}
 
 function isIdentChar(ch: string | undefined): boolean {
   return ch !== undefined && /[a-zA-Z0-9_]/.test(ch);
@@ -76,7 +81,7 @@ export function formatQueryParameter(
       return DATE_LITERAL_RE.test(trimmed) ? sqlQuote(trimmed, driver) : null;
     }
     case 'text':
-      return param.value.length > 0 ? sqlQuote(param.value, driver) : null;
+      return sqlQuote(param.value, driver);
     default:
       return null;
   }
@@ -92,11 +97,15 @@ function scanQueryParameters(sql: string, driver?: Driver | string): ParameterMa
   while (i < len) {
     const ch = sql[i];
 
-    // Single-quoted string literal (handles '' escapes)
-    if (ch === "'") {
-      i++;
+    const prev = i > 0 ? sql[i - 1] : undefined;
+
+    // Single-quoted string literal (handles '' escapes, plus \' in MySQL-family or PG E'...')
+    const isPgEscapeString = (ch === 'E' || ch === 'e') && sql[i + 1] === "'" && !isIdentChar(prev);
+    if (ch === "'" || isPgEscapeString) {
+      const allowBackslash = backslashEscapes || isPgEscapeString;
+      i += isPgEscapeString ? 2 : 1;
       while (i < len) {
-        if (backslashEscapes && sql[i] === '\\') {
+        if (allowBackslash && sql[i] === '\\') {
           i += 2;
           continue;
         }
@@ -172,12 +181,9 @@ function scanQueryParameters(sql: string, driver?: Driver | string): ParameterMa
       continue;
     }
 
-    const rest = sql.slice(i);
-    const prev = i > 0 ? sql[i - 1] : undefined;
-
     // {{name}}
     if (ch === '{' && sql[i + 1] === '{') {
-      const m = BRACED_PARAM_RE.exec(rest);
+      const m = execAt(BRACED_PARAM_RE, sql, i);
       if (m) {
         matches.push({ key: m[1], start: i, end: i + m[0].length });
         i += m[0].length;
@@ -187,7 +193,7 @@ function scanQueryParameters(sql: string, driver?: Driver | string): ParameterMa
 
     // Dollar-quoted strings ($tag$...$tag$ or $$...$$) and $1 / $name
     if (ch === '$') {
-      const tagMatch = DOLLAR_TAG_RE.exec(rest);
+      const tagMatch = execAt(DOLLAR_TAG_RE, sql, i);
       if (tagMatch) {
         const tag = tagMatch[0];
         const closeIdx = sql.indexOf(tag, i + tag.length);
@@ -196,14 +202,14 @@ function scanQueryParameters(sql: string, driver?: Driver | string): ParameterMa
       }
 
       if (!isIdentChar(prev)) {
-        const posMatch = POSITIONAL_PARAM_RE.exec(rest);
+        const posMatch = execAt(POSITIONAL_PARAM_RE, sql, i);
         if (posMatch) {
           matches.push({ key: posMatch[0], start: i, end: i + posMatch[0].length });
           i += posMatch[0].length;
           continue;
         }
 
-        const nameMatch = DOLLAR_NAME_PARAM_RE.exec(rest);
+        const nameMatch = execAt(DOLLAR_NAME_PARAM_RE, sql, i);
         if (nameMatch) {
           if (!nameMatch[2]) {
             matches.push({ key: nameMatch[1], start: i, end: i + nameMatch[0].length });
@@ -221,7 +227,7 @@ function scanQueryParameters(sql: string, driver?: Driver | string): ParameterMa
         continue;
       }
       if (!isIdentChar(prev)) {
-        const colonMatch = COLON_PARAM_RE.exec(rest);
+        const colonMatch = execAt(COLON_PARAM_RE, sql, i);
         if (colonMatch) {
           matches.push({ key: colonMatch[0], start: i, end: i + colonMatch[0].length });
           i += colonMatch[0].length;
@@ -237,7 +243,7 @@ function scanQueryParameters(sql: string, driver?: Driver | string): ParameterMa
         continue;
       }
       if (atParameters && !isIdentChar(prev)) {
-        const atMatch = AT_PARAM_RE.exec(rest);
+        const atMatch = execAt(AT_PARAM_RE, sql, i);
         if (atMatch) {
           matches.push({ key: atMatch[0], start: i, end: i + atMatch[0].length });
           i += atMatch[0].length;

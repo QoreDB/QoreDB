@@ -70,22 +70,30 @@ export function ChartCell({ cell, allCells, onChartConfigChange }: ChartCellProp
     return matches.length === 1 ? matches[0] : undefined;
   }, [allCells, config?.sourceLabel]);
 
-  const sourceTable =
-    sourceCell?.lastResult?.type === 'table' && sourceCell.lastResult.columns
-      ? { columns: sourceCell.lastResult.columns, rows: sourceCell.lastResult.rows ?? [] }
-      : null;
+  const sourceTable = useMemo(
+    () =>
+      sourceCell?.lastResult?.type === 'table' && sourceCell.lastResult.columns
+        ? { columns: sourceCell.lastResult.columns, rows: sourceCell.lastResult.rows ?? [] }
+        : null,
+    [sourceCell?.lastResult]
+  );
   const sourceReady = sourceCell?.executionState === 'success' && sourceTable !== null;
-  const availableColumns = sourceTable
-    ? sourceTable.columns.filter(c => !c.masked).map(c => c.name)
-    : [];
-  const numericColumns = sourceTable
-    ? numericColumnNames(sourceTable.columns, sourceTable.rows)
-    : [];
+  const availableColumns = useMemo(
+    () => (sourceTable ? sourceTable.columns.filter(c => !c.masked).map(c => c.name) : []),
+    [sourceTable]
+  );
+  const numericColumns = useMemo(
+    () => (sourceTable ? numericColumnNames(sourceTable.columns, sourceTable.rows) : []),
+    [sourceTable]
+  );
 
-  const data =
-    config?.xColumn && config.yColumns.length > 0 && sourceReady && sourceTable
-      ? buildChartPoints(sourceTable.columns, sourceTable.rows, config.xColumn, config.yColumns)
-      : [];
+  const data = useMemo(
+    () =>
+      config?.xColumn && config.yColumns.length > 0 && sourceReady && sourceTable
+        ? buildChartPoints(sourceTable.columns, sourceTable.rows, config.xColumn, config.yColumns)
+        : [],
+    [config?.xColumn, config?.yColumns, sourceReady, sourceTable]
+  );
 
   const activeConfig: ChartConfig = config ?? {
     sourceLabel: '',
@@ -315,9 +323,16 @@ function renderChart(config: ChartConfig, data: Record<string, unknown>[]) {
             outerRadius={90}
             label
           >
-            {data.map((_, i) => (
-              <RechartsCell key={i} fill={COLORS[i % COLORS.length]} />
-            ))}
+            {(() => {
+              const seen = new Map<string, number>();
+              return data.map((entry, i) => {
+                const rawLabel = String(entry[config.xColumn] ?? 'slice');
+                const count = (seen.get(rawLabel) ?? 0) + 1;
+                seen.set(rawLabel, count);
+                const sliceKey = count === 1 ? rawLabel : `${rawLabel}#${count}`;
+                return <RechartsCell key={sliceKey} fill={COLORS[i % COLORS.length]} />;
+              });
+            })()}
           </Pie>
         </PieChart>
       );

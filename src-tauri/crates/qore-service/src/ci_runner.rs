@@ -288,6 +288,10 @@ fn escape_xml(input: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            // XML 1.0 forbids control characters except HT, LF, CR, as well as
+            // U+FFFE and U+FFFF; strip them so CI parsers never reject the report.
+            '\t' | '\n' | '\r' => out.push(ch),
+            c if c < '\u{20}' || matches!(c, '\u{FFFE}' | '\u{FFFF}') => {}
             _ => out.push(ch),
         }
     }
@@ -532,6 +536,7 @@ mod tests {
         assert!(xml.contains("name=\"users &amp; &lt;orders&gt;\""));
         assert!(xml.contains("failures=\"1\""));
         assert!(xml.contains("<failure message="));
+        assert_eq!(escape_xml("ok\x00\x07\x1b\t\n<x>"), "ok\t\n&lt;x&gt;");
     }
 
     #[test]

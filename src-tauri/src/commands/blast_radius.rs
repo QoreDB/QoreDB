@@ -73,13 +73,11 @@ fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
-fn contains_identifier(haystack: &str, ident: &str) -> bool {
-    if ident.is_empty() {
+fn contains_identifier_lower(hay: &str, needle: &str) -> bool {
+    if needle.is_empty() {
         return false;
     }
-    let hay = haystack.to_lowercase();
-    let needle = ident.to_lowercase();
-    hay.match_indices(&needle).any(|(start, matched)| {
+    hay.match_indices(needle).any(|(start, matched)| {
         let before_ok = hay[..start]
             .chars()
             .next_back()
@@ -90,6 +88,13 @@ fn contains_identifier(haystack: &str, ident: &str) -> bool {
             .is_none_or(|c| !is_word_char(c));
         before_ok && after_ok
     })
+}
+
+fn contains_identifier(haystack: &str, ident: &str) -> bool {
+    if ident.is_empty() {
+        return false;
+    }
+    contains_identifier_lower(&haystack.to_lowercase(), &ident.to_lowercase())
 }
 
 fn hazard_to_item(hazard: &DdlHazard) -> BlastRadiusHazardItem {
@@ -148,17 +153,19 @@ fn scan_audit_traffic(
     driver_id: &str,
     database: Option<&str>,
 ) -> Vec<AuditTrafficMatch> {
-    let scoped: Vec<&AuditLogEntry> = entries
+    let scoped: Vec<(&AuditLogEntry, String)> = entries
         .iter()
         .filter(|entry| audit_entry_in_scope(entry, driver_id, database))
+        .map(|entry| (entry, entry.query.to_lowercase()))
         .collect();
     let mut matches = Vec::new();
     for table in affected_tables {
+        let needle = table.to_lowercase();
         let mut execution_count = 0usize;
         let mut fingerprints = HashSet::new();
         let mut samples = Vec::new();
-        for entry in &scoped {
-            if contains_identifier(&entry.query, table) {
+        for (entry, query_lower) in &scoped {
+            if contains_identifier_lower(query_lower, &needle) {
                 execution_count += 1;
                 if let Some(fp) = entry.fingerprint.as_deref().filter(|s| !s.is_empty()) {
                     fingerprints.insert(fp.to_string());
@@ -474,12 +481,20 @@ pub async fn analyze_migration_blast_radius(
     );
 
     let ws_root = ws_manager.lock().await.active().path.clone();
-    let mut workspace_assets = scan_workspace_assets(&ws_root, &summary.affected_tables);
-    workspace_assets.extend(scan_instant_api_endpoints(
-        &qore_service::paths::app_data_dir(),
-        connection_id.as_deref(),
-        &summary.affected_tables,
-    ));
+    let affected_for_scan = summary.affected_tables.clone();
+    let conn_for_scan = connection_id.clone();
+    let data_dir = qore_service::paths::app_data_dir();
+    let workspace_assets = tokio::task::spawn_blocking(move || {
+        let mut assets = scan_workspace_assets(&ws_root, &affected_for_scan);
+        assets.extend(scan_instant_api_endpoints(
+            &data_dir,
+            conn_for_scan.as_deref(),
+            &affected_for_scan,
+        ));
+        assets
+    })
+    .await
+    .map_err(|e| format!("Blast radius workspace scan failed: {e}"))?;
 
     let mut preflight_checks = Vec::new();
     if run_preflight.unwrap_or(false)

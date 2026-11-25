@@ -1390,6 +1390,7 @@
       "missingCount_many": "Не задано {{count}}",
       "missingCount_other": "Не задано {{count}}",
       "required": "Обязательно",
+      "invalid": "Недопустимое значение",
       "runWithParams": "Выполнить",
       "valuePlaceholder": "Значение...",
       "clear": "Очистить параметры",

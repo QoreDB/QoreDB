@@ -1354,6 +1354,7 @@
       "preview": "SQL 预览",
       "missingCount_other": "缺少 {{count}} 个",
       "required": "必填",
+      "invalid": "无效值",
       "runWithParams": "执行查询",
       "valuePlaceholder": "值...",
       "clear": "清空参数",

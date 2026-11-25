@@ -1354,6 +1354,7 @@
       "preview": "SQL 미리보기",
       "missingCount_other": "{{count}}개 누락",
       "required": "필수",
+      "invalid": "잘못된 값",
       "runWithParams": "실행",
       "valuePlaceholder": "값...",
       "clear": "매개변수 지우기",

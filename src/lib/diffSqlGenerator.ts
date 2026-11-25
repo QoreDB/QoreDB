@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isMySqlFamily, isSqlServerFamily } from '@/lib/connection/driverCapabilities';
 import { Driver } from '@/lib/connection/drivers';
 import { buildQualifiedTableName, quoteIdentifier } from '@/lib/ddl/identifiers';
 import type { DiffResult, DiffRow } from '@/lib/diffUtils';
@@ -14,6 +15,7 @@ export interface DiffSqlPatchOptions {
   keyColumns?: string[];
   maskedColumns?: string[];
   keyWarning?: string | null;
+  wrapInTransaction?: boolean;
 }
 
 export interface DiffSqlPatchResult {
@@ -167,8 +169,26 @@ export function generateDiffSqlPatch(
 
   const headerLines = [`-- QoreDB Visual Data Diff SQL Patch (${statements.length} statement(s))`];
 
+  if (statements.length === 0) {
+    return {
+      sql: `${headerLines.join('\n')}\n-- No changes.\n`,
+      statementCount: 0,
+    };
+  }
+
+  let body = statements.join('\n');
+  if (options.wrapInTransaction) {
+    const beginStmt = isSqlServerFamily(driver)
+      ? 'BEGIN TRANSACTION;'
+      : isMySqlFamily(driver)
+        ? 'START TRANSACTION;'
+        : 'BEGIN;';
+    const commitStmt = isSqlServerFamily(driver) ? 'COMMIT TRANSACTION;' : 'COMMIT;';
+    body = `${beginStmt}\n${body}\n${commitStmt}`;
+  }
+
   return {
-    sql: `${headerLines.join('\n')}${statements.length > 0 ? `\n${statements.join('\n')}\n` : '\n-- No changes.\n'}`,
+    sql: `${headerLines.join('\n')}\n${body}\n`,
     statementCount: statements.length,
   };
 }

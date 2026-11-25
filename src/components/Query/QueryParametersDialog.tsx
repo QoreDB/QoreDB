@@ -67,7 +67,7 @@ export function QueryParametersDialog({
   const firstUnfilled = parameters.find(name => formattedByName[name] === null) ?? parameters[0];
   const hasAnyValue = parameters.some(name => {
     const entry = values[name];
-    return entry && (entry.type === 'null' || entry.value.length > 0);
+    return entry && (entry.type === 'null' || entry.type === 'text' || entry.value.length > 0);
   });
 
   return (
@@ -95,10 +95,18 @@ export function QueryParametersDialog({
                   <span
                     className={cn(
                       'font-mono text-[11px] truncate max-w-56',
-                      preview !== null ? 'text-muted-foreground' : 'text-warning'
+                      preview !== null
+                        ? 'text-muted-foreground'
+                        : isInvalid
+                          ? 'text-destructive'
+                          : 'text-warning'
                     )}
                   >
-                    {preview !== null ? `→ ${preview}` : t('query.parameters.required')}
+                    {preview !== null
+                      ? `→ ${preview}`
+                      : isInvalid
+                        ? t('query.parameters.invalid')
+                        : t('query.parameters.required')}
                   </span>
                 </div>
 

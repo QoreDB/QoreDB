@@ -478,7 +478,9 @@ fn generate_seed_rows(
         let ordinal = existing.row_count + i;
         let mut attempt = 0;
         let row = loop {
+            let row_ordinal = ordinal.saturating_add(attempt);
             let mut row: Vec<Value> = Vec::with_capacity(target_columns.len());
+            let mut pending_unique: Vec<(usize, String)> = Vec::new();
             for (col_idx, col) in target_columns.iter().enumerate() {
                 let is_unique = unique_cols.contains(col.name.as_str());
                 let value = if let Some(pool) = shuffled_fk_pools.get(&col_idx) {
@@ -490,14 +492,18 @@ fn generate_seed_rows(
                 } else if is_unique && int_bounds(&col.data_type.to_lowercase()).is_some() {
                     Value::Int(int_start(col) + i as i64)
                 } else {
-                    generate_column_value(
+                    let (val, unique_key) = generate_column_value(
                         col,
-                        ordinal,
+                        if is_unique { ordinal } else { row_ordinal },
                         is_unique,
-                        &mut seen_unique,
+                        &seen_unique,
                         col_idx,
                         &mut rng,
-                    )?
+                    )?;
+                    if let Some(key) = unique_key {
+                        pending_unique.push((col_idx, key));
+                    }
+                    val
                 };
                 row.push(value);
             }
@@ -515,6 +521,9 @@ fn generate_seed_rows(
                 .zip(&seen_composite)
                 .all(|(tuple, seen)| !seen.contains(tuple));
             if fresh {
+                for (col_idx, key) in pending_unique {
+                    seen_unique.entry(col_idx).or_default().insert(key);
+                }
                 for (tuple, seen) in tuples.into_iter().zip(seen_composite.iter_mut()) {
                     seen.insert(tuple);
                 }
@@ -537,32 +546,36 @@ fn generate_column_value(
     col: &TableColumn,
     index: usize,
     is_unique: bool,
-    seen_unique: &mut HashMap<usize, HashSet<String>>,
+    seen_unique: &HashMap<usize, HashSet<String>>,
     col_idx: usize,
     rng: &mut impl Rng,
-) -> Result<Value, String> {
+) -> Result<(Value, Option<String>), String> {
     let raw = generate_value(col, index, is_unique, rng);
     if !is_unique {
-        return Ok(raw);
+        return Ok((raw, None));
     }
 
-    let seen = seen_unique.entry(col_idx).or_default();
+    let is_taken = |candidate: &str| {
+        seen_unique
+            .get(&col_idx)
+            .is_some_and(|seen| seen.contains(candidate))
+    };
+
     let key = value_dedup_key(&raw);
-    if seen.insert(key) {
-        return Ok(raw);
+    if !is_taken(&key) {
+        return Ok((raw, Some(key)));
     }
 
     // Fall back to a deterministic unique string constrained to the column length.
     let max_len = parse_max_char_length(&col.data_type);
     let fallback = format_unique_string("u", index + 1, max_len);
-    let fallback_key = fallback.clone();
-    if !seen.insert(fallback_key) {
+    if is_taken(&fallback) {
         return Err(format!(
             "Cannot generate enough unique values for column '{}' ({}).",
             col.name, col.data_type
         ));
     }
-    Ok(Value::Text(fallback))
+    Ok((Value::Text(fallback.clone()), Some(fallback)))
 }
 
 fn value_dedup_key(val: &Value) -> String {
@@ -1037,5 +1050,63 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn composite_key_retries_do_not_exhaust_single_column_unique_space() {
+        let columns = vec![
+            col("tenant_id", "int", false, true),
+            col("role_id", "int", false, true),
+            col("code", "varchar(1)", false, false),
+        ];
+        let schema = TableSchema {
+            columns: columns.clone(),
+            primary_key: Some(vec!["tenant_id".to_string(), "role_id".to_string()]),
+            foreign_keys: vec![
+                ForeignKey {
+                    column: "tenant_id".to_string(),
+                    referenced_table: "tenants".to_string(),
+                    referenced_column: "id".to_string(),
+                    referenced_schema: None,
+                    referenced_database: None,
+                    constraint_name: None,
+                    is_virtual: false,
+                },
+                ForeignKey {
+                    column: "role_id".to_string(),
+                    referenced_table: "roles".to_string(),
+                    referenced_column: "id".to_string(),
+                    referenced_schema: None,
+                    referenced_database: None,
+                    constraint_name: None,
+                    is_virtual: false,
+                },
+            ],
+            row_count_estimate: None,
+            indexes: vec![unique_index("uq_code", &["code"])],
+        };
+        let mut fks = HashMap::new();
+        fks.insert(
+            "tenant_id".to_string(),
+            vec![Value::Int(1), Value::Int(2), Value::Int(3)],
+        );
+        fks.insert(
+            "role_id".to_string(),
+            vec![Value::Int(10), Value::Int(20), Value::Int(30)],
+        );
+
+        // 9 distinct composite keys exist (3x3) and varchar(1) has 10 single-digit
+        // slots; retries caused by composite collisions must not burn `code` slots.
+        let rows =
+            generate_seed_rows(&schema, &columns, &fks, &ExistingRows::default(), 9).unwrap();
+        assert_eq!(rows.len(), 9);
+        let codes: HashSet<String> = rows
+            .iter()
+            .filter_map(|r| match &r[2] {
+                Value::Text(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(codes.len(), 9);
     }
 }

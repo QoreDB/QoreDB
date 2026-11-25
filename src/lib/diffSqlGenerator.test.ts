@@ -164,4 +164,40 @@ describe('generateDiffSqlPatch', () => {
       'targetNotTable'
     );
   });
+
+  it('wraps statements in a dialect-appropriate transaction when requested', () => {
+    const diff = compareResults(
+      makeResult(['id', 'name'], [[1, 'A']]),
+      makeResult(['id', 'name'], [[1, 'B']]),
+      ['id']
+    );
+
+    const pg = generateDiffSqlPatch(diff, {
+      tableName: 'users',
+      dialect: Driver.Postgres,
+      keyColumns: ['id'],
+      wrapInTransaction: true,
+    });
+    expect(pg.sql).toContain(
+      '\nBEGIN;\nUPDATE "users" SET "name" = \'B\' WHERE "id" = 1;\nCOMMIT;\n'
+    );
+
+    const mysql = generateDiffSqlPatch(diff, {
+      tableName: 'users',
+      dialect: Driver.Mysql,
+      keyColumns: ['id'],
+      wrapInTransaction: true,
+    });
+    expect(mysql.sql).toContain('\nSTART TRANSACTION;\n');
+    expect(mysql.sql).toContain('\nCOMMIT;\n');
+
+    const mssql = generateDiffSqlPatch(diff, {
+      tableName: 'users',
+      dialect: Driver.SqlServer,
+      keyColumns: ['id'],
+      wrapInTransaction: true,
+    });
+    expect(mssql.sql).toContain('\nBEGIN TRANSACTION;\n');
+    expect(mssql.sql).toContain('\nCOMMIT TRANSACTION;\n');
+  });
 });

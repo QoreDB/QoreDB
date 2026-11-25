@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { Driver } from '@/lib/connection/drivers';
 import {
   areAllQueryParametersFilled,
@@ -27,9 +27,15 @@ export function useQueryParameters({ query, driver, enabled }: UseQueryParameter
   const [dialogOpen, setDialogOpen] = useState(false);
   const [pending, setPending] = useState<PendingAction | null>(null);
 
-  const detected = enabled ? extractQueryParameters(query, driver) : [];
+  const detected = useMemo(
+    () => (enabled ? extractQueryParameters(query, driver) : []),
+    [enabled, query, driver]
+  );
   const dialogSql = pending?.sql ?? query;
-  const dialogParameters = pending ? extractQueryParameters(pending.sql, driver) : detected;
+  const dialogParameters = useMemo(
+    () => (pending ? extractQueryParameters(pending.sql, driver) : detected),
+    [pending, driver, detected]
+  );
 
   /** Returns the SQL to run, or `null` after opening the dialog for missing values. */
   const resolve = (sql: string, mode: QueryParameterAction): string | null => {

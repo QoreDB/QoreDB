@@ -709,7 +709,7 @@ against intent. That is a defensible product position — it is just not what
 
 ### D1. Stale doc-comments
 
-> **Resolved 2026-11-19 (v0.1.42).** Updated the doc-comments in `src-tauri/src/api/auth.rs`, `src-tauri/src/api/mod.rs`, and `src-tauri/src/api/tls.rs` to match actual runtime behaviour (`thread_rng()` bearer generation with `OsRng` Argon2id salt, explicit `stop()` lifecycle, and `rcgen` default validity period).
+> **Resolved 2026-11-19 (v0.1.42).** Updated the doc-comments in `src-tauri/src/api/auth.rs`, `src-tauri/src/api/mod.rs`, and `src-tauri/src/api/tls.rs` and enforced explicit certificate dates in `tls.rs` so docs match runtime behaviour (`thread_rng()` bearer generation with `OsRng` Argon2id salt, `stop()` lifecycle, and an explicit 30-day certificate validity window via `VALIDITY_DAYS`).
 
 | Location | Says | Reality |
 | --- | --- | --- |

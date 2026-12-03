@@ -21,12 +21,12 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     version: '0.1.42',
-    date: '2026-11-19',
+    date: '2026-12-03',
     items: [
       {
         title: 'Ad-hoc SQL parameters in the Query Editor',
         description:
-          'Detect $1, :param, @param, and {{param}} placeholders directly in the main SQL editor with a collapsible parameter bar and safe literal substitution before execution.',
+          'Detect $1, :param, @param, and {{param}} placeholders directly in the main SQL editor with a toolbar badge, modal parameter dialog with live SQL preview, and safe single-pass literal substitution before execution.',
         type: 'feature',
       },
       {
@@ -44,8 +44,9 @@ export const CHANGELOG: ChangelogEntry[] = [
       {
         title: 'Headless CI runner for Data Contracts & Replay Sets',
         description:
-          'Run `qore contract list|run` and `qore replay list|run` from the CLI with `--format json|junit`, honoring connection exposure, read-only guards, and column masking.',
+          'Run `qore contract list|run` and `qore replay list|run` from the CLI with `--format json|junit`, honoring connection exposure, read-only guards, and column masking. Executing runs requires a Pro license (`QOREDB_LICENSE_KEY` in CI or an activated desktop license).',
         type: 'feature',
+        proOnly: true,
       },
       {
         title: 'Visual Data Diff SQL patch export',

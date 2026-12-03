@@ -756,8 +756,8 @@
     "collapseCell": "Collapse cell",
     "expandCell": "Expand cell",
     "copyError": "Copy error",
-    "chartNoConfig": "Configure this chart cell via the context menu.",
-    "chartNoData": "No data — execute the source cell first.",
+    "chartNoConfig": "Select a source cell, X column, and Y column(s) above.",
+    "chartNoData": "The source cell returned no plottable rows.",
     "undo": "Undo",
     "redo": "Redo",
     "toggleVariables": "Variables",
@@ -777,7 +777,29 @@
     "aiGenerate": "Generate SQL",
     "aiCellInserted": "SQL cell inserted below",
     "insertSummaryMarkdown": "Insert as Markdown cell",
-    "generateDocumentation": "Generate documentation with AI"
+    "generateDocumentation": "Generate documentation with AI",
+    "addCellChart": "Chart Cell",
+    "cellLabelAria": "Cell reference label",
+    "cellLabelPlaceholder": "label",
+    "cellLabelHint": "Reference this cell as $label.column or in a Chart cell",
+    "cellLabelCharsStripped": "Only letters, digits and _ are kept",
+    "duplicateLabelWarning": "Duplicate label: inter-cell references and charts require unique labels",
+    "chartSourcePlaceholder": "Source cell...",
+    "chartXColumn": "X column...",
+    "chartYColumns": "Y",
+    "chartTitlePlaceholder": "Chart title (optional)",
+    "chartNeedLabelledCell": "Assign a #label to an executed SQL or Mongo cell, then select it here.",
+    "chartTypes": {
+      "bar": "Bar",
+      "line": "Line",
+      "pie": "Pie",
+      "scatter": "Scatter"
+    },
+    "chartSourceNotRun": "Run #{{label}} to draw this chart.",
+    "chartNoNumericColumns": "No numeric column",
+    "chartShowConfig": "Configure chart",
+    "chartHideConfig": "Hide settings",
+    "chartConfigSummary": "#{{source}} · {{x}} → {{y}}"
   },
   "replay": {
     "cancelledReport": "Replay cancelled. Completed queries are preserved; an in-flight query may have finished.",
@@ -1370,7 +1392,27 @@
       "transferTooltip": "Network/Transfer Time",
       "totalTooltip": "Total Round Trip"
     },
-    "closeResult": "Close result {{label}}"
+    "closeResult": "Close result {{label}}",
+    "parameters": {
+      "title": "Parameters",
+      "dialogTitle": "Query parameters",
+      "dialogDescription": "Enter values before running the query. Auto mode infers numbers, booleans, NULL, and quoted text.",
+      "preview": "SQL preview",
+      "missingCount_one": "{{count}} missing",
+      "missingCount_other": "{{count}} missing",
+      "required": "Required",
+      "invalid": "Invalid value",
+      "runWithParams": "Run query",
+      "valuePlaceholder": "Value...",
+      "clear": "Clear parameters",
+      "types": {
+        "auto": "Auto",
+        "text": "Text",
+        "number": "Number",
+        "date": "Date",
+        "null": "NULL"
+      }
+    }
   },
   "results": {
     "affectedRows": "{{count}} row(s) affected in {{time}}ms",
@@ -2676,7 +2718,18 @@
       "maskedColumns": "Masked values cannot be fully compared.",
       "truncated": "Only the loaded rows are compared."
     },
-    "retry": "Retry"
+    "retry": "Retry",
+    "exportSQL": "Download SQL patch",
+    "copySQL": "Copy as SQL patch",
+    "sqlPatchTarget": "Applies to the left table {{table}} to make it match the right side.",
+    "sqlPatchBlocked": {
+      "targetNotTable": "Available only when the left side is a table: the patch is applied to it.",
+      "maskedColumns": "Unavailable: masked columns would write placeholder values.",
+      "missingKeys": "Select key columns to match rows before generating a patch.",
+      "ambiguousKeys": "Unavailable: the selected keys match several rows.",
+      "truncated": "Unavailable: the comparison is truncated, unread rows would be deleted or duplicated.",
+      "noColumns": "Unavailable: the two sides share no columns."
+    }
   },
   "virtualRelations": {
     "title": "Virtual Relations",
@@ -2768,9 +2821,9 @@
         "visual_diff": {
           "title": "Visual data diff",
           "description": "Compare any two result sets row by row, with column-level highlights.",
-          "bullet1": "Side-by-side and unified views",
-          "bullet2": "Detects renames and reorders",
-          "bullet3": "Export the diff as SQL or report"
+          "bullet1": "Unified row-by-row view with column highlights",
+          "bullet2": "Detects additions, deletions, and modified cells",
+          "bullet3": "Export the diff as CSV, JSON, or an SQL patch"
         },
         "er_diagram": {
           "title": "ER Diagram",
@@ -3365,7 +3418,47 @@
     "pkLabel": "PK",
     "statusFailed": "Failed",
     "partiallyApplied": "Migration partially applied",
-    "partiallyAppliedWarning": "This driver commits DDL implicitly, so the statements that already ran could not be undone. Check the schema before forcing."
+    "partiallyAppliedWarning": "This driver commits DDL implicitly, so the statements that already ran could not be undone. Check the schema before forcing.",
+    "blastRadius": {
+      "title": "Blast Radius & Preflight",
+      "analyzing": "Analyzing impact…",
+      "analysisFailed": "Impact analysis failed: {{error}}",
+      "partialAnalysis": "Partial analysis: these statements could not be parsed and were not checked.",
+      "none": "No destructive DDL hazards or workspace references detected.",
+      "runPreflight": "Run data preflight",
+      "hazardsSection": "DDL hazards",
+      "auditSection": "Recent query traffic",
+      "auditStats": "{{count}} execs · {{fingerprints}} patterns",
+      "assetsSection": "Workspace references",
+      "preflightSection": "Live data preflight",
+      "violationsCount_one": "{{count}} violation",
+      "violationsCount_other": "{{count}} violations",
+      "severity": {
+        "high": "High",
+        "medium": "Medium"
+      },
+      "kinds": {
+        "drop_table": "Drop table",
+        "truncate_table": "Truncate table",
+        "drop_column": "Drop column",
+        "alter_column_type": "Alter column type",
+        "add_not_null": "Add NOT NULL",
+        "add_unique": "Add UNIQUE",
+        "shrink_varchar": "Change length",
+        "rename_table": "Rename table",
+        "rename_column": "Rename column",
+        "add_not_null_column": "NOT NULL column without default",
+        "add_foreign_key": "Add foreign key",
+        "add_check": "Add CHECK"
+      },
+      "assetKinds": {
+        "saved_query": "Query",
+        "notebook": "Notebook",
+        "contract": "Contract",
+        "replay_set": "Replay",
+        "instant_api": "Instant API"
+      }
+    }
   },
   "snapshots": {
     "title": "Snapshots",
@@ -3976,7 +4069,15 @@
       "invalidPageSize": "Maximum rows must be between 1 and 10000.",
       "invalidParamName": "Invalid parameter name: {{name}}",
       "paramNotInQuery": "Parameter {{name}} is not referenced in the query.",
-      "loadConnectionsFailed": "Failed to load connections"
+      "loadConnectionsFailed": "Failed to load connections",
+      "editTitle": "Edit endpoint",
+      "editDescription": "Update the endpoint query, parameters, or row cap without rotating its bearer token.",
+      "save": "Save changes",
+      "saving": "Saving…",
+      "updateFailed": "Endpoint update failed",
+      "updated": "Endpoint “{{name}}” updated",
+      "renameChangesUrl": "Renaming changes the URL: /api/{{from}} → /api/{{to}}. Existing clients will break.",
+      "optionalParamHint": "An omitted parameter without a default becomes NULL, and `col = NULL` matches no row. For an optional filter, write ({{tag}} IS NULL OR col = {{tag}})."
     },
     "token": {
       "title": "Endpoint token (shown once)",
@@ -4001,7 +4102,8 @@
       "useHttps": "Use HTTPS",
       "badge": "HTTPS",
       "selfSigned": "Self-signed certificate generated on start. Browsers will require a one-time trust override."
-    }
+    },
+    "edit": "Edit endpoint"
   },
   "restore": {
     "dialogTitle": "Restore into {{name}}",

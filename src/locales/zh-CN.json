@@ -725,8 +725,8 @@
     "collapseCell": "折叠单元格",
     "expandCell": "展开单元格",
     "copyError": "复制错误",
-    "chartNoConfig": "通过右键菜单配置此图表单元格。",
-    "chartNoData": "无数据 — 请先执行源单元格。",
+    "chartNoConfig": "请在上方选择源单元格、X 列和 Y 列。",
+    "chartNoData": "源单元格没有可绘制的行。",
     "undo": "撤销",
     "redo": "重做",
     "toggleVariables": "变量",
@@ -746,7 +746,29 @@
     "aiGenerate": "生成 SQL",
     "aiCellInserted": "已在下方插入 SQL 单元格",
     "insertSummaryMarkdown": "作为 Markdown 单元格插入",
-    "generateDocumentation": "使用 AI 生成文档"
+    "generateDocumentation": "使用 AI 生成文档",
+    "addCellChart": "图表单元格",
+    "cellLabelAria": "单元格引用标签",
+    "cellLabelPlaceholder": "label",
+    "cellLabelHint": "通过 $label.column 或在图表单元格中引用此单元格",
+    "cellLabelCharsStripped": "仅保留字母、数字和 _",
+    "duplicateLabelWarning": "标签重复：跨单元格引用和图表需要唯一标签",
+    "chartSourcePlaceholder": "源单元格...",
+    "chartXColumn": "X 列...",
+    "chartYColumns": "Y",
+    "chartTitlePlaceholder": "图表标题（可选）",
+    "chartNeedLabelledCell": "请先为已执行的 SQL 或 Mongo 单元格分配 #label，然后在此选择。",
+    "chartTypes": {
+      "bar": "柱状图",
+      "line": "折线图",
+      "pie": "饼图",
+      "scatter": "散点图"
+    },
+    "chartSourceNotRun": "运行 #{{label}} 以绘制此图表。",
+    "chartNoNumericColumns": "没有数值列",
+    "chartShowConfig": "配置图表",
+    "chartHideConfig": "隐藏设置",
+    "chartConfigSummary": "#{{source}} · {{x}} → {{y}}"
   },
   "replay": {
     "cancelledReport": "重放已取消。已执行的查询会保留；正在执行的查询可能已完成。",
@@ -1324,7 +1346,26 @@
       "transferTooltip": "网络/传输时间",
       "totalTooltip": "总往返时间"
     },
-    "closeResult": "关闭结果 {{label}}"
+    "closeResult": "关闭结果 {{label}}",
+    "parameters": {
+      "title": "参数",
+      "dialogTitle": "查询参数",
+      "dialogDescription": "执行查询前请填写参数值。自动模式会识别数字、布尔值、NULL 和文本。",
+      "preview": "SQL 预览",
+      "missingCount_other": "缺少 {{count}} 个",
+      "required": "必填",
+      "invalid": "无效值",
+      "runWithParams": "执行查询",
+      "valuePlaceholder": "值...",
+      "clear": "清空参数",
+      "types": {
+        "auto": "自动",
+        "text": "文本",
+        "number": "数字",
+        "date": "日期",
+        "null": "NULL"
+      }
+    }
   },
   "results": {
     "affectedRows": "{{count}} 行受影响，耗时 {{time}}毫秒",
@@ -2625,7 +2666,18 @@
       "maskedColumns": "无法完整比较已遮蔽的值。",
       "truncated": "仅比较已加载的行。"
     },
-    "retry": "重试"
+    "retry": "重试",
+    "exportSQL": "下载 SQL 补丁",
+    "copySQL": "复制为 SQL 补丁",
+    "sqlPatchTarget": "应用于左侧表 {{table}}，使其与右侧一致。",
+    "sqlPatchBlocked": {
+      "targetNotTable": "仅当左侧为表时可用：补丁将应用于该表。",
+      "maskedColumns": "不可用：脱敏列会写入占位值。",
+      "missingKeys": "生成补丁前，请选择用于匹配行的键列。",
+      "ambiguousKeys": "不可用：所选键匹配多行。",
+      "truncated": "不可用：比较结果已截断，未读取的行会被删除或重复。",
+      "noColumns": "不可用：两侧没有共同的列。"
+    }
   },
   "virtualRelations": {
     "title": "虚拟关系",
@@ -2717,9 +2769,9 @@
         "visual_diff": {
           "title": "可视化数据差异对比",
           "description": "逐行比较任意两个结果集，并高亮显示列级差异。",
-          "bullet1": "并排视图与统一视图",
-          "bullet2": "检测重命名和重新排序",
-          "bullet3": "将差异导出为 SQL 或报告"
+          "bullet1": "逐行统一对比视图与列级高亮",
+          "bullet2": "检测新增、删除和修改的单元格",
+          "bullet3": "将差异导出为 CSV、JSON 或 SQL 补丁"
         },
         "er_diagram": {
           "title": "ER 图",
@@ -3313,7 +3365,46 @@
     "pkLabel": "主键",
     "statusFailed": "失败",
     "partiallyApplied": "迁移部分应用",
-    "partiallyAppliedWarning": "此驱动会隐式提交 DDL，因此已执行的语句无法撤销。强制执行前请检查架构。"
+    "partiallyAppliedWarning": "此驱动会隐式提交 DDL，因此已执行的语句无法撤销。强制执行前请检查架构。",
+    "blastRadius": {
+      "title": "影响范围与预检",
+      "analyzing": "正在分析影响…",
+      "analysisFailed": "影响分析失败：{{error}}",
+      "partialAnalysis": "部分分析：以下语句无法解析，未进行检查。",
+      "none": "未检测到破坏性 DDL 风险或工作区引用。",
+      "runPreflight": "运行数据预检",
+      "hazardsSection": "DDL 风险",
+      "auditSection": "近期查询流量",
+      "auditStats": "{{count}} 次执行 · {{fingerprints}} 个模式",
+      "assetsSection": "工作区引用",
+      "preflightSection": "实时数据预检",
+      "violationsCount_other": "{{count}} 处违规",
+      "severity": {
+        "high": "高",
+        "medium": "中"
+      },
+      "kinds": {
+        "drop_table": "删除表",
+        "truncate_table": "清空表",
+        "drop_column": "删除列",
+        "alter_column_type": "修改列类型",
+        "add_not_null": "添加 NOT NULL",
+        "add_unique": "添加 UNIQUE",
+        "shrink_varchar": "长度变更",
+        "rename_table": "重命名表",
+        "rename_column": "重命名列",
+        "add_not_null_column": "无默认值的 NOT NULL 列",
+        "add_foreign_key": "添加外键",
+        "add_check": "添加 CHECK"
+      },
+      "assetKinds": {
+        "saved_query": "查询",
+        "notebook": "Notebook",
+        "contract": "数据契约",
+        "replay_set": "回放集",
+        "instant_api": "Instant API"
+      }
+    }
   },
   "snapshots": {
     "title": "快照",
@@ -3923,7 +4014,15 @@
       "invalidPageSize": "最大行数必须介于 1 与 10000 之间。",
       "invalidParamName": "参数名称无效：{{name}}",
       "paramNotInQuery": "查询中未引用参数 {{name}}。",
-      "loadConnectionsFailed": "加载连接失败"
+      "loadConnectionsFailed": "加载连接失败",
+      "editTitle": "编辑端点",
+      "editDescription": "更新端点查询、参数或行数上限，无需轮换令牌。",
+      "save": "保存更改",
+      "saving": "保存中…",
+      "updateFailed": "更新端点失败",
+      "updated": "端点“{{name}}”已更新",
+      "renameChangesUrl": "重命名会更改 URL：/api/{{from}} → /api/{{to}}。现有客户端将无法使用。",
+      "optionalParamHint": "省略且无默认值的参数会变为 NULL，而 `col = NULL` 不匹配任何行。可选筛选请写成 ({{tag}} IS NULL OR col = {{tag}})。"
     },
     "token": {
       "title": "端点令牌（仅显示一次）",
@@ -3948,7 +4047,8 @@
       "useHttps": "启用 HTTPS",
       "badge": "HTTPS",
       "selfSigned": "启动时生成自签名证书。浏览器首次访问时将要求手动确认信任。"
-    }
+    },
+    "edit": "编辑端点"
   },
   "restore": {
     "dialogTitle": "恢复到 {{name}}",

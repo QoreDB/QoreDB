@@ -725,8 +725,8 @@
     "collapseCell": "セルを折りたたむ",
     "expandCell": "セルを展開",
     "copyError": "エラーをコピー",
-    "chartNoConfig": "コンテキストメニューからこのチャートセルを設定してください。",
-    "chartNoData": "データがありません — まずソースセルを実行してください。",
+    "chartNoConfig": "上でソースセル、X 列、Y 列を選択してください。",
+    "chartNoData": "ソースセルにグラフ化できる行がありません。",
     "undo": "元に戻す",
     "redo": "やり直し",
     "toggleVariables": "変数",
@@ -746,7 +746,29 @@
     "aiGenerate": "SQLを生成",
     "aiCellInserted": "下にSQLセルを挿入しました",
     "insertSummaryMarkdown": "Markdown セルとして挿入",
-    "generateDocumentation": "AI でドキュメントを生成"
+    "generateDocumentation": "AI でドキュメントを生成",
+    "addCellChart": "チャートセル",
+    "cellLabelAria": "セル参照ラベル",
+    "cellLabelPlaceholder": "label",
+    "cellLabelHint": "$label.column またはチャートセルからこのセルを参照します",
+    "cellLabelCharsStripped": "英字・数字・_ のみ使用できます",
+    "duplicateLabelWarning": "ラベルが重複しています：セル間参照とチャートには一意のラベルが必要です",
+    "chartSourcePlaceholder": "ソースセル...",
+    "chartXColumn": "X 列...",
+    "chartYColumns": "Y",
+    "chartTitlePlaceholder": "チャートタイトル（任意）",
+    "chartNeedLabelledCell": "実行済みの SQL または Mongo セルに #label を設定してからここで選択してください。",
+    "chartTypes": {
+      "bar": "棒",
+      "line": "折れ線",
+      "pie": "円",
+      "scatter": "散布図"
+    },
+    "chartSourceNotRun": "このグラフを描画するには #{{label}} を実行してください。",
+    "chartNoNumericColumns": "数値列がありません",
+    "chartShowConfig": "グラフを設定",
+    "chartHideConfig": "設定を隠す",
+    "chartConfigSummary": "#{{source}} · {{x}} → {{y}}"
   },
   "replay": {
     "cancelledReport": "再実行をキャンセルしました。実行済みのクエリは保持されます。実行中のクエリは完了した可能性があります。",
@@ -1324,7 +1346,26 @@
       "transferTooltip": "ネットワーク/転送時間",
       "totalTooltip": "合計ラウンドトリップ"
     },
-    "closeResult": "結果 {{label}} を閉じる"
+    "closeResult": "結果 {{label}} を閉じる",
+    "parameters": {
+      "title": "パラメーター",
+      "dialogTitle": "クエリパラメーター",
+      "dialogDescription": "クエリを実行する前に値を入力してください。自動モードは数値・真偽値・NULL・文字列を判別します。",
+      "preview": "SQL プレビュー",
+      "missingCount_other": "未入力 {{count}} 件",
+      "required": "必須",
+      "invalid": "無効な値",
+      "runWithParams": "実行",
+      "valuePlaceholder": "値...",
+      "clear": "パラメーターをクリア",
+      "types": {
+        "auto": "自動",
+        "text": "テキスト",
+        "number": "数値",
+        "date": "日付",
+        "null": "NULL"
+      }
+    }
   },
   "results": {
     "affectedRows": "{{count}} 行が {{time}}ms で影響を受けました",
@@ -2625,7 +2666,18 @@
       "maskedColumns": "マスクされた値は完全には比較できません。",
       "truncated": "読み込まれた行のみを比較しています。"
     },
-    "retry": "再試行"
+    "retry": "再試行",
+    "exportSQL": "SQL パッチをダウンロード",
+    "copySQL": "SQL パッチとしてコピー",
+    "sqlPatchTarget": "左側のテーブル {{table}} に適用し、右側と一致させます。",
+    "sqlPatchBlocked": {
+      "targetNotTable": "左側がテーブルの場合のみ利用できます（パッチはそこに適用されます）。",
+      "maskedColumns": "利用不可: マスクされた列はダミー値を書き込みます。",
+      "missingKeys": "パッチを生成する前に、行を照合するキー列を選択してください。",
+      "ambiguousKeys": "利用不可: 選択したキーが複数の行に一致します。",
+      "truncated": "利用不可: 比較が切り詰められているため、未読の行が削除または重複します。",
+      "noColumns": "利用不可: 両側に共通の列がありません。"
+    }
   },
   "virtualRelations": {
     "title": "仮想リレーション",
@@ -2717,9 +2769,9 @@
         "visual_diff": {
           "title": "ビジュアルデータ差分",
           "description": "任意の 2 つの結果セットを行単位で、カラムレベルのハイライト付きで比較できます。",
-          "bullet1": "並列表示と統合表示",
-          "bullet2": "名前変更と並べ替えを検出",
-          "bullet3": "差分を SQL またはレポートとしてエクスポート"
+          "bullet1": "列ハイライト付きの統合行比較ビュー",
+          "bullet2": "追加・削除・変更されたセルを検出",
+          "bullet3": "差分を CSV、JSON、または SQL パッチとしてエクスポート"
         },
         "er_diagram": {
           "title": "ER 図",
@@ -3313,7 +3365,46 @@
     "pkLabel": "主キー",
     "statusFailed": "失敗",
     "partiallyApplied": "マイグレーションが部分的に適用されました",
-    "partiallyAppliedWarning": "このドライバーは DDL を暗黙的にコミットするため、実行済みのステートメントは取り消せませんでした。強制する前にスキーマを確認してください。"
+    "partiallyAppliedWarning": "このドライバーは DDL を暗黙的にコミットするため、実行済みのステートメントは取り消せませんでした。強制する前にスキーマを確認してください。",
+    "blastRadius": {
+      "title": "影響範囲と事前チェック",
+      "analyzing": "影響を分析中…",
+      "analysisFailed": "影響分析に失敗しました: {{error}}",
+      "partialAnalysis": "部分的な分析: 次のステートメントは解析できず、チェックされていません。",
+      "none": "破壊的な DDL リスクやワークスペース内の参照は検出されませんでした。",
+      "runPreflight": "データ事前チェック",
+      "hazardsSection": "DDL リスク",
+      "auditSection": "最近のクエリ実行",
+      "auditStats": "{{count}} 回 · {{fingerprints}} パターン",
+      "assetsSection": "ワークスペース参照",
+      "preflightSection": "ライブデータの事前チェック",
+      "violationsCount_other": "{{count}} 件の違反",
+      "severity": {
+        "high": "高",
+        "medium": "中"
+      },
+      "kinds": {
+        "drop_table": "テーブル削除",
+        "truncate_table": "テーブル切り捨て",
+        "drop_column": "列削除",
+        "alter_column_type": "列型変更",
+        "add_not_null": "NOT NULL 追加",
+        "add_unique": "UNIQUE 追加",
+        "shrink_varchar": "長さの変更",
+        "rename_table": "テーブル名の変更",
+        "rename_column": "列名の変更",
+        "add_not_null_column": "デフォルトなしの NOT NULL 列",
+        "add_foreign_key": "外部キーの追加",
+        "add_check": "CHECK の追加"
+      },
+      "assetKinds": {
+        "saved_query": "クエリ",
+        "notebook": "ノートブック",
+        "contract": "コントラクト",
+        "replay_set": "リプレイ",
+        "instant_api": "Instant API"
+      }
+    }
   },
   "snapshots": {
     "title": "スナップショット",
@@ -3923,7 +4014,15 @@
       "invalidPageSize": "最大行数は 1〜10000 の範囲で指定してください。",
       "invalidParamName": "無効なパラメータ名: {{name}}",
       "paramNotInQuery": "パラメータ {{name}} はクエリで参照されていません。",
-      "loadConnectionsFailed": "接続の読み込みに失敗しました"
+      "loadConnectionsFailed": "接続の読み込みに失敗しました",
+      "editTitle": "エンドポイントを編集",
+      "editDescription": "トークンを再発行せずにクエリ、パラメーター、または最大行数を更新します。",
+      "save": "変更を保存",
+      "saving": "保存中…",
+      "updateFailed": "エンドポイントの更新に失敗しました",
+      "updated": "エンドポイント「{{name}}」を更新しました",
+      "renameChangesUrl": "名前を変更すると URL が変わります: /api/{{from}} → /api/{{to}}。既存のクライアントは動作しなくなります。",
+      "optionalParamHint": "既定値のない省略されたパラメーターは NULL になり、`col = NULL` はどの行にも一致しません。任意のフィルターには ({{tag}} IS NULL OR col = {{tag}}) と書いてください。"
     },
     "token": {
       "title": "エンドポイントのトークン（一度だけ表示）",
@@ -3948,7 +4047,8 @@
       "useHttps": "HTTPS を使用",
       "badge": "HTTPS",
       "selfSigned": "起動時に自己署名証明書を生成します。ブラウザは初回アクセス時に例外承認を求めます。"
-    }
+    },
+    "edit": "エンドポイントを編集"
   },
   "restore": {
     "dialogTitle": "{{name}} へのリストア",

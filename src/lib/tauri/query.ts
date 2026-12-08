@@ -3,6 +3,7 @@
 import { decode as msgpackDecode } from '@msgpack/msgpack';
 import { Channel } from '@tauri-apps/api/core';
 import { invoke, isWeb, webExecuteQuery } from '@/lib/transport';
+import { dangerousConfirmationToken } from './confirmation';
 import type { ForeignKey } from './schema-browse';
 import type { CollectionList, ColumnInfo, Namespace, QueryResult, Row, Value } from './types';
 
@@ -63,6 +64,7 @@ export async function executeQuery(
   query: string,
   options?: {
     acknowledgedDangerous?: boolean;
+    confirmationToken?: string;
     timeoutMs?: number;
     stream?: boolean;
     queryId?: string;
@@ -89,6 +91,9 @@ export async function executeQuery(
   if (isWeb) {
     return webExecuteQuery(sessionId, query, options);
   }
+  const confirmationToken =
+    options?.confirmationToken ??
+    (await dangerousConfirmationToken(sessionId, options?.acknowledgedDangerous));
   // The Rust command always expects an `on_stream` Channel — even for
   // non-streaming calls the arg is required. Create one with the caller's
   // handlers (empty object if none).
@@ -98,6 +103,7 @@ export async function executeQuery(
     query,
     namespace: options?.namespace,
     acknowledgedDangerous: options?.acknowledgedDangerous,
+    confirmationToken,
     queryId: options?.queryId,
     timeoutMs: options?.timeoutMs,
     stream: options?.stream,

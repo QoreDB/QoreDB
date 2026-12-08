@@ -32,14 +32,22 @@ pub fn build_custom_sql(
         ));
     }
 
-    // Parse-and-validate: must be exactly one statement, and that statement
-    // must be a Query (SELECT / WITH ... SELECT). Anything else — DROP,
-    // UPDATE, multi-statement scripts — is rejected.
+    // Parse-and-validate: must be exactly one read-only Query (SELECT / WITH
+    // ... SELECT). Anything else — DROP, UPDATE, writable CTEs (WITH x AS
+    // (DELETE … RETURNING *) SELECT …), SELECT INTO, multi-statement scripts —
+    // is rejected.
     let parser_dialect = parser_dialect_for(dialect);
     let parsed = Parser::parse_sql(parser_dialect.as_ref(), trimmed)
         .map_err(|e| SqlBuildError::Invalid(format!("custom_sql failed to parse: {e}")))?;
     match parsed.as_slice() {
-        [Statement::Query(_)] => {}
+        [Statement::Query(query)] => {
+            if qore_sql::safety::query_is_mutation(query) {
+                return Err(SqlBuildError::Invalid(
+                    "custom_sql must be a read-only SELECT (data-modifying CTEs and SELECT INTO are not allowed)"
+                        .into(),
+                ));
+            }
+        }
         [_only_one] => {
             return Err(SqlBuildError::Invalid(
                 "custom_sql must be a single SELECT (DDL/DML statements are not allowed)".into(),
@@ -161,5 +169,21 @@ mod tests {
         let err =
             build_custom_sql(Dialect::Postgres, "UPDATE users SET name = 'x'", 5).unwrap_err();
         assert!(matches!(err, SqlBuildError::Invalid(_)));
+    }
+
+    #[test]
+    fn rejects_writable_cte_and_select_into() {
+        for sql in [
+            "WITH d AS (DELETE FROM users RETURNING *) SELECT * FROM d",
+            "WITH u AS (UPDATE users SET active = false RETURNING id) SELECT id FROM u",
+            "WITH ins AS (INSERT INTO logs (msg) VALUES ('x') RETURNING id) SELECT * FROM ins",
+            "SELECT * INTO users_backup FROM users",
+        ] {
+            let err = build_custom_sql(Dialect::Postgres, sql, 5).unwrap_err();
+            assert!(
+                matches!(err, SqlBuildError::Invalid(_)),
+                "expected rejection for: {sql}"
+            );
+        }
     }
 }

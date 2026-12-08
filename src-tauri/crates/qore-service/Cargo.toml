@@ -11,13 +11,14 @@ qore-sql = { path = "../qore-sql" }
 qore-drivers = { path = "../qore-drivers", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde_yml = "0.0.12"
 uuid = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 chrono = { workspace = true }
 base64 = { workspace = true }
-ed25519-dalek = { version = "2", features = ["serde"] }
+ed25519-dalek = { version = "3", features = ["serde"] }
 regex = "1"
 sha2 = "0.10"
 csv = "1"

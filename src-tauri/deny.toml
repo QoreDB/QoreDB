@@ -16,14 +16,22 @@ ignore = [
   # quick-xml NsReader unbounded namespace-declaration allocation: same fix (0.41.0) and same plist pin as above.
   # Transitive via tauri (tauri-build -> tauri-utils -> plist); parses only build/bundle .plist, never untrusted XML.
   { id = "RUSTSEC-2026-0195", reason = "quick-xml via tauri/plist, no upstream fix, not exploitable in our context" },
-  # zip < 9 ZipArchive::extract() symlink and SUID/SGID issues. QoreDB's own zip is 9.x; the transitive
-  # copies have no released parent accepting zip 9: tauri-plugin-updater (extract() on Windows only, after
-  # minisign verification), libduckdb-sys (build-time extraction of the official DuckDB archive) and
-  # rust_xlsxwriter (reads one theme entry with by_name()). See .cargo/audit.toml.
+  # serde_yml - unsound serializer emitter and unmaintained (used for Data Contracts YAML parsing).
+  # Already ignored in .cargo/audit.toml; migration to an alternative is tracked separately.
+  { id = "RUSTSEC-2025-0068", reason = "serde_yml YAML parsing, already tracked in .cargo/audit.toml" },
+  # zip < 9 transitive copies (QoreDB's own zip is 9.x):
+  # tauri-plugin-updater (extract() on Windows only, after minisign verification),
+  # libduckdb-sys (build-time extraction of the official DuckDB archive), and
+  # rust_xlsxwriter (reads one theme entry with by_name()). None use ZipStreamReader,
+  # AES-encrypted entries, legacy decoders, or untrusted extract(). See .cargo/audit.toml.
   { id = "RUSTSEC-2026-0367", reason = "zip < 9 via updater/duckdb build/xlsxwriter, no upstream fix, extract() never sees untrusted archives" },
   { id = "RUSTSEC-2026-0368", reason = "zip < 9 via updater/duckdb build/xlsxwriter, no upstream fix, extract() never sees untrusted archives" },
   { id = "RUSTSEC-2026-0369", reason = "zip < 9 via updater/duckdb build/xlsxwriter, no upstream fix, extract() never sees untrusted archives" },
   { id = "RUSTSEC-2026-0429", reason = "zip < 9 via updater/duckdb build/xlsxwriter, no upstream fix, extract() never sees untrusted archives" },
+  { id = "RUSTSEC-2026-0545", reason = "zip < 9 via updater/duckdb build/xlsxwriter, no AES-encrypted untrusted archives" },
+  { id = "RUSTSEC-2026-0546", reason = "zip < 9 via xlsxwriter (reads one theme entry with by_name(), never extract())" },
+  { id = "RUSTSEC-2026-0547", reason = "zip < 9 via duckdb build/xlsxwriter, no legacy Shrink/Reduce/Implode untrusted archives" },
+  { id = "RUSTSEC-2026-0548", reason = "zip < 9 via updater/duckdb build/xlsxwriter, never uses ZipStreamReader" },
   # libsqlite3-sys < 0.39 (bundled SQLite < 3.54): a crafted -wal file with a different page size can expose
   # uninitialized page-cache memory. Pinned by sqlx-sqlite (0.8: ^0.30.1, 0.9.0: < 0.38); no sqlx release accepts 0.39.
   # Needs a database/-wal pair crafted by a third party and opened by the user. See .cargo/audit.toml.

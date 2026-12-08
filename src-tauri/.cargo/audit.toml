@@ -59,21 +59,25 @@ ignore = [
     # QoreDB never enables rust_decimal/rkyv, so the crate is resolved in Cargo.lock but never compiled.
     "RUSTSEC-2026-0235",
 
-    # zip < 9 - ZipArchive::extract() follows symlinks, keeps SUID/SGID bits, creates
-    # symlinks outside the destination (0367-0369) and aborts on a symlink entry with a huge
-    # declared size (0429). QoreDB's own zip dependency is on 9.x; the remaining copies are
-    # transitive:
+    # zip < 9 - ZipArchive::extract() symlink/SUID/size issues (0367-0369, 0429, 0546),
+    # AES auth-code check on empty/truncated entries (0545), legacy Shrink/Reduce/Implode
+    # preallocation (0547), and ZipStreamReader local-vs-central filename mismatch (0548).
+    # QoreDB's own zip dependency is on 9.x; the remaining copies are transitive:
     # - zip 4 via tauri-plugin-updater 2.10.1: extract() runs only on Windows, after the
     #   update bundle has passed minisign verification against QoreDB's public key.
     #   The updater moves to zip 9 in 2.14, which requires tauri >= 2.12.
     # - zip 6 via libduckdb-sys (build-dependency): extracts the official DuckDB release
     #   archive at build time only.
     # - zip 7 via rust_xlsxwriter 0.93: reads one theme entry with by_name(), never
-    #   extract(). rust_xlsxwriter moves to zip 9 in 0.102.
+    #   extract() or ZipStreamReader. rust_xlsxwriter moves to zip 9 in 0.102.
     "RUSTSEC-2026-0367",
     "RUSTSEC-2026-0368",
     "RUSTSEC-2026-0369",
     "RUSTSEC-2026-0429",
+    "RUSTSEC-2026-0545",
+    "RUSTSEC-2026-0546",
+    "RUSTSEC-2026-0547",
+    "RUSTSEC-2026-0548",
 
     # rmcp < 3.9 - Streamable HTTP clients buffer response bodies without a size limit.
     # qore-mcp enables only the server and stdio transports; no rmcp client is compiled.

@@ -97,7 +97,7 @@ mod tests {
         let app = mock_builder()
             .plugin(tauri_plugin_fs::init())
             .invoke_handler(tauri::generate_handler![write_text_file_atomic])
-            .build(tauri::generate_context!())
+            .build(crate::app_context())
             .unwrap();
         let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()

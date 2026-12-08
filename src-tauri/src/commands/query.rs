@@ -10,6 +10,7 @@ use tracing::{field, instrument};
 use uuid::Uuid;
 
 use super::{SharedStateExt, parse_session_id};
+use crate::commands::confirmation::resolve_dangerous_acknowledgement;
 use crate::commands::stream_msg::StreamDispatcher;
 use crate::engine::{
     TableSchema, sql_safety,
@@ -161,6 +162,7 @@ pub async fn execute_query(
     query: String,
     namespace: Option<Namespace>,
     acknowledged_dangerous: Option<bool>,
+    confirmation_token: Option<String>,
     query_id: Option<String>,
     timeout_ms: Option<u64>,
     stream: Option<bool>,
@@ -177,6 +179,7 @@ pub async fn execute_query(
         policy,
         interceptor,
         plugin_host,
+        confirmation_tokens,
         license_tier,
     ) = {
         let state = state.lock().await;
@@ -188,6 +191,7 @@ pub async fn execute_query(
             state.policy.clone(),
             Arc::clone(&state.interceptor),
             Arc::clone(&state.plugin_host),
+            Arc::clone(&state.confirmation_tokens),
             state.license_manager.effective_status().tier,
         )
     };
@@ -223,6 +227,26 @@ pub async fn execute_query(
 
     let session = parse_session_id(&session_id)?;
 
+    let acknowledged = match resolve_dangerous_acknowledgement(
+        confirmation_tokens.as_ref(),
+        &session_id,
+        acknowledged_dangerous,
+        confirmation_token.as_deref(),
+    ) {
+        Ok(acknowledged) => acknowledged,
+        Err(msg) => {
+            return Ok(QueryResponse {
+                extra_results: Vec::new(),
+                success: false,
+                result: None,
+                error: Some(msg),
+                query_id: None,
+                truncated: None,
+                truncated_total: None,
+            });
+        }
+    };
+
     let preflight = match qore_service::query::preflight(
         &session_manager,
         &query_rate_limiter,
@@ -232,7 +256,7 @@ pub async fn execute_query(
         &session_id,
         &query,
         namespace.as_ref(),
-        acknowledged_dangerous.unwrap_or(false),
+        acknowledged,
     )
     .await
     {
@@ -1161,12 +1185,14 @@ pub async fn create_database(
     name: String,
     options: Option<serde_json::Value>,
     acknowledged_dangerous: Option<bool>,
+    confirmation_token: Option<String>,
 ) -> Result<QueryResponse, String> {
-    let (session_manager, interceptor) = {
+    let (session_manager, interceptor, confirmation_tokens) = {
         let state = state.lock().await;
         (
             Arc::clone(&state.session_manager),
             Arc::clone(&state.interceptor),
+            Arc::clone(&state.confirmation_tokens),
         )
     };
     let session = parse_session_id(&session_id)?;
@@ -1206,7 +1232,25 @@ pub async fn create_database(
     let interceptor_env = map_environment(&environment);
 
     let query_preview = format!("CREATE DATABASE {}", name);
-    let acknowledged = acknowledged_dangerous.unwrap_or(false);
+    let acknowledged = match resolve_dangerous_acknowledgement(
+        confirmation_tokens.as_ref(),
+        &session_id,
+        acknowledged_dangerous,
+        confirmation_token.as_deref(),
+    ) {
+        Ok(acknowledged) => acknowledged,
+        Err(msg) => {
+            return Ok(QueryResponse {
+                extra_results: Vec::new(),
+                success: false,
+                result: None,
+                error: Some(msg),
+                query_id: None,
+                truncated: None,
+                truncated_total: None,
+            });
+        }
+    };
     let interceptor_context = interceptor.build_context(
         &session_id,
         &query_preview,
@@ -1327,12 +1371,14 @@ pub async fn drop_database(
     session_id: String,
     name: String,
     acknowledged_dangerous: Option<bool>,
+    confirmation_token: Option<String>,
 ) -> Result<QueryResponse, String> {
-    let (session_manager, interceptor) = {
+    let (session_manager, interceptor, confirmation_tokens) = {
         let state = state.lock().await;
         (
             Arc::clone(&state.session_manager),
             Arc::clone(&state.interceptor),
+            Arc::clone(&state.confirmation_tokens),
         )
     };
     let session = parse_session_id(&session_id)?;
@@ -1372,7 +1418,25 @@ pub async fn drop_database(
     let interceptor_env = map_environment(&environment);
 
     let query_preview = format!("DROP DATABASE {}", name);
-    let acknowledged = acknowledged_dangerous.unwrap_or(false);
+    let acknowledged = match resolve_dangerous_acknowledgement(
+        confirmation_tokens.as_ref(),
+        &session_id,
+        acknowledged_dangerous,
+        confirmation_token.as_deref(),
+    ) {
+        Ok(acknowledged) => acknowledged,
+        Err(msg) => {
+            return Ok(QueryResponse {
+                extra_results: Vec::new(),
+                success: false,
+                result: None,
+                error: Some(msg),
+                query_id: None,
+                truncated: None,
+                truncated_total: None,
+            });
+        }
+    };
     let interceptor_context = interceptor.build_context(
         &session_id,
         &query_preview,

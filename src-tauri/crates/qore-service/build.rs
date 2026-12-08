@@ -24,4 +24,41 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=../../../.env");
     println!("cargo:rerun-if-env-changed=PUBLIC_KEY_BASE64");
+
+    configure_duckdb_rpath(&profile);
+}
+
+/// Cargo 1.100 no longer puts `target/<profile>/deps` on Cargo's runtime library
+/// path, so `libduckdb-sys`'s prebuilt shared library copy needs an explicit
+/// rpath on Unix for non-release builds when `duckdb-bundled` is not enabled.
+fn configure_duckdb_rpath(profile: &str) {
+    if profile == "release"
+        || std::env::var_os("CARGO_CFG_UNIX").is_none()
+        || std::env::var_os("CARGO_FEATURE_DUCKDB_BUNDLED").is_some()
+    {
+        return;
+    }
+    println!("cargo:rerun-if-env-changed=DUCKDB_LIB_DIR");
+
+    let mut dirs = Vec::new();
+    if let Ok(dir) = std::env::var("DUCKDB_LIB_DIR") {
+        if !dir.is_empty() {
+            dirs.push(std::path::PathBuf::from(dir));
+        }
+    }
+    if let Ok(out_dir) = std::env::var("OUT_DIR") {
+        let out_path = std::path::Path::new(&out_dir);
+        if let Some(deps_dir) = out_path
+            .ancestors()
+            .find(|a| a.file_name().and_then(|n| n.to_str()) == Some("build"))
+            .and_then(|b| b.parent())
+            .map(|p| p.join("deps"))
+        {
+            dirs.push(deps_dir);
+        }
+    }
+
+    for dir in dirs {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());
+    }
 }

@@ -76,7 +76,7 @@ duckdb = "1.4"
 
 [package]
 name = "qoredb"
-version = "0.1.41"
+version = "0.1.42"
 description = "Next gen DB Client"
 authors = ["Raphaël Plassart <raphael.plassart@gmail.com>"]
 edition = "2024"
@@ -151,7 +151,7 @@ tar = "0.4"
 
 which = "6"
 
-ed25519-dalek = { version = "2", features = ["serde"] }
+ed25519-dalek = { version = "3", features = ["serde"] }
 minisign-verify = "0.2"
 wasmi = { version = "1.0.9", default-features = false, features = ["std"] }
 

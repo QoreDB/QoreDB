@@ -122,6 +122,12 @@ impl std::ops::DerefMut for AppState {
     }
 }
 
+/// Single expansion point for `tauri::generate_context!()` so macOS builds
+/// (`cargo test --lib` included) never emit duplicate `_EMBED_INFO_PLIST` symbols.
+pub(crate) fn app_context<R: tauri::Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     observability::init_tracing();
@@ -456,6 +462,8 @@ pub fn run() {
             #[cfg(feature = "pro")]
             commands::instant_api::create_endpoint,
             #[cfg(feature = "pro")]
+            commands::instant_api::update_endpoint,
+            #[cfg(feature = "pro")]
             commands::instant_api::regenerate_endpoint_token,
             #[cfg(feature = "pro")]
             commands::instant_api::delete_endpoint,
@@ -518,6 +526,7 @@ pub fn run() {
             // Migration runner commands
             commands::migrations::apply_migration,
             commands::migrations::get_migration_status,
+            commands::blast_radius::analyze_migration_blast_radius,
             // Schema baseline commands (drift reference)
             commands::workspace_baselines::ws_read_baseline,
             commands::workspace_baselines::ws_write_baseline,
@@ -553,7 +562,7 @@ pub fn run() {
             // Webview emit gate
             emit_gate::set_frontend_ready,
         ])
-        .build(tauri::generate_context!())
+        .build(app_context())
         .expect("error while building tauri application")
         .run(|_app_handle, event| {
             if matches!(event, tauri::RunEvent::Exit) {

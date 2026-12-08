@@ -27,8 +27,8 @@ jobs:
       - name: Ensure the DuckDB prebuilt library is present
         run: |
           cd src-tauri
-          if ! ls target/duckdb-download/*/*/libduckdb.so >/dev/null 2>&1; then
-            rm -rf target/*/.fingerprint/libduckdb-sys-* target/*/build/libduckdb-sys-*
+          if ! ls target/duckdb-download/*/*/libduckdb.so >/dev/null 2>&1 || [ ! -f target/debug/deps/libduckdb.so ]; then
+            rm -rf target/*/.fingerprint/libduckdb-sys-* target/*/build/libduckdb-sys-* target/*/build/libduckdb-sys
           fi
 
       - name: Install system dependencies

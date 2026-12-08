@@ -28,6 +28,7 @@ import { createNotebookTab } from '@/lib/tabs';
 import { recordQueryAndMaybeNotify } from '@/lib/usageBanner';
 import { useLicense } from '@/providers/LicenseProvider';
 import { useTabActions } from '@/providers/TabProvider';
+import { useQueryParameters } from '../../hooks/useQueryParameters';
 import { forceRefreshCache } from '../../hooks/useSchemaCache';
 import { useTourManager } from '../../hooks/useTourManager';
 import { getQueryDialect, isDocumentDatabase } from '../../lib/connection/driverCapabilities';
@@ -96,6 +97,7 @@ import { SaveQueryDialog } from './SaveQueryDialog';
 const InlineEditDialog = lazy(() =>
   import('@/components/AI/InlineEditDialog').then(module => ({ default: module.InlineEditDialog }))
 );
+const QueryParametersDialog = lazy(() => import('./QueryParametersDialog'));
 
 const EDITOR_HEIGHT_KEY = 'query-editor-height';
 const MIN_EDITOR_HEIGHT = 100;
@@ -184,6 +186,11 @@ export function QueryPanel({
   const defaultQuery = getDefaultQuery(queryDialect);
 
   const [query, setQuery] = useState(initialQuery || defaultQuery);
+  const params = useQueryParameters({
+    query,
+    driver: dialect,
+    enabled: !isDocument && !isSearch,
+  });
   const [results, setResults] = useState<QueryResultEntry[]>([]);
   const [activeResultId, setActiveResultId] = useState<string | null>(null);
   const [keepResults, setKeepResults] = useState(true);
@@ -779,15 +786,12 @@ export function QueryPanel({
     ]
   );
 
-  const handleExecute = useCallback(
-    async (queryText?: string) => {
+  const executeResolvedQuery = useCallback(
+    async (queryToRun: string) => {
       if (!sessionId) {
         setPanelError(t('query.noConnectionError'));
         return;
       }
-
-      const queryToRun = queryText || query;
-      if (!queryToRun.trim()) return;
 
       const isMutation = isMutationQuery(
         queryToRun,
@@ -833,7 +837,6 @@ export function QueryPanel({
     },
     [
       sessionId,
-      query,
       isDocument,
       readOnly,
       environment,
@@ -844,6 +847,23 @@ export function QueryPanel({
       queryDialect,
       activeNamespace,
     ]
+  );
+
+  const handleExecute = useCallback(
+    async (queryText?: string) => {
+      if (!sessionId) {
+        setPanelError(t('query.noConnectionError'));
+        return;
+      }
+
+      const rawQuery = queryText || query;
+      if (!rawQuery.trim()) return;
+
+      const queryToRun = params.resolve(rawQuery, 'query');
+      if (queryToRun === null) return;
+      await executeResolvedQuery(queryToRun);
+    },
+    [sessionId, query, params, t, executeResolvedQuery]
   );
 
   const handleConfirm = useCallback(async () => {
@@ -947,20 +967,39 @@ export function QueryPanel({
     openTab(tab);
   }, [query, activeNamespace, openTab]);
 
+  const executeResolvedExplain = useCallback(
+    async (queryToExplain: string) => {
+      const trimmed = queryToExplain.replace(/;+\s*$/, '');
+      // The driver declares its own EXPLAIN syntax; the PostgreSQL form is the
+      // fallback while capabilities are still loading.
+      const prefix = driverCapabilities?.explain_prefix ?? 'EXPLAIN (FORMAT JSON)';
+      await runQuery(`${prefix} ${trimmed}`, false, 'explain');
+    },
+    [driverCapabilities, runQuery]
+  );
+
   const handleExplain = useCallback(async () => {
     if (!sessionId || isDocument || !isExplainSupported) {
       return;
     }
     const selection = sqlEditorRef.current?.getSelection();
-    const queryToExplain = selection && selection.trim().length > 0 ? selection : query;
-    if (!queryToExplain.trim()) return;
-    const trimmed = queryToExplain.replace(/;+\s*$/, '');
-    // The driver declares its own EXPLAIN syntax; the PostgreSQL form is the
-    // fallback while capabilities are still loading.
-    const prefix = driverCapabilities?.explain_prefix ?? 'EXPLAIN (FORMAT JSON)';
+    const rawToExplain = selection && selection.trim().length > 0 ? selection : query;
+    if (!rawToExplain.trim()) return;
 
-    await runQuery(`${prefix} ${trimmed}`, false, 'explain');
-  }, [sessionId, isDocument, isExplainSupported, query, runQuery, driverCapabilities]);
+    const queryToExplain = params.resolve(rawToExplain, 'explain');
+    if (queryToExplain === null) return;
+    await executeResolvedExplain(queryToExplain);
+  }, [sessionId, isDocument, isExplainSupported, query, params, executeResolvedExplain]);
+
+  const handleConfirmParameters = useCallback(async () => {
+    const action = params.confirm();
+    if (!action) return;
+    if (action.mode === 'explain') {
+      await executeResolvedExplain(action.sql);
+    } else {
+      await executeResolvedQuery(action.sql);
+    }
+  }, [params, executeResolvedExplain, executeResolvedQuery]);
 
   const handleToggleKeepResults = useCallback(() => {
     setKeepResults(prev => {
@@ -1314,6 +1353,10 @@ export function QueryPanel({
         onCommitTransaction={handleCommitTransaction}
         onRollbackTransaction={handleRollbackTransaction}
         onInsertSnippet={template => sqlEditorRef.current?.insertSnippet(template)}
+        detectedParams={params.detected}
+        paramValues={params.values}
+        paramDriver={dialect}
+        onOpenParams={params.openDialog}
       />
 
       <div
@@ -1586,6 +1629,24 @@ export function QueryPanel({
         onClose={() => setLibraryOpen(false)}
         onSelectQuery={q => setQuery(q)}
       />
+
+      {params.dialogOpen && (
+        <Suspense fallback={null}>
+          <QueryParametersDialog
+            open={params.dialogOpen}
+            onOpenChange={params.setDialogVisibility}
+            parameters={params.dialogParameters}
+            sql={params.dialogSql}
+            values={params.values}
+            driver={dialect}
+            onChange={params.setValue}
+            onReset={params.reset}
+            onConfirmExecute={() => {
+              void handleConfirmParameters();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

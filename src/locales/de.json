@@ -727,8 +727,8 @@
     "collapseCell": "Zelle einklappen",
     "expandCell": "Zelle ausklappen",
     "copyError": "Fehler kopieren",
-    "chartNoConfig": "Konfigurieren Sie dieses Diagramm über das Kontextmenü.",
-    "chartNoData": "Keine Daten — führen Sie zuerst die Quellzelle aus.",
+    "chartNoConfig": "Wähle oben eine Quellzelle, X-Spalte und Y-Spalte(n) aus.",
+    "chartNoData": "Die Quellzelle hat keine darstellbaren Zeilen geliefert.",
     "undo": "Rückgängig",
     "redo": "Wiederholen",
     "toggleVariables": "Variablen",
@@ -748,7 +748,29 @@
     "aiGenerate": "SQL generieren",
     "aiCellInserted": "SQL-Zelle unten eingefügt",
     "insertSummaryMarkdown": "Als Markdown-Zelle einfügen",
-    "generateDocumentation": "Dokumentation mit KI erstellen"
+    "generateDocumentation": "Dokumentation mit KI erstellen",
+    "addCellChart": "Diagrammzelle",
+    "cellLabelAria": "Referenz-Label der Zelle",
+    "cellLabelPlaceholder": "label",
+    "cellLabelHint": "Diese Zelle als $label.spalte oder in einem Diagramm referenzieren",
+    "cellLabelCharsStripped": "Nur Buchstaben, Ziffern und _ werden übernommen",
+    "duplicateLabelWarning": "Doppeltes Label: Zellreferenzen und Diagramme erfordern eindeutige Labels",
+    "chartSourcePlaceholder": "Quellzelle...",
+    "chartXColumn": "X-Spalte...",
+    "chartYColumns": "Y",
+    "chartTitlePlaceholder": "Diagrammtitel (optional)",
+    "chartNeedLabelledCell": "Weise einer ausgeführten SQL- oder Mongo-Zelle ein #label zu und wähle es hier aus.",
+    "chartTypes": {
+      "bar": "Balken",
+      "line": "Linie",
+      "pie": "Kreis",
+      "scatter": "Punkte"
+    },
+    "chartSourceNotRun": "Führen Sie #{{label}} aus, um dieses Diagramm zu zeichnen.",
+    "chartNoNumericColumns": "Keine numerische Spalte",
+    "chartShowConfig": "Diagramm konfigurieren",
+    "chartHideConfig": "Einstellungen ausblenden",
+    "chartConfigSummary": "#{{source}} · {{x}} → {{y}}"
   },
   "replay": {
     "cancelledReport": "Wiedergabe abgebrochen. Ausgeführte Abfragen bleiben erhalten; eine laufende Abfrage kann beendet worden sein.",
@@ -1335,7 +1357,27 @@
       "transferTooltip": "Netzwerk-/Übertragungszeit",
       "totalTooltip": "Gesamte Umlaufzeit"
     },
-    "closeResult": "Ergebnis {{label}} schließen"
+    "closeResult": "Ergebnis {{label}} schließen",
+    "parameters": {
+      "title": "Parameter",
+      "dialogTitle": "Abfrageparameter",
+      "dialogDescription": "Geben Sie vor der Ausführung Werte ein. Der Auto-Modus erkennt Zahlen, Boolesche Werte, NULL und Text.",
+      "preview": "SQL-Vorschau",
+      "missingCount_one": "{{count}} fehlt",
+      "missingCount_other": "{{count}} fehlen",
+      "required": "Erforderlich",
+      "invalid": "Ungültiger Wert",
+      "runWithParams": "Ausführen",
+      "valuePlaceholder": "Wert...",
+      "clear": "Parameter zurücksetzen",
+      "types": {
+        "auto": "Auto",
+        "text": "Text",
+        "number": "Zahl",
+        "date": "Datum",
+        "null": "NULL"
+      }
+    }
   },
   "results": {
     "affectedRows": "{{count}} Zeile(n) betroffen in {{time}}ms",
@@ -2637,7 +2679,18 @@
       "maskedColumns": "Maskierte Werte können nicht vollständig verglichen werden.",
       "truncated": "Nur geladene Zeilen werden verglichen."
     },
-    "retry": "Erneut versuchen"
+    "retry": "Erneut versuchen",
+    "exportSQL": "SQL-Patch herunterladen",
+    "copySQL": "Als SQL-Patch kopieren",
+    "sqlPatchTarget": "Wird auf die linke Tabelle {{table}} angewendet, um sie an die rechte Seite anzugleichen.",
+    "sqlPatchBlocked": {
+      "targetNotTable": "Nur verfügbar, wenn die linke Seite eine Tabelle ist: Der Patch wird auf sie angewendet.",
+      "maskedColumns": "Nicht verfügbar: Maskierte Spalten würden Platzhalterwerte schreiben.",
+      "missingKeys": "Wählen Sie Schlüsselspalten zum Abgleichen der Zeilen, bevor Sie einen Patch erzeugen.",
+      "ambiguousKeys": "Nicht verfügbar: Die gewählten Schlüssel treffen mehrere Zeilen.",
+      "truncated": "Nicht verfügbar: Der Vergleich ist gekürzt, nicht gelesene Zeilen würden gelöscht oder dupliziert.",
+      "noColumns": "Nicht verfügbar: Beide Seiten haben keine gemeinsamen Spalten."
+    }
   },
   "virtualRelations": {
     "title": "Virtuelle Relationen",
@@ -2729,9 +2782,9 @@
         "visual_diff": {
           "title": "Visueller Datenvergleich",
           "description": "Zwei beliebige Ergebnismengen Zeile für Zeile mit Hervorhebungen auf Spaltenebene vergleichen.",
-          "bullet1": "Seite-an-Seite- und Unified-Ansicht",
-          "bullet2": "Erkennt Umbenennungen und Neuanordnungen",
-          "bullet3": "Diff als SQL oder Bericht exportieren"
+          "bullet1": "Einheitliche Zeilenansicht mit Spaltenhervorhebung",
+          "bullet2": "Erkennt Ergänzungen, Löschungen und geänderte Zellen",
+          "bullet3": "Diff als CSV, JSON oder SQL-Patch exportieren"
         },
         "er_diagram": {
           "title": "ER-Diagramm",
@@ -3326,7 +3379,47 @@
     "pkLabel": "PK",
     "statusFailed": "Fehlgeschlagen",
     "partiallyApplied": "Migration teilweise angewendet",
-    "partiallyAppliedWarning": "Dieser Treiber committet DDL implizit, daher konnten die bereits ausgeführten Anweisungen nicht rückgängig gemacht werden. Prüfen Sie das Schema, bevor Sie erzwingen."
+    "partiallyAppliedWarning": "Dieser Treiber committet DDL implizit, daher konnten die bereits ausgeführten Anweisungen nicht rückgängig gemacht werden. Prüfen Sie das Schema, bevor Sie erzwingen.",
+    "blastRadius": {
+      "title": "Auswirkungsradius & Preflight",
+      "analyzing": "Auswirkungen werden analysiert…",
+      "analysisFailed": "Auswirkungsanalyse fehlgeschlagen: {{error}}",
+      "partialAnalysis": "Teilanalyse: Diese Anweisungen konnten nicht geparst werden und wurden nicht geprüft.",
+      "none": "Keine destruktiven DDL-Risiken oder Workspace-Referenzen erkannt.",
+      "runPreflight": "Daten-Preflight ausführen",
+      "hazardsSection": "DDL-Risiken",
+      "auditSection": "Aktueller Abfrage-Traffic",
+      "auditStats": "{{count}} Ausf. · {{fingerprints}} Muster",
+      "assetsSection": "Workspace-Referenzen",
+      "preflightSection": "Live-Daten-Preflight",
+      "violationsCount_one": "{{count}} Verstoß",
+      "violationsCount_other": "{{count}} Verstöße",
+      "severity": {
+        "high": "Hoch",
+        "medium": "Mittel"
+      },
+      "kinds": {
+        "drop_table": "Tabelle löschen",
+        "truncate_table": "Tabelle leeren",
+        "drop_column": "Spalte löschen",
+        "alter_column_type": "Spaltentyp ändern",
+        "add_not_null": "NOT NULL hinzufügen",
+        "add_unique": "UNIQUE hinzufügen",
+        "shrink_varchar": "Länge ändern",
+        "rename_table": "Tabelle umbenennen",
+        "rename_column": "Spalte umbenennen",
+        "add_not_null_column": "NOT-NULL-Spalte ohne Standardwert",
+        "add_foreign_key": "Fremdschlüssel hinzufügen",
+        "add_check": "CHECK hinzufügen"
+      },
+      "assetKinds": {
+        "saved_query": "Abfrage",
+        "notebook": "Notebook",
+        "contract": "Contract",
+        "replay_set": "Replay",
+        "instant_api": "Instant API"
+      }
+    }
   },
   "snapshots": {
     "title": "Snapshots",
@@ -3937,7 +4030,15 @@
       "invalidPageSize": "Die maximale Zeilenanzahl muss zwischen 1 und 10000 liegen.",
       "invalidParamName": "Ungültiger Parametername: {{name}}",
       "paramNotInQuery": "Parameter {{name}} wird in der Abfrage nicht referenziert.",
-      "loadConnectionsFailed": "Verbindungen konnten nicht geladen werden"
+      "loadConnectionsFailed": "Verbindungen konnten nicht geladen werden",
+      "editTitle": "Endpunkt bearbeiten",
+      "editDescription": "Aktualisiere Abfrage, Parameter oder Zeilenlimit ohne Token-Rotation.",
+      "save": "Änderungen speichern",
+      "saving": "Speichern…",
+      "updateFailed": "Endpunkt-Aktualisierung fehlgeschlagen",
+      "updated": "Endpoint „{{name}}“ aktualisiert",
+      "renameChangesUrl": "Umbenennen ändert die URL: /api/{{from}} → /api/{{to}}. Bestehende Clients funktionieren dann nicht mehr.",
+      "optionalParamHint": "Ein weggelassener Parameter ohne Standardwert wird zu NULL, und `col = NULL` trifft keine Zeile. Für einen optionalen Filter schreiben Sie ({{tag}} IS NULL OR col = {{tag}})."
     },
     "token": {
       "title": "Endpunkt-Token (einmalig)",
@@ -3962,7 +4063,8 @@
       "useHttps": "HTTPS verwenden",
       "badge": "HTTPS",
       "selfSigned": "Selbst signiertes Zertifikat, beim Start erzeugt. Browser verlangen eine einmalige Vertrauensbestätigung."
-    }
+    },
+    "edit": "Endpunkt bearbeiten"
   },
   "restore": {
     "dialogTitle": "Wiederherstellung in {{name}}",

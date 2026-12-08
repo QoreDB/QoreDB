@@ -727,8 +727,8 @@
     "collapseCell": "Contraer celda",
     "expandCell": "Expandir celda",
     "copyError": "Copiar error",
-    "chartNoConfig": "Configura esta celda de gráfico a través del menú contextual.",
-    "chartNoData": "Sin datos — ejecuta la celda fuente primero.",
+    "chartNoConfig": "Selecciona arriba una celda de origen, la columna X y las columnas Y.",
+    "chartNoData": "La celda de origen no devolvió filas representables.",
     "undo": "Deshacer",
     "redo": "Rehacer",
     "toggleVariables": "Variables",
@@ -748,7 +748,29 @@
     "aiGenerate": "Generar SQL",
     "aiCellInserted": "Celda SQL insertada debajo",
     "insertSummaryMarkdown": "Insertar como celda Markdown",
-    "generateDocumentation": "Generar documentación con IA"
+    "generateDocumentation": "Generar documentación con IA",
+    "addCellChart": "Celda de gráfico",
+    "cellLabelAria": "Etiqueta de referencia de la celda",
+    "cellLabelPlaceholder": "etiqueta",
+    "cellLabelHint": "Referencia esta celda como $etiqueta.columna o en un gráfico",
+    "cellLabelCharsStripped": "Solo se conservan letras, dígitos y _",
+    "duplicateLabelWarning": "Etiqueta duplicada: las referencias y gráficos requieren etiquetas únicas",
+    "chartSourcePlaceholder": "Celda de origen...",
+    "chartXColumn": "Columna X...",
+    "chartYColumns": "Y",
+    "chartTitlePlaceholder": "Título del gráfico (opcional)",
+    "chartNeedLabelledCell": "Asigna una #etiqueta a una celda SQL o Mongo ejecutada y selecciónala aquí.",
+    "chartTypes": {
+      "bar": "Barras",
+      "line": "Línea",
+      "pie": "Circular",
+      "scatter": "Dispersión"
+    },
+    "chartSourceNotRun": "Ejecute #{{label}} para dibujar este gráfico.",
+    "chartNoNumericColumns": "Ninguna columna numérica",
+    "chartShowConfig": "Configurar gráfico",
+    "chartHideConfig": "Ocultar ajustes",
+    "chartConfigSummary": "#{{source}} · {{x}} → {{y}}"
   },
   "replay": {
     "cancelledReport": "Reproducción cancelada. Se conservan las consultas ejecutadas; la consulta en curso puede haber terminado.",
@@ -1335,7 +1357,28 @@
       "transferTooltip": "Tiempo de red/transferencia",
       "totalTooltip": "Tiempo total de ida y vuelta"
     },
-    "closeResult": "Cerrar el resultado {{label}}"
+    "closeResult": "Cerrar el resultado {{label}}",
+    "parameters": {
+      "title": "Parámetros",
+      "dialogTitle": "Parámetros de la consulta",
+      "dialogDescription": "Introduce los valores antes de ejecutar la consulta. El modo Auto detecta números, booleanos, NULL y texto.",
+      "preview": "Vista previa SQL",
+      "missingCount_one": "Falta {{count}}",
+      "missingCount_many": "Faltan {{count}}",
+      "missingCount_other": "Faltan {{count}}",
+      "required": "Obligatorio",
+      "invalid": "Valor no válido",
+      "runWithParams": "Ejecutar",
+      "valuePlaceholder": "Valor...",
+      "clear": "Limpiar parámetros",
+      "types": {
+        "auto": "Auto",
+        "text": "Texto",
+        "number": "Número",
+        "date": "Fecha",
+        "null": "NULL"
+      }
+    }
   },
   "results": {
     "affectedRows": "{{count}} fila(s) afectada(s) en {{time}}ms",
@@ -2637,7 +2680,18 @@
       "maskedColumns": "Los valores enmascarados no se pueden comparar por completo.",
       "truncated": "Solo se comparan las filas cargadas."
     },
-    "retry": "Reintentar"
+    "retry": "Reintentar",
+    "exportSQL": "Descargar parche SQL",
+    "copySQL": "Copiar como parche SQL",
+    "sqlPatchTarget": "Se aplica a la tabla izquierda {{table}} para igualarla al lado derecho.",
+    "sqlPatchBlocked": {
+      "targetNotTable": "Solo disponible si el lado izquierdo es una tabla: el parche se aplica a ella.",
+      "maskedColumns": "No disponible: las columnas enmascaradas escribirían valores de relleno.",
+      "missingKeys": "Seleccione columnas clave para emparejar filas antes de generar un parche.",
+      "ambiguousKeys": "No disponible: las claves elegidas coinciden con varias filas.",
+      "truncated": "No disponible: la comparación está truncada; se eliminarían o duplicarían filas no leídas.",
+      "noColumns": "No disponible: los dos lados no comparten columnas."
+    }
   },
   "virtualRelations": {
     "title": "Relaciones virtuales",
@@ -2729,9 +2783,9 @@
         "visual_diff": {
           "title": "Diff visual de datos",
           "description": "Compara dos conjuntos de resultados fila a fila, con resaltado a nivel de columna.",
-          "bullet1": "Vistas en paralelo y unificada",
-          "bullet2": "Detecta renombrados y reordenaciones",
-          "bullet3": "Exporta el diff como SQL o informe"
+          "bullet1": "Vista unificada fila por fila con resaltado por columna",
+          "bullet2": "Detecta adiciones, eliminaciones y celdas modificadas",
+          "bullet3": "Exporta el diff en CSV, JSON o parche SQL"
         },
         "er_diagram": {
           "title": "Diagrama ER",
@@ -3326,7 +3380,48 @@
     "pkLabel": "PK",
     "statusFailed": "Fallida",
     "partiallyApplied": "Migración aplicada parcialmente",
-    "partiallyAppliedWarning": "Este driver confirma el DDL implícitamente, así que las sentencias ya ejecutadas no se pudieron deshacer. Revisa el esquema antes de forzar."
+    "partiallyAppliedWarning": "Este driver confirma el DDL implícitamente, así que las sentencias ya ejecutadas no se pudieron deshacer. Revisa el esquema antes de forzar.",
+    "blastRadius": {
+      "title": "Radio de impacto y prevalidación",
+      "analyzing": "Analizando el impacto…",
+      "analysisFailed": "Error en el análisis de impacto: {{error}}",
+      "partialAnalysis": "Análisis parcial: estas sentencias no se pudieron analizar y no se verificaron.",
+      "none": "No se detectaron riesgos DDL destructivos ni referencias en el espacio de trabajo.",
+      "runPreflight": "Prevalidar datos",
+      "hazardsSection": "Riesgos DDL",
+      "auditSection": "Tráfico reciente",
+      "auditStats": "{{count}} ejec. · {{fingerprints}} patrones",
+      "assetsSection": "Referencias del workspace",
+      "preflightSection": "Prevalidación en datos reales",
+      "violationsCount_one": "{{count}} infracción",
+      "violationsCount_many": "{{count}} infracciones",
+      "violationsCount_other": "{{count}} infracciones",
+      "severity": {
+        "high": "Alto",
+        "medium": "Medio"
+      },
+      "kinds": {
+        "drop_table": "Eliminar tabla",
+        "truncate_table": "Vaciar tabla",
+        "drop_column": "Eliminar columna",
+        "alter_column_type": "Cambiar tipo",
+        "add_not_null": "Añadir NOT NULL",
+        "add_unique": "Añadir UNIQUE",
+        "shrink_varchar": "Cambio de longitud",
+        "rename_table": "Renombrar tabla",
+        "rename_column": "Renombrar columna",
+        "add_not_null_column": "Columna NOT NULL sin valor por defecto",
+        "add_foreign_key": "Añadir clave foránea",
+        "add_check": "Añadir CHECK"
+      },
+      "assetKinds": {
+        "saved_query": "Consulta",
+        "notebook": "Notebook",
+        "contract": "Contrato",
+        "replay_set": "Replay",
+        "instant_api": "Instant API"
+      }
+    }
   },
   "snapshots": {
     "title": "Capturas",
@@ -3937,7 +4032,15 @@
       "invalidPageSize": "El máximo de filas debe estar entre 1 y 10000.",
       "invalidParamName": "Nombre de parámetro no válido: {{name}}",
       "paramNotInQuery": "El parámetro {{name}} no se usa en la consulta.",
-      "loadConnectionsFailed": "No se pudieron cargar las conexiones"
+      "loadConnectionsFailed": "No se pudieron cargar las conexiones",
+      "editTitle": "Editar endpoint",
+      "editDescription": "Actualiza la consulta, los parámetros o el límite de filas sin rotar el token.",
+      "save": "Guardar cambios",
+      "saving": "Guardando…",
+      "updateFailed": "Error al actualizar el endpoint",
+      "updated": "Endpoint «{{name}}» actualizado",
+      "renameChangesUrl": "Renombrar cambia la URL: /api/{{from}} → /api/{{to}}. Los clientes existentes dejarán de funcionar.",
+      "optionalParamHint": "Un parámetro omitido sin valor por defecto pasa a ser NULL, y `col = NULL` no coincide con ninguna fila. Para un filtro opcional, escriba ({{tag}} IS NULL OR col = {{tag}})."
     },
     "token": {
       "title": "Token del endpoint (mostrado una sola vez)",
@@ -3962,7 +4065,8 @@
       "useHttps": "Usar HTTPS",
       "badge": "HTTPS",
       "selfSigned": "Certificado autofirmado generado al iniciar. Los navegadores pedirán una excepción manual en la primera visita."
-    }
+    },
+    "edit": "Editar endpoint"
   },
   "restore": {
     "dialogTitle": "Restaurar en {{name}}",

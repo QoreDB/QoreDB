@@ -151,7 +151,7 @@ tar = "0.4"
 
 which = "6"
 
-ed25519-dalek = { version = "2", features = ["serde"] }
+ed25519-dalek = { version = "3", features = ["serde"] }
 minisign-verify = "0.2"
 wasmi = { version = "1.0.9", default-features = false, features = ["std"] }
 

@@ -18,7 +18,7 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 chrono = { workspace = true }
 base64 = { workspace = true }
-ed25519-dalek = { version = "2", features = ["serde"] }
+ed25519-dalek = { version = "3", features = ["serde"] }
 regex = "1"
 sha2 = "0.10"
 csv = "1"

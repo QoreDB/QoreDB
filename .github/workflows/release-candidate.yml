@@ -35,7 +35,7 @@ jobs:
           - platform: windows-2022
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.platform }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       PUBLIC_KEY_BASE64: ${{ secrets.PUBLIC_KEY_BASE64 }}
     steps:
@@ -48,7 +48,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-          key: candidate-${{ matrix.target }}
+          shared-key: release-${{ matrix.platform }}-${{ matrix.target }}
           cache-on-failure: true
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -61,6 +61,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libkrb5-dev
       - run: pnpm install --frozen-lockfile
+      - name: Build frontend
+        run: pnpm build
       - name: Build packaged command-line tools
         shell: bash
         env:
@@ -68,7 +70,10 @@ jobs:
         run: |
           set -euo pipefail
           cd src-tauri
-          cargo build --locked --release -p qore-cli -p qore-mcp --features duckdb-bundled --target "$TARGET"
+          # Build qoredb alongside the sidecars with Tauri's feature set so libduckdb-sys only compiles once.
+          cargo build --locked --release -p qoredb -p qore-cli -p qore-mcp \
+            --features qoredb/pro,qoredb/duckdb-bundled,tauri/custom-protocol,qore-cli/duckdb-bundled,qore-mcp/duckdb-bundled \
+            --target "$TARGET"
           ext=""
           case "$TARGET" in *windows*) ext=".exe" ;; esac
           mkdir -p binaries

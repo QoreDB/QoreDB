@@ -118,7 +118,7 @@ completed spec to `archive/` when delivery is established and update its links.
 | [Local Qore AI](todo/QORE_AI_LOCAL.md) | Local runtime work |
 | [Pagination and rendering](todo/PAGINATION_DATA_RENDERING.md) | Data browsing performance |
 | [Enterprise readiness](todo/ENTERPRISE_READINESS.md) | Enterprise requirements |
-| [v0.2.0 plan](todo/V0_2_0_PLAN.md) | Next major update: reviewed database changes, in three releases |
+| [v0.2.0 plan](todo/V0_2_0_PLAN.md) | Next major update: local database branches, in four releases |
 | [v0.1.42 plan](todo/V0_1_42_PLAN.md) | Scope of the shipped v0.1.42 release |
 
 ## Historical and local material

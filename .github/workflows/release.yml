@@ -112,6 +112,8 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
+          shared-key: release-${{ matrix.platform }}-${{ matrix.target || 'host' }}
+          cache-on-failure: true
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -137,6 +139,9 @@ jobs:
             Write-Host "Could not add Defender exclusion (non-fatal): $($_.Exception.Message)"
           }
 
+      - name: Build frontend
+        run: pnpm build
+
       - name: Build the headless binaries (qore-mcp, qore CLI)
         shell: bash
         env:
@@ -146,11 +151,14 @@ jobs:
           target="${{ matrix.target }}"
           triple="${target:-$(rustc -vV | sed -n 's/^host: //p')}"
           cd src-tauri
+          # Build qoredb alongside the sidecars with the same feature set Tauri uses so Cargo
+          # unifies build-dependency features once and avoids compiling libduckdb-sys twice.
+          features="qoredb/pro,qoredb/duckdb-bundled,tauri/custom-protocol,qore-mcp/duckdb-bundled,qore-cli/duckdb-bundled"
           if [ -n "$target" ]; then
-            cargo build --release -p qore-mcp -p qore-cli --features duckdb-bundled --target "$triple"
+            cargo build --release -p qoredb -p qore-mcp -p qore-cli --features "$features" --target "$triple"
             out="target/$triple/release"
           else
-            cargo build --release -p qore-mcp -p qore-cli --features duckdb-bundled
+            cargo build --release -p qoredb -p qore-mcp -p qore-cli --features "$features"
             out="target/release"
           fi
           ext=""
@@ -182,7 +190,7 @@ jobs:
 
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0
-        timeout-minutes: 60
+        timeout-minutes: 120
         env:
           # Cargo strips our binaries; linuxdeploy's bundled strip rejects RELR libraries.
           NO_STRIP: "1"

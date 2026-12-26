@@ -20,6 +20,49 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.1.43',
+    date: '2026-12-27',
+    items: [
+      {
+        title: 'Hidden and favorite databases',
+        description:
+          'Right-click a database to hide it from the sidebar, the dashboard and full-text search, or mark it as favorite so it stays on top and opens with the connection. Choices are kept per connection.',
+        type: 'feature',
+      },
+      {
+        title: 'Runs on processors without AVX2',
+        description:
+          'Linux and Windows builds crashed at launch on older x86-64 processors. They now start on any processor with SSE4.2 (about 2009 and later).',
+        type: 'fix',
+      },
+      {
+        title: 'The grid keeps its horizontal position',
+        description:
+          'Sorting, filtering or refreshing no longer scrolls a wide table back to its first column.',
+        type: 'fix',
+      },
+      {
+        title: 'Diff exports no longer lose columns',
+        description:
+          'A result column named _status or _key replaced the row metadata in JSON exports. Each row is now { status, key, values, previous? } and the file carries formatVersion 2: scripts reading the previous shape need an update.',
+        type: 'fix',
+        proOnly: true,
+      },
+      {
+        title: 'Double-clicking Apply no longer blocks migrations',
+        description:
+          'Starting the same migration twice could freeze that run and every later one until the app was restarted. The second run is now refused.',
+        type: 'fix',
+      },
+      {
+        title: 'Steadier full-text search',
+        description:
+          'Results follow the order of the databases instead of whichever answers first, and long previews with accents or non-Latin text no longer interrupt the search.',
+        type: 'fix',
+      },
+    ],
+  },
+  {
     version: '0.1.42',
     date: '2026-12-03',
     items: [

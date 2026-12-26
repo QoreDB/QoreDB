@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Test doubles for [`DataEngine`]. Shared across command and service test
-//! modules so that runners taking a plain `Arc<dyn DataEngine>` can be driven
-//! without a database.
+//! Test doubles for [`DataEngine`]. Shared across workspace crates, behind the
+//! `testing` feature, so that runners taking a plain `Arc<dyn DataEngine>` can
+//! be driven without a database.
 
-use async_trait::async_trait;
-use qore_core::error::{EngineError, EngineResult};
-use qore_core::traits::{DataEngine, StreamEvent, StreamSender};
-use qore_core::types::{
-    CollectionList, CollectionListOptions, ConnectionConfig, CreationOptions, Namespace, QueryId,
-    QueryResult, SessionId, TableSchema, Value,
+use crate::error::{EngineError, EngineResult};
+use crate::traits::{DataEngine, StreamEvent, StreamSender};
+use crate::types::{
+    Collection, CollectionList, CollectionListOptions, CollectionType, ConnectionConfig,
+    CreationOptions, Namespace, QueryId, QueryResult, SessionId, TableSchema, Value,
 };
+use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -38,6 +38,7 @@ pub struct MockDriver {
     fail_nth: Mutex<Option<(usize, String)>>,
     execute_count: Mutex<usize>,
     supports_tx: bool,
+    tables: Mutex<Vec<String>>,
     stream: Mutex<Option<(Vec<StreamEvent>, Option<String>)>>,
 }
 
@@ -53,6 +54,7 @@ impl MockDriver {
             fail_nth: Mutex::new(None),
             execute_count: Mutex::new(0),
             supports_tx: false,
+            tables: Mutex::new(Vec::new()),
             stream: Mutex::new(None),
         }
     }
@@ -99,6 +101,11 @@ impl MockDriver {
 
     pub fn set_stream(&self, events: Vec<StreamEvent>, error: Option<String>) {
         *self.stream.lock().unwrap() = Some((events, error));
+    }
+
+    /// Tables reported by `list_collections`; none by default.
+    pub fn set_tables(&self, names: &[&str]) {
+        *self.tables.lock().unwrap() = names.iter().map(|name| name.to_string()).collect();
     }
 
     pub fn with_transactions(mut self, yes: bool) -> Self {
@@ -149,12 +156,23 @@ impl DataEngine for MockDriver {
     async fn list_collections(
         &self,
         _session: SessionId,
-        _namespace: &Namespace,
+        namespace: &Namespace,
         _options: CollectionListOptions,
     ) -> EngineResult<CollectionList> {
+        let collections: Vec<Collection> = self
+            .tables
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|name| Collection {
+                namespace: namespace.clone(),
+                name: name.clone(),
+                collection_type: CollectionType::Table,
+            })
+            .collect();
         Ok(CollectionList {
-            collections: Vec::new(),
-            total_count: 0,
+            total_count: collections.len() as u32,
+            collections,
         })
     }
     async fn create_database(

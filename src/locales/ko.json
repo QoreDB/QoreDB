@@ -3373,6 +3373,12 @@
     "statusFailed": "실패",
     "partiallyApplied": "마이그레이션이 부분적으로 적용됨",
     "partiallyAppliedWarning": "이 드라이버는 DDL을 암시적으로 커밋하므로 이미 실행된 문을 되돌릴 수 없습니다. 강제하기 전에 스키마를 확인하세요.",
+    "targetSchema": "대상 스키마",
+    "selectSchema": "스키마 선택",
+    "outOfOrder": "순서를 벗어난 마이그레이션",
+    "outOfOrderConfirm": "\"{{name}}\"은(는) 버전 순서상 다음 마이그레이션이 아닙니다.",
+    "outOfOrderWarning": "마이그레이션은 버전 순서대로 테스트됩니다. 지금 실행하면 이 데이터베이스의 스키마가 다른 데이터베이스와 달라질 수 있습니다.",
+    "orphans_other": "마이그레이션 {{count}}개가 이 데이터베이스에 기록되어 있지만 파일이 없습니다:",
     "blastRadius": {
       "title": "영향 반경 및 사전 검사",
       "analyzing": "영향 분석 중…",

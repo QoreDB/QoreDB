@@ -3373,6 +3373,12 @@
     "statusFailed": "失败",
     "partiallyApplied": "迁移部分应用",
     "partiallyAppliedWarning": "此驱动会隐式提交 DDL，因此已执行的语句无法撤销。强制执行前请检查架构。",
+    "targetSchema": "目标架构",
+    "selectSchema": "选择架构",
+    "outOfOrder": "迁移顺序不符",
+    "outOfOrderConfirm": "“{{name}}”不是版本顺序中的下一个迁移。",
+    "outOfOrderWarning": "迁移按版本顺序测试。现在执行可能使此数据库的架构与其他数据库不同。",
+    "orphans_other": "{{count}} 个迁移已记录在此数据库中，但找不到对应文件：",
     "blastRadius": {
       "title": "影响范围与预检",
       "analyzing": "正在分析影响…",

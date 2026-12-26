@@ -3387,6 +3387,13 @@
     "statusFailed": "Fehlgeschlagen",
     "partiallyApplied": "Migration teilweise angewendet",
     "partiallyAppliedWarning": "Dieser Treiber committet DDL implizit, daher konnten die bereits ausgeführten Anweisungen nicht rückgängig gemacht werden. Prüfen Sie das Schema, bevor Sie erzwingen.",
+    "targetSchema": "Zielschema",
+    "selectSchema": "Schema auswählen",
+    "outOfOrder": "Migration außerhalb der Reihenfolge",
+    "outOfOrderConfirm": "„{{name}}“ ist nicht die nächste Migration in der Versionsreihenfolge.",
+    "outOfOrderWarning": "Migrationen werden in Versionsreihenfolge getestet. Diese jetzt auszuführen kann zu einem Schema führen, das von den anderen Datenbanken abweicht.",
+    "orphans_one": "{{count}} Migration ist in dieser Datenbank verzeichnet, aber ihre Datei fehlt:",
+    "orphans_other": "{{count}} Migrationen sind in dieser Datenbank verzeichnet, aber ihre Dateien fehlen:",
     "blastRadius": {
       "title": "Auswirkungsradius & Preflight",
       "analyzing": "Auswirkungen werden analysiert…",

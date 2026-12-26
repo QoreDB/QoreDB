@@ -42,10 +42,17 @@ interface BlastRadiusPanelProps {
   sql: string;
   sessionId?: string;
   database?: string;
+  schema?: string;
   driver?: string;
 }
 
-export function BlastRadiusPanel({ sql, sessionId, database, driver }: BlastRadiusPanelProps) {
+export function BlastRadiusPanel({
+  sql,
+  sessionId,
+  database,
+  schema,
+  driver,
+}: BlastRadiusPanelProps) {
   const { t } = useTranslation();
   const [analysis, setAnalysis] = useState<{
     sql: string;
@@ -73,6 +80,7 @@ export function BlastRadiusPanel({ sql, sessionId, database, driver }: BlastRadi
       void analyzeMigrationBlastRadius({
         sessionId,
         database,
+        schema,
         driver,
         sql: trimmedSql,
         runPreflight: false,
@@ -92,7 +100,7 @@ export function BlastRadiusPanel({ sql, sessionId, database, driver }: BlastRadi
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [trimmedSql, sessionId, database, driver]);
+  }, [trimmedSql, sessionId, database, schema, driver]);
 
   const handleRunPreflight = useCallback(async () => {
     if (!trimmedSql || !sessionId) return;
@@ -102,6 +110,7 @@ export function BlastRadiusPanel({ sql, sessionId, database, driver }: BlastRadi
       const res = await analyzeMigrationBlastRadius({
         sessionId,
         database,
+        schema,
         driver,
         sql: trimmedSql,
         runPreflight: true,
@@ -117,7 +126,7 @@ export function BlastRadiusPanel({ sql, sessionId, database, driver }: BlastRadi
         setRunningPreflight(false);
       }
     }
-  }, [trimmedSql, sessionId, database, driver]);
+  }, [trimmedSql, sessionId, database, schema, driver]);
 
   if (!trimmedSql) {
     return null;

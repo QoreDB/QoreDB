@@ -3373,6 +3373,12 @@
     "statusFailed": "失敗",
     "partiallyApplied": "マイグレーションが部分的に適用されました",
     "partiallyAppliedWarning": "このドライバーは DDL を暗黙的にコミットするため、実行済みのステートメントは取り消せませんでした。強制する前にスキーマを確認してください。",
+    "targetSchema": "対象スキーマ",
+    "selectSchema": "スキーマを選択",
+    "outOfOrder": "順序外のマイグレーション",
+    "outOfOrderConfirm": "「{{name}}」はバージョン順で次のマイグレーションではありません。",
+    "outOfOrderWarning": "マイグレーションはバージョン順でテストされています。今実行すると、このデータベースのスキーマが他と異なる可能性があります。",
+    "orphans_other": "{{count}} 件のマイグレーションがこのデータベースに記録されていますが、ファイルが見つかりません:",
     "blastRadius": {
       "title": "影響範囲と事前チェック",
       "analyzing": "影響を分析中…",

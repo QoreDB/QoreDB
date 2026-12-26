@@ -18,6 +18,7 @@ pub mod interceptor;
 pub mod license;
 pub mod masking_guard;
 pub mod metrics;
+pub mod migrations;
 pub mod mutation;
 pub mod paths;
 pub mod policy;

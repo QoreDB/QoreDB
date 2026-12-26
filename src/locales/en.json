@@ -3426,6 +3426,13 @@
     "statusFailed": "Failed",
     "partiallyApplied": "Migration partially applied",
     "partiallyAppliedWarning": "This driver commits DDL implicitly, so the statements that already ran could not be undone. Check the schema before forcing.",
+    "targetSchema": "Target schema",
+    "selectSchema": "Select a schema",
+    "outOfOrder": "Out-of-order migration",
+    "outOfOrderConfirm": "\"{{name}}\" does not come next in version order.",
+    "outOfOrderWarning": "Migrations are tested in version order. Running this one now can give this database a schema the others do not have.",
+    "orphans_one": "{{count}} migration is recorded in this database but its file is missing:",
+    "orphans_other": "{{count}} migrations are recorded in this database but their files are missing:",
     "blastRadius": {
       "title": "Blast Radius & Preflight",
       "analyzing": "Analyzing impact…",

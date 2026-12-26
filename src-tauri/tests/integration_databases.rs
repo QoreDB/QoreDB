@@ -3195,3 +3195,6 @@ async fn scylladb_e2e() -> EngineResult<()> {
 #[cfg(feature = "pro")]
 #[path = "integration_databases/time_travel_capture.rs"]
 mod time_travel_capture;
+
+#[path = "integration_databases/migrations.rs"]
+mod migrations;

@@ -9,6 +9,7 @@
 use async_trait::async_trait;
 
 use crate::drivers::pg_compat::{self, SessionMap};
+use crate::drivers::postgres_utils::pg_error_message;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamSender};
 use qore_core::types::{
@@ -78,7 +79,7 @@ impl DataEngine for CockroachDbDriver {
         let current_db: (String,) = sqlx::query_as("SELECT current_database()")
             .fetch_one(pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let rows: Vec<(String,)> = sqlx::query_as(
             r#"
@@ -92,7 +93,7 @@ impl DataEngine for CockroachDbDriver {
         )
         .fetch_all(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         Ok(rows
             .into_iter()
@@ -127,7 +128,7 @@ impl DataEngine for CockroachDbDriver {
         .bind(&search_pattern)
         .fetch_one(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let mut query_str = r#"
             SELECT table_name AS name,
@@ -146,13 +147,13 @@ impl DataEngine for CockroachDbDriver {
             }
         }
 
-        let rows: Vec<(String, String)> = sqlx::query_as(&query_str)
+        let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
             .bind(schema)
             .bind(&search_pattern)
             .bind(&search_pattern)
             .fetch_all(pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let collections = rows
             .into_iter()
@@ -531,10 +532,10 @@ impl DataEngine for CockroachDbDriver {
         let sql = format!("ANALYZE {qualified}");
         let start = std::time::Instant::now();
 
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .execute(&pg.pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         Ok(MaintenanceResult {
             executed_command: sql,

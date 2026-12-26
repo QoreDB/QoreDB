@@ -21,7 +21,7 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::drivers::postgres_utils::{
     EnumLabelMap, PgDecoder, bind_param, build_decoders, collect_enum_type_oids, columns_and_rows,
-    convert_row_with_decoders, get_column_info, load_enum_labels,
+    convert_row_with_decoders, get_column_info, load_enum_labels, pg_error_message,
 };
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
@@ -105,7 +105,7 @@ pub async fn create_pg_pool(
         .connect(conn_str)
         .await
         .map_err(|e| {
-            let msg = e.to_string();
+            let msg = pg_error_message(&e);
             if classify_auth_error && msg.contains("password authentication failed") {
                 EngineError::auth_failed(msg)
             } else {
@@ -117,7 +117,7 @@ pub async fn create_pg_pool(
         sqlx::query("SELECT 1")
             .execute(&pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     }
 
     Ok(pool)
@@ -231,10 +231,10 @@ pub async fn run_maintenance(
 
     let start = Instant::now();
     // VACUUM cannot run inside a transaction, so always run on the pool directly.
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .execute(&pg.pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
@@ -281,7 +281,7 @@ pub async fn truncate_all(
         .fetch_all(&pg.pool)
         .await
     }
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     if tables.is_empty() {
         return Ok(TruncateAllResult {
@@ -310,10 +310,13 @@ pub async fn truncate_all(
     );
 
     let start = Instant::now();
-    sqlx::query(&sql).execute(&pg.pool).await.map_err(|e| {
-        tracing::error!("{}: Failed to truncate all tables: {}", driver_label, e);
-        EngineError::execution_error(e.to_string())
-    })?;
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pg.pool)
+        .await
+        .map_err(|e| {
+            tracing::error!("{}: Failed to truncate all tables: {}", driver_label, e);
+            EngineError::execution_error(pg_error_message(&e))
+        })?;
     let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
     let count = truncated_tables.len();
@@ -342,10 +345,10 @@ pub async fn apply_namespace_on_conn(
     }
 
     if let Some(statement) = namespace_statement(driver_id, namespace.as_ref(), in_transaction) {
-        sqlx::query(&statement)
+        sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
             .execute(&mut **conn)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     }
 
     Ok(())
@@ -398,7 +401,7 @@ pub async fn fetch_backend_pid(conn: &mut PoolConnection<Postgres>) -> EngineRes
     sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&mut **conn)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))
 }
 
 // Connection lifecycle
@@ -458,7 +461,9 @@ pub async fn ping(sessions: &SessionMap, session: SessionId) -> EngineResult<()>
     sqlx::query("SELECT 1")
         .execute(&pg.pool)
         .await
-        .map_err(|e| EngineError::connection_failed(format!("Ping failed: {e}")))?;
+        .map_err(|e| {
+            EngineError::connection_failed(format!("Ping failed: {}", pg_error_message(&e)))
+        })?;
     Ok(())
 }
 
@@ -492,10 +497,10 @@ pub async fn execute_in_namespace(
         let result = if returns_rows {
             exec_rows_on_conn(conn, &pg.pool, query, start).await?
         } else {
-            let r = sqlx::query(query)
+            let r = sqlx::query(sqlx::AssertSqlSafe(query))
                 .execute(&mut **conn)
                 .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
             QueryResult::with_affected_rows(
                 r.rows_affected(),
                 start.elapsed().as_micros() as f64 / 1000.0,
@@ -514,7 +519,7 @@ pub async fn execute_in_namespace(
             .pool
             .acquire()
             .await
-            .map_err(|e| EngineError::connection_failed(e.to_string()))?;
+            .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
 
         let backend_pid = fetch_backend_pid(&mut conn).await?;
         {
@@ -527,10 +532,10 @@ pub async fn execute_in_namespace(
         let result = if returns_rows {
             exec_rows_on_conn(&mut conn, &pg.pool, query, start).await?
         } else {
-            let r = sqlx::query(query)
+            let r = sqlx::query(sqlx::AssertSqlSafe(query))
                 .execute(&mut *conn)
                 .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
             QueryResult::with_affected_rows(
                 r.rows_affected(),
                 start.elapsed().as_micros() as f64 / 1000.0,
@@ -554,11 +559,11 @@ async fn exec_rows_on_conn(
     query: &str,
     start: Instant,
 ) -> EngineResult<QueryResult> {
-    let pg_rows: Vec<PgRow> = sqlx::query(query)
+    let pg_rows: Vec<PgRow> = sqlx::query(sqlx::AssertSqlSafe(query))
         .fetch_all(&mut **conn)
         .await
         .map_err(|e| {
-            let msg = e.to_string();
+            let msg = pg_error_message(&e);
             if msg.contains("syntax") {
                 EngineError::syntax_error(msg)
             } else {
@@ -615,7 +620,7 @@ pub async fn execute_stream_in_namespace(
         .pool
         .acquire()
         .await
-        .map_err(|e| EngineError::connection_failed(e.to_string()))?;
+        .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
 
     apply_namespace_on_conn(&mut conn, driver_id, &namespace, query, false).await?;
 
@@ -637,7 +642,7 @@ pub async fn execute_stream_in_namespace(
         active.insert(query_id, backend_pid);
     }
 
-    let mut stream = sqlx::query(query).fetch(&mut *conn);
+    let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(&mut *conn);
     let mut columns_sent = false;
     let mut row_count = 0;
     let mut stream_error: Option<String> = None;
@@ -689,7 +694,7 @@ pub async fn execute_stream_in_namespace(
                 }
             }
             Err(e) => {
-                let error_msg = e.to_string();
+                let error_msg = pg_error_message(&e);
                 let _ = sender.send(StreamEvent::Error(error_msg.clone())).await;
                 stream_error = Some(error_msg);
                 break;
@@ -746,7 +751,7 @@ pub async fn cancel(
         .pool
         .acquire()
         .await
-        .map_err(|e| EngineError::connection_failed(e.to_string()))?;
+        .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
 
     // `pg_cancel_backend` returns `false` when the PID is unknown or already
     // gone. The original code threw the return value away, so the frontend
@@ -761,7 +766,7 @@ pub async fn cancel(
             .bind(*pid)
             .fetch_one(&mut *conn)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         if !cancelled {
             tracing::warn!(
                 pid = pid,
@@ -771,7 +776,7 @@ pub async fn cancel(
                 .bind(*pid)
                 .fetch_one(&mut *conn)
                 .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
             if !terminated {
                 failures.push(*pid);
             }
@@ -815,7 +820,12 @@ pub async fn begin_transaction(sessions: &SessionMap, session: SessionId) -> Eng
     sqlx::query("BEGIN")
         .execute(&mut *conn)
         .await
-        .map_err(|e| EngineError::execution_error(format!("Failed to begin transaction: {}", e)))?;
+        .map_err(|e| {
+            EngineError::execution_error(format!(
+                "Failed to begin transaction: {}",
+                pg_error_message(&e)
+            ))
+        })?;
 
     *tx = Some(conn);
     Ok(())
@@ -855,7 +865,8 @@ pub async fn commit(sessions: &SessionMap, session: SessionId) -> EngineResult<(
     if let Err(error) = sqlx::query("COMMIT").execute(&mut *conn).await {
         conn.close_on_drop();
         return Err(EngineError::execution_error(format!(
-            "Failed to commit transaction: {error}"
+            "Failed to commit transaction: {}",
+            pg_error_message(&error)
         )));
     }
 
@@ -880,7 +891,10 @@ pub async fn rollback(sessions: &SessionMap, session: SessionId) -> EngineResult
         .execute(&mut *conn)
         .await
         .map_err(|e| {
-            EngineError::execution_error(format!("Failed to rollback transaction: {}", e))
+            EngineError::execution_error(format!(
+                "Failed to rollback transaction: {}",
+                pg_error_message(&e)
+            ))
         })?;
 
     Ok(())
@@ -965,7 +979,7 @@ async fn insert_row_with_qualification(
         } else {
             check.fetch_one(&pg.pool).await
         }
-        .map_err(|error| EngineError::execution_error(error.to_string()))?
+        .map_err(|error| EngineError::execution_error(pg_error_message(&error)))?
     };
     let mut keys: Vec<&String> = data.columns.keys().collect();
     keys.sort();
@@ -998,7 +1012,7 @@ async fn insert_row_with_qualification(
                 .join(", "),
         );
     }
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
     for k in &keys {
         let val = data.columns.get(*k).unwrap();
         query = bind_param(query, val);
@@ -1010,7 +1024,7 @@ async fn insert_row_with_qualification(
         } else {
             query.fetch_all(&pg.pool).await
         }
-        .map_err(|error| EngineError::execution_error(error.to_string()))?;
+        .map_err(|error| EngineError::execution_error(pg_error_message(&error)))?;
         let count = rows.len();
         // The INSERT has succeeded. A decoding failure must not report a failed
         // write that a caller could retry; omit optional evidence instead.
@@ -1041,7 +1055,7 @@ async fn insert_row_with_qualification(
         query.execute(&pg.pool).await
     };
 
-    let result = result.map_err(|e| EngineError::execution_error(e.to_string()))?;
+    let result = result.map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     Ok(QueryResult::with_affected_rows(
         result.rows_affected(),
         start.elapsed().as_micros() as f64 / 1000.0,
@@ -1127,7 +1141,7 @@ async fn update_row_with_qualification(
         where_clauses.join(" AND ")
     );
 
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
     for k in &data_keys {
         query = bind_param(query, data.columns.get(*k).unwrap());
     }
@@ -1143,7 +1157,7 @@ async fn update_row_with_qualification(
         query.execute(&pg.pool).await
     };
 
-    let result = result.map_err(|e| EngineError::execution_error(e.to_string()))?;
+    let result = result.map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     Ok(QueryResult::with_affected_rows(
         result.rows_affected(),
         start.elapsed().as_micros() as f64 / 1000.0,
@@ -1204,7 +1218,7 @@ async fn delete_row_with_qualification(
         where_clauses.join(" AND ")
     );
 
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
     for k in &pk_keys {
         query = bind_param(query, primary_key.columns.get(*k).unwrap());
     }
@@ -1217,7 +1231,7 @@ async fn delete_row_with_qualification(
         query.execute(&pg.pool).await
     };
 
-    let result = result.map_err(|e| EngineError::execution_error(e.to_string()))?;
+    let result = result.map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     Ok(QueryResult::with_affected_rows(
         result.rows_affected(),
         start.elapsed().as_micros() as f64 / 1000.0,
@@ -1307,7 +1321,7 @@ async fn peek_foreign_key_with_qualification(
         table_ref, column_ref, limit
     );
 
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
     query = bind_param(query, value);
 
     let start = Instant::now();
@@ -1317,7 +1331,7 @@ async fn peek_foreign_key_with_qualification(
     } else {
         query.fetch_all(&pg.pool).await
     }
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     rows_to_result(pg_rows, &pg.pool, start).await
 }
@@ -1504,16 +1518,16 @@ async fn query_table_with_dialect(
                         .await
                 }
             }
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
             let mut search_clauses: Vec<String> = Vec::new();
             for col_row in &columns_rows {
                 let col_name: String = col_row
                     .try_get("column_name")
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
                 let data_type: String = col_row
                     .try_get("data_type")
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
                 let normalized_type = data_type.to_ascii_uppercase();
                 let is_unsearchable = if duckdb_dialect {
@@ -1606,7 +1620,7 @@ async fn query_table_with_dialect(
             "SELECT COUNT(*)::bigint AS cnt FROM {}{}",
             table_ref, where_sql
         );
-        let mut count_query = sqlx::query(&count_sql);
+        let mut count_query = sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str()));
         for val in &bind_values {
             count_query = bind_param(count_query, val);
         }
@@ -1628,7 +1642,7 @@ async fn query_table_with_dialect(
                     .pool
                     .acquire()
                     .await
-                    .map_err(|e| EngineError::connection_failed(e.to_string()))?;
+                    .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
                 let pid = fetch_backend_pid(&mut conn).await?;
                 track_query(&pg, options.query_id, pid).await;
                 let outcome = count_query.fetch_one(&mut *conn).await;
@@ -1636,11 +1650,11 @@ async fn query_table_with_dialect(
                 outcome
             }
         }
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let total_rows: i64 = count_row
             .try_get("cnt")
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         Some(total_rows.max(0) as u64)
     } else {
         None
@@ -1666,7 +1680,7 @@ async fn query_table_with_dialect(
         )
     };
 
-    let mut data_query = sqlx::query(&data_sql);
+    let mut data_query = sqlx::query(sqlx::AssertSqlSafe(data_sql.as_str()));
     for val in &bind_values {
         data_query = bind_param(data_query, val);
     }
@@ -1682,7 +1696,7 @@ async fn query_table_with_dialect(
             data_query.fetch_all(&pg.pool).await
         }
     }
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
@@ -1837,7 +1851,7 @@ pub async fn describe_table_core(
     .bind(table)
     .fetch_all(pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     // Primary keys
     let pk_rows: Vec<(String,)> = sqlx::query_as(
@@ -1855,7 +1869,7 @@ pub async fn describe_table_core(
     .bind(table)
     .fetch_all(pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let pk_columns: Vec<String> = pk_rows.into_iter().map(|(n,)| n).collect();
 
@@ -1881,7 +1895,7 @@ pub async fn describe_table_core(
     .bind(table)
     .fetch_all(pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let foreign_keys: Vec<ForeignKey> = fk_rows
         .into_iter()
@@ -1938,7 +1952,7 @@ pub async fn describe_table_core(
         .bind(table)
         .fetch_optional(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let (n_live_tup, reltuples, total_bytes) = stats.unwrap_or((None, None, 0));
         let est = n_live_tup.or_else(|| {
@@ -1966,7 +1980,7 @@ pub async fn describe_table_core(
         .bind(table)
         .fetch_optional(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let (reltuples, total_bytes) = stats.unwrap_or((None, 0));
         let est = reltuples.and_then(|r| {
@@ -1991,10 +2005,10 @@ pub async fn describe_table_core(
             quote_ident(schema),
             quote_ident(table)
         );
-        let exact_count: i64 = sqlx::query_scalar(&count_sql)
+        let exact_count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql.as_str()))
             .fetch_one(pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         if exact_count < 0 {
             None
         } else {
@@ -2027,7 +2041,7 @@ pub async fn describe_table_core(
     .bind(table)
     .fetch_all(pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let indexes: Vec<TableIndex> = index_rows
         .into_iter()
@@ -2070,7 +2084,7 @@ pub async fn list_namespaces_default(
     let current_db: (String,) = sqlx::query_as("SELECT current_database()")
         .fetch_one(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let rows: Vec<(String,)> = sqlx::query_as(
         r#"
@@ -2083,7 +2097,7 @@ pub async fn list_namespaces_default(
     )
     .fetch_all(pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     Ok(rows
         .into_iter()
@@ -2125,7 +2139,7 @@ pub async fn list_collections_default(
     .bind(&search_pattern)
     .fetch_one(pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let mut query_str = r#"
         SELECT name, ctype FROM (
@@ -2151,13 +2165,13 @@ pub async fn list_collections_default(
         }
     }
 
-    let rows: Vec<(String, String)> = sqlx::query_as(&query_str)
+    let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
         .bind(schema)
         .bind(&search_pattern)
         .bind(&search_pattern)
         .fetch_all(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let collections = rows
         .into_iter()
@@ -2215,7 +2229,7 @@ pub async fn list_routines(
     .bind(&type_filter)
     .fetch_one(pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let mut query_str = r#"
         SELECT p.proname::text, p.prokind::text,
@@ -2239,14 +2253,14 @@ pub async fn list_routines(
     }
 
     let rows: Vec<(String, String, String, Option<String>, Option<String>)> =
-        sqlx::query_as(&query_str)
+        sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
             .bind(schema)
             .bind(&search_pattern)
             .bind(&search_pattern)
             .bind(&type_filter)
             .fetch_all(pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let routines = rows
         .into_iter()
@@ -2324,7 +2338,7 @@ pub async fn get_routine_definition(
         .bind(args_bind)
         .fetch_optional(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?
         .ok_or_else(|| {
             EngineError::execution_error(format!(
                 "Routine '{}' not found in schema '{}'",
@@ -2370,10 +2384,10 @@ pub async fn drop_routine(
     );
 
     let start = Instant::now();
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .execute(&pg.pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     Ok(RoutineOperationResult {
         success: true,
@@ -2410,7 +2424,7 @@ pub async fn list_triggers(
     .bind(&search_pattern)
     .fetch_one(pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let mut query_str = r#"
         SELECT t.tgname::text, c.relname::text, t.tgtype::int,
@@ -2432,12 +2446,13 @@ pub async fn list_triggers(
         }
     }
 
-    let rows: Vec<(String, String, i32, String, String)> = sqlx::query_as(&query_str)
-        .bind(schema)
-        .bind(&search_pattern)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    let rows: Vec<(String, String, i32, String, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
+            .bind(schema)
+            .bind(&search_pattern)
+            .fetch_all(pool)
+            .await
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let triggers = rows
         .into_iter()
@@ -2485,7 +2500,7 @@ pub async fn get_trigger_definition(
     .bind(trigger_name)
     .fetch_optional(&pg.pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?
     .ok_or_else(|| EngineError::execution_error("Trigger not found"))?;
 
     let (name, table_name, tg_type, enabled_char, function_name, definition) = row;
@@ -2520,10 +2535,10 @@ pub async fn drop_trigger(
     );
 
     let start = Instant::now();
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .execute(&pg.pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     Ok(TriggerOperationResult {
         success: true,
@@ -2554,10 +2569,10 @@ pub async fn toggle_trigger(
     );
 
     let start = Instant::now();
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .execute(&pg.pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     Ok(TriggerOperationResult {
         success: true,
@@ -2584,17 +2599,20 @@ pub async fn create_schema(
     }
 
     let query = format!("CREATE SCHEMA {}", quote_ident(name));
-    sqlx::query(&query).execute(&pg.pool).await.map_err(|e| {
-        tracing::error!("{}: Failed to create schema: {}", driver_label, e);
-        let msg = e.to_string();
-        if msg.contains("permission denied") {
-            EngineError::auth_failed(format!("Permission denied: {}", msg))
-        } else if msg.contains("exists") {
-            EngineError::validation(format!("Schema '{}' already exists", name))
-        } else {
-            EngineError::execution_error(msg)
-        }
-    })?;
+    sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
+        .execute(&pg.pool)
+        .await
+        .map_err(|e| {
+            tracing::error!("{}: Failed to create schema: {}", driver_label, e);
+            let msg = pg_error_message(&e);
+            if msg.contains("permission denied") {
+                EngineError::auth_failed(format!("Permission denied: {}", msg))
+            } else if msg.contains("exists") {
+                EngineError::validation(format!("Schema '{}' already exists", name))
+            } else {
+                EngineError::execution_error(msg)
+            }
+        })?;
 
     Ok(())
 }
@@ -2614,17 +2632,20 @@ pub async fn drop_schema(
     }
 
     let query = format!("DROP SCHEMA {} CASCADE", quote_ident(name));
-    sqlx::query(&query).execute(&pg.pool).await.map_err(|e| {
-        tracing::error!("{}: Failed to drop schema: {}", driver_label, e);
-        let msg = e.to_string();
-        if msg.contains("permission denied") {
-            EngineError::auth_failed(format!("Permission denied: {}", msg))
-        } else if msg.contains("does not exist") {
-            EngineError::validation(format!("Schema '{}' does not exist", name))
-        } else {
-            EngineError::execution_error(msg)
-        }
-    })?;
+    sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
+        .execute(&pg.pool)
+        .await
+        .map_err(|e| {
+            tracing::error!("{}: Failed to drop schema: {}", driver_label, e);
+            let msg = pg_error_message(&e);
+            if msg.contains("permission denied") {
+                EngineError::auth_failed(format!("Permission denied: {}", msg))
+            } else if msg.contains("does not exist") {
+                EngineError::validation(format!("Schema '{}' does not exist", name))
+            } else {
+                EngineError::execution_error(msg)
+            }
+        })?;
 
     tracing::info!("{}: Successfully dropped schema '{}'", driver_label, name);
     Ok(())
@@ -2792,7 +2813,14 @@ mod tests {
         let params: HashMap<&str, String> = query
             .split('&')
             .filter_map(|pair| pair.split_once('='))
-            .map(|(k, v)| (k, percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned()))
+            .map(|(k, v)| {
+                (
+                    k,
+                    percent_encoding::percent_decode_str(v)
+                        .decode_utf8_lossy()
+                        .into_owned(),
+                )
+            })
             .collect();
         assert_eq!(params["sslrootcert"], "/certs/ca.crt");
         assert_eq!(params["sslcert"], r"C:\Users\me\My Certs\client&1.crt");

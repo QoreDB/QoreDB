@@ -11,7 +11,7 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use qore_core::error::{EngineError, EngineResult};
 use reqwest::Client as HttpClient;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue};
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs8::{DecodePrivateKey, EncodePublicKey};
 use serde::Serialize;
@@ -38,8 +38,8 @@ impl KeyPair {
                  `openssl pkcs8 -topk8 -nocrypt -in key.p8 -out key.pem`",
             ));
         }
-        let private = RsaPrivateKey::from_pkcs8_pem(pem)
-            .or_else(|_| RsaPrivateKey::from_pkcs1_pem(pem))
+        let private = PrivateKey::from_pkcs8_pem(pem)
+            .or_else(|_| PrivateKey::from_pkcs1_pem(pem))
             .map_err(|e| EngineError::auth_failed(format!("Cannot read the private key: {e}")))?;
         let public_der = private
             .to_public_key()

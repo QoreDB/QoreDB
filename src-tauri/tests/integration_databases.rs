@@ -706,6 +706,17 @@ async fn postgres_e2e() -> EngineResult<()> {
         .await?;
     assert!(!result.rows.is_empty());
 
+    // The server also sends a line of its own source code with every error.
+    let error = driver
+        .execute(session, "SELECT missing_column", QueryId::new())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.ends_with("column \"missing_column\" does not exist"),
+        "{error}"
+    );
+
     let cancel_id = QueryId::new();
     let driver_clone = Arc::clone(&driver);
     let handle = tokio::spawn(async move {
@@ -2441,7 +2452,11 @@ async fn sqlserver_namespaces_keep_user_schemas_e2e() -> EngineResult<()> {
     // any user schema named like `dbuser1`.
     let schema = format!("dbuser{}", Uuid::new_v4().simple());
     driver
-        .execute(session, &format!("CREATE SCHEMA [{schema}]"), QueryId::new())
+        .execute(
+            session,
+            &format!("CREATE SCHEMA [{schema}]"),
+            QueryId::new(),
+        )
         .await?;
 
     let listed = driver.list_namespaces(session).await;

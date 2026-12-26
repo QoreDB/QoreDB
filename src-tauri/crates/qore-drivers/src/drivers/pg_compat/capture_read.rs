@@ -81,7 +81,7 @@ pub(crate) async fn query_table(
             let mut conn = timeout(Duration::from_secs(2), pg.pool.acquire())
                 .await
                 .map_err(|_| EngineError::Timeout { timeout_ms: 2000 })?
-                .map_err(|error| EngineError::connection_failed(error.to_string()))?;
+                .map_err(|error| EngineError::connection_failed(pg_error_message(&error)))?;
             match timeout(
                 RECOVERY_TIMEOUT,
                 read_isolated(&mut conn, false, &table, &sql, &filters),
@@ -144,10 +144,10 @@ async fn read_isolated(
     } else {
         "BEGIN READ ONLY".into()
     };
-    sqlx::query(&begin)
+    sqlx::query(sqlx::AssertSqlSafe(begin.as_str()))
         .execute(&mut *conn)
         .await
-        .map_err(|error| EngineError::transaction_error(error.to_string()))?;
+        .map_err(|error| EngineError::transaction_error(pg_error_message(&error)))?;
     let rows = async {
         // Keep a stricter caller timeout. ROLLBACK TO restores the prior local
         // setting on both success and failure, including after cancellation.
@@ -158,12 +158,12 @@ async fn read_isolated(
         if !unrestricted {
             return Ok(None);
         }
-        let mut query = sqlx::query(sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
         for filter in filters {
             query = bind_param(query, &filter.value);
         }
         query.fetch_all(&mut *conn).await.map(Some)
-    }.await.map_err(|error: sqlx::Error| EngineError::execution_error(error.to_string()))
+    }.await.map_err(|error: sqlx::Error| EngineError::execution_error(pg_error_message(&error)))
         .and_then(|rows| rows.ok_or_else(|| EngineError::not_supported("Row security prevents complete capture")));
 
     // Always discard side effects of optional reads as well as local settings.
@@ -172,15 +172,17 @@ async fn read_isolated(
     } else {
         "ROLLBACK".into()
     };
-    sqlx::query(&rollback)
+    sqlx::query(sqlx::AssertSqlSafe(rollback.as_str()))
         .execute(&mut *conn)
         .await
-        .map_err(|error| EngineError::transaction_error(error.to_string()))?;
+        .map_err(|error| EngineError::transaction_error(pg_error_message(&error)))?;
     if in_transaction {
-        sqlx::query(&format!("RELEASE SAVEPOINT {savepoint}"))
-            .execute(&mut *conn)
-            .await
-            .map_err(|error| EngineError::transaction_error(error.to_string()))?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "RELEASE SAVEPOINT {savepoint}"
+        )))
+        .execute(&mut *conn)
+        .await
+        .map_err(|error| EngineError::transaction_error(pg_error_message(&error)))?;
     }
     Ok(rows)
 }

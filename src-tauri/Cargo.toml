@@ -6,11 +6,8 @@
 # ============================================================================
 
 [workspace]
-members = ["crates/*", "vendor/sqlx-mysql"]
+members = ["crates/*"]
 resolver = "2"
-
-[patch.crates-io]
-sqlx-mysql = { path = "vendor/sqlx-mysql" }
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -38,7 +35,7 @@ base64 = "0.22"
 sqlparser = "0.60"
 url = "2"
 jsonwebtoken = "9"
-rsa = "0.9"
+rsa = "0.10"
 sha2 = "0.10"
 percent-encoding = "2"
 
@@ -47,7 +44,7 @@ tracing = "0.1"
 rust_decimal = { version = "1", features = ["serde"] }
 bigdecimal = "0.4"
 
-sqlx = { version = "0.8", default-features = false, features = [
+sqlx = { version = "0.9.1", default-features = false, features = [
     "runtime-tokio",
     "tls-rustls",
     "chrono",

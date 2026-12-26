@@ -54,7 +54,7 @@ pub async fn list_hypertables(
         sqlx::query_as("SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'")
             .fetch_optional(pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     if installed.is_none() {
         return Ok(Vec::new());
     }
@@ -64,7 +64,7 @@ pub async fn list_hypertables(
         .bind(schema)
         .fetch_all(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     rows.into_iter().map(hypertable_from_row).collect()
 }

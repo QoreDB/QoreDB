@@ -115,7 +115,7 @@ failures, collisions and refusal of incomplete baselines separately.
 `pnpm test` runs `test:ts` followed by `test:rust`. The latter runs `cargo test`
 in `src-tauri`, whose root is also the `qoredb` package. It does not run all
 workspace members' unit tests. Use explicit `-p` for changed crates. A workspace
-run includes the vendored SQLx package and a much broader dependency/feature set.
+run covers a much broader dependency and feature set.
 
 ## Frontend bundle measurements
 

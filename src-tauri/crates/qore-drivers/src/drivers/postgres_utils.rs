@@ -13,6 +13,15 @@ use uuid::Uuid;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::types::{ColumnInfo, Row as QRow, Value};
 
+/// sqlx appends the `L` field of a server error, a line of the PostgreSQL
+/// source code, which reads as a line of the user's query. Keep the message.
+pub(crate) fn pg_error_message(error: &sqlx::Error) -> String {
+    match error {
+        sqlx::Error::Database(db) => format!("error returned from database: {}", db.message()),
+        other => other.to_string(),
+    }
+}
+
 /// Map from enum value OID to its label string
 pub(crate) type EnumLabelMap = HashMap<u32, String>;
 

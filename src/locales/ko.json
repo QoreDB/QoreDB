@@ -1886,7 +1886,7 @@
     "reset": "초기화"
   },
   "dbtree": {
-    "emptyNamespaces": "ë°ì´í°ë² ì´ì¤ ëë ì¤í¤ë§ê° ììµëë¤",
+    "emptyNamespaces": "데이터베이스 또는 스키마가 없습니다",
     "schemasHeader": "스키마",
     "databasesHeader": "데이터베이스",
     "schema": "스키마",
@@ -1907,6 +1907,13 @@
     "keys": "키",
     "open": "열기",
     "refresh": "새로고침",
+    "favorite": "즐겨찾기",
+    "setFavorite": "즐겨찾기로 설정",
+    "unsetFavorite": "즐겨찾기에서 제거",
+    "hide": "숨기기",
+    "unhide": "다시 표시",
+    "showHidden": "숨긴 항목 표시 ({{count}})",
+    "allHidden": "모든 항목이 숨겨져 있습니다",
     "tools": "데이터베이스 도구",
     "noCollections": "테이블 없음",
     "noDocuments": "문서 없음",

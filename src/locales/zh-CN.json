@@ -1886,7 +1886,7 @@
     "reset": "重置"
   },
   "dbtree": {
-    "emptyNamespaces": "æªæ¾å°æ°æ®åºææ¶æ",
+    "emptyNamespaces": "未找到数据库或架构",
     "schemasHeader": "架构",
     "databasesHeader": "数据库",
     "schema": "架构",
@@ -1907,6 +1907,13 @@
     "keys": "键",
     "open": "打开",
     "refresh": "刷新",
+    "favorite": "收藏",
+    "setFavorite": "设为收藏",
+    "unsetFavorite": "取消收藏",
+    "hide": "隐藏",
+    "unhide": "重新显示",
+    "showHidden": "显示隐藏项（{{count}}）",
+    "allHidden": "所有项目均已隐藏",
     "tools": "数据库工具",
     "noCollections": "没有表",
     "noDocuments": "没有文档",

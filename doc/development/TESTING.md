@@ -48,7 +48,8 @@ node scripts/test-inline-edit-ui.mjs
 The fixture mocks IPC and providers inside its own browser context: it never
 connects to a database, saves a connection, activates a licence or executes an
 export. It checks five retained pages, scroll, selection, keyboard focus, failed
-and late writes, concurrent paging and deferred dialogs. A screenshot is written
+and late writes, concurrent paging, deferred dialogs and the horizontal position
+after a sort, a filter or a refresh. A screenshot is written
 to `.perf/inline-edit-ui.png` (override with `QOREDB_UI_SCREENSHOT`). Do not run a
 Vite production build concurrently: dev-server reloads would reset the fixture.
 This browser check complements the pure reconciliation tests and the SQLite
@@ -246,6 +247,14 @@ and hook with simulated IPC: workspace switch/return, stale status and previews,
 late actions, exact workspace/run targets and retry after cancellation failure.
 It uses the same Vite server and browser environment overrides. This does not
 exercise native Tauri command dispatch or real database connections.
+
+### Hidden and favorite databases
+
+`node scripts/test-namespace-preferences-ui.mjs` mounts the real database tree,
+connection dashboard and full-text panel with simulated IPC. It checks that a
+preference survives a reload, that the favorite opens by itself, that hidden
+databases leave all three surfaces and the search scope, and that preferences
+stay with their connection. It uses the same Vite server and environment overrides.
 
 ### Isolated native profile qualification (Linux)
 

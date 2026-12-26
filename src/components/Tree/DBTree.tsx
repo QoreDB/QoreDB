@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Database,
   Eye,
+  EyeOff,
   FunctionSquare,
   Hash,
   Layers,
@@ -13,10 +14,11 @@ import {
   PlayCircle,
   Plus,
   Search,
+  Star,
   Table,
   Zap,
 } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -35,6 +37,14 @@ import {
   isMySqlFamily,
 } from '../../lib/connection/driverCapabilities';
 import { type Driver, getDriverMetadata } from '../../lib/connection/drivers';
+import {
+  arrangeNamespaces,
+  getNamespacePreferences,
+  isSameNamespace,
+  setFavoriteNamespace,
+  setNamespaceHidden,
+  useNamespacePreferences,
+} from '../../lib/connection/namespacePreferences';
 import { supportsVisualDdl } from '../../lib/ddl/typeDefinitions';
 import {
   type Collection,
@@ -151,6 +161,7 @@ export function DBTree({
   const [collapsedActiveNsKey, setCollapsedActiveNsKey] = useState<string | null>(null);
   const [schemaExportOpen, setSchemaExportOpen] = useState(false);
   const [schemaExportNamespace, setSchemaExportNamespace] = useState<Namespace | null>(null);
+  const [showHidden, setShowHidden] = useState(false);
   const collectionsPageSize = 50;
 
   const driverMeta = getDriverMetadata(driver);
@@ -164,6 +175,16 @@ export function DBTree({
   const hypertables = useHypertables(sessionId, expandedNamespace, driver, collections);
   const hypertableNames = new Set(hypertables.map(h => h.name));
   const isSearchModel = driverMeta.dataModel === 'search';
+
+  const savedConnectionId = connection?.id;
+  const preferences = useNamespacePreferences(savedConnectionId);
+  const arranged = useMemo(
+    () => arrangeNamespaces(namespaces, preferences),
+    [namespaces, preferences]
+  );
+  const listedNamespaces = showHidden
+    ? [...arranged.visible, ...arranged.hidden]
+    : arranged.visible;
 
   // Debounce search
   useEffect(() => {
@@ -332,6 +353,19 @@ export function DBTree({
     }
   }, [activeNamespace, collapsedActiveNsKey, expandedNs, refreshCollections, namespaces]);
 
+  // Open the favorite once per session, so its table search is ready right away.
+  // A tab that already points at a namespace keeps the priority.
+  const favoriteOpenedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (namespaces.length === 0 || favoriteOpenedForRef.current === sessionId) return;
+    favoriteOpenedForRef.current = sessionId;
+    const { favorite } = getNamespacePreferences(savedConnectionId);
+    const target = favorite && namespaces.find(ns => isSameNamespace(ns, favorite));
+    if (!target || activeNamespace || expandedNs) return;
+    setExpandedNs(getNsKey(target));
+    setExpandedNamespace(target);
+  }, [namespaces, sessionId, savedConnectionId, activeNamespace, expandedNs]);
+
   const canLoadMore = collections.length > 0 && collections.length < collectionsTotal;
 
   // Reload when search changes
@@ -453,6 +487,23 @@ export function DBTree({
         <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
           {t(driverMeta.treeRootLabel)}
         </span>
+        {arranged.hidden.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn(
+              'h-5 px-1 ml-auto gap-1 text-[11px]',
+              showHidden ? 'text-foreground' : 'text-muted-foreground'
+            )}
+            aria-pressed={showHidden}
+            aria-label={t('dbtree.showHidden', { count: arranged.hidden.length })}
+            title={t('dbtree.showHidden', { count: arranged.hidden.length })}
+            onClick={() => setShowHidden(value => !value)}
+          >
+            {showHidden ? <Eye size={12} /> : <EyeOff size={12} />}
+            {arranged.hidden.length}
+          </Button>
+        )}
         {driverMeta.createAction !== 'none' && (
           <Button
             variant="ghost"
@@ -495,11 +546,19 @@ export function DBTree({
           {t('dbtree.emptyNamespaces')}
         </div>
       )}
-      {namespaces.map((ns, index) => {
+      {namespaces.length > 0 && listedNamespaces.length === 0 && (
+        <div className="px-2 py-1 text-sm text-muted-foreground italic">
+          {t('dbtree.allHidden')}
+        </div>
+      )}
+      {listedNamespaces.map((ns, index) => {
         const key = getNsKey(ns);
         const isExpanded = expandedNs === key;
+        const isFavorite =
+          preferences.favorite !== null && isSameNamespace(preferences.favorite, ns);
+        const isHidden = index >= arranged.visible.length;
         const startsMotherDuckCatalog =
-          isMotherDuck && (index === 0 || namespaces[index - 1]?.database !== ns.database);
+          isMotherDuck && (index === 0 || listedNamespaces[index - 1]?.database !== ns.database);
 
         return (
           <div key={key}>
@@ -552,6 +611,18 @@ export function DBTree({
                 !connection?.read_only
               }
               isDocument={isDocumentDatabase(driver)}
+              isFavorite={isFavorite}
+              isHidden={isHidden}
+              onToggleFavorite={
+                savedConnectionId
+                  ? () => setFavoriteNamespace(savedConnectionId, isFavorite ? null : ns)
+                  : undefined
+              }
+              onToggleHidden={
+                savedConnectionId
+                  ? () => setNamespaceHidden(savedConnectionId, ns, !isHidden)
+                  : undefined
+              }
             >
               <button
                 type="button"
@@ -560,7 +631,8 @@ export function DBTree({
                 className={cn(
                   'flex items-center gap-2 w-full px-2 py-1.5 rounded-md hover:bg-accent/10 transition-colors text-left',
                   isExpanded ? 'text-foreground' : 'text-muted-foreground',
-                  isMotherDuck && 'pl-5'
+                  isMotherDuck && 'pl-5',
+                  isHidden && 'opacity-60'
                 )}
                 onClick={() => {
                   handleExpandNamespace(ns);
@@ -585,6 +657,13 @@ export function DBTree({
                       ? `${ns.database}.${ns.schema}`
                       : ns.database}
                 </span>
+                {isFavorite && (
+                  <Star
+                    size={12}
+                    className="ml-auto shrink-0 fill-current text-muted-foreground"
+                    aria-label={t('dbtree.favorite')}
+                  />
+                )}
               </button>
             </DatabaseContextMenu>
 

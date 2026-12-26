@@ -44,6 +44,7 @@ interface AppOverlaysProps {
   paletteCommands: CommandItem[];
   paletteFeatures: CommandItem[];
   sessionId: string | null;
+  connectionId?: string;
 }
 
 export const AppOverlays = memo(function AppOverlays({
@@ -55,6 +56,7 @@ export const AppOverlays = memo(function AppOverlays({
   paletteCommands,
   paletteFeatures,
   sessionId,
+  connectionId,
 }: AppOverlaysProps) {
   const searchOpen = useModalStore(s => s.searchOpen);
   const fulltextSearchOpen = useModalStore(s => s.fulltextSearchOpen);
@@ -126,6 +128,7 @@ export const AppOverlays = memo(function AppOverlays({
         isOpen={fulltextSearchOpen}
         onClose={() => setFulltextSearchOpen(false)}
         sessionId={sessionId}
+        connectionId={connectionId}
         onNavigateToTable={onNavigateToTable}
       />
       {showOnboarding && <OnboardingModal onComplete={() => setShowOnboarding(false)} />}

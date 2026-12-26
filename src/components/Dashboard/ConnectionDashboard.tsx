@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Database, Loader2, Plus, Terminal } from 'lucide-react';
+import { Database, EyeOff, Loader2, Plus, Star, Terminal } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CreateDatabaseModal } from '@/components/Tree/CreateDatabaseModal';
 import { Button } from '@/components/ui/button';
 import { useSchemaCache } from '@/hooks/useSchemaCache';
 import { type Driver, getDriverMetadata } from '@/lib/connection/drivers';
+import {
+  arrangeNamespaces,
+  isSameNamespace,
+  useNamespacePreferences,
+} from '@/lib/connection/namespacePreferences';
 import { ENVIRONMENT_CONFIG } from '@/lib/environment';
 import type { Namespace, SavedConnection } from '@/lib/tauri';
+import { cn } from '@/lib/utils';
 
 interface ConnectionDashboardProps {
   sessionId: string;
@@ -69,11 +75,21 @@ export function ConnectionDashboard({
     void loadNamespaces(true);
   }, [schemaRefreshTrigger, loadNamespaces]);
 
-  const sortedNamespaces = useMemo(() => {
-    return [...namespaces].sort((a, b) =>
-      `${a.database}.${a.schema || ''}`.localeCompare(`${b.database}.${b.schema || ''}`)
-    );
-  }, [namespaces]);
+  const preferences = useNamespacePreferences(connection?.id);
+  const [showHidden, setShowHidden] = useState(false);
+  const arranged = useMemo(
+    () =>
+      arrangeNamespaces(
+        [...namespaces].sort((a, b) =>
+          `${a.database}.${a.schema || ''}`.localeCompare(`${b.database}.${b.schema || ''}`)
+        ),
+        preferences
+      ),
+    [namespaces, preferences]
+  );
+  const listedNamespaces = showHidden
+    ? [...arranged.visible, ...arranged.hidden]
+    : arranged.visible;
 
   const titleLabel = connection?.name || t('connectionDashboard.unknownConnection');
   const createLabelKey =
@@ -140,7 +156,7 @@ export function ConnectionDashboard({
           </div>
         )}
 
-        {sortedNamespaces.length === 0 && !loading ? (
+        {namespaces.length === 0 && !loading ? (
           <div className="px-4 py-8 flex flex-col items-center justify-center text-center gap-4">
             <p className="text-sm text-muted-foreground">{t(emptyKey)}</p>
             <div className="flex gap-2">
@@ -158,7 +174,8 @@ export function ConnectionDashboard({
           </div>
         ) : (
           <div className="divide-y divide-border">
-            {sortedNamespaces.map(ns => {
+            {listedNamespaces.map((ns, index) => {
+              const isHidden = index >= arranged.visible.length;
               const label = ns.schema ? `${ns.database}.${ns.schema}` : ns.database;
               return (
                 <button
@@ -169,12 +186,32 @@ export function ConnectionDashboard({
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <Database size={14} className="shrink-0 text-muted-foreground" />
-                    <span className="truncate font-mono text-sm">{label}</span>
+                    <span className={cn('truncate font-mono text-sm', isHidden && 'opacity-60')}>
+                      {label}
+                    </span>
+                    {preferences.favorite && isSameNamespace(preferences.favorite, ns) && (
+                      <Star
+                        size={12}
+                        className="shrink-0 fill-current text-muted-foreground"
+                        aria-label={t('dbtree.favorite')}
+                      />
+                    )}
                   </span>
                   <span className="text-xs text-muted-foreground">{t('dbtree.open')}</span>
                 </button>
               );
             })}
+            {arranged.hidden.length > 0 && (
+              <button
+                type="button"
+                aria-pressed={showHidden}
+                className="w-full flex items-center gap-2 px-4 py-2 text-left text-xs text-muted-foreground hover:bg-muted/50 transition-colors"
+                onClick={() => setShowHidden(value => !value)}
+              >
+                <EyeOff size={14} className="shrink-0" />
+                {t('dbtree.showHidden', { count: arranged.hidden.length })}
+              </button>
+            )}
           </div>
         )}
       </div>

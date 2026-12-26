@@ -1886,7 +1886,7 @@
     "reset": "リセット"
   },
   "dbtree": {
-    "emptyNamespaces": "ãã¼ã¿ãã¼ã¹ã¾ãã¯ã¹ã­ã¼ããè¦ã¤ããã¾ãã",
+    "emptyNamespaces": "データベースまたはスキーマが見つかりません",
     "schemasHeader": "スキーマ",
     "databasesHeader": "データベース",
     "schema": "スキーマ",
@@ -1907,6 +1907,13 @@
     "keys": "キー",
     "open": "開く",
     "refresh": "更新",
+    "favorite": "お気に入り",
+    "setFavorite": "お気に入りに設定",
+    "unsetFavorite": "お気に入りから削除",
+    "hide": "非表示にする",
+    "unhide": "再表示する",
+    "showHidden": "非表示の項目を表示 ({{count}})",
+    "allHidden": "すべて非表示になっています",
     "tools": "データベースツール",
     "noCollections": "テーブルなし",
     "noDocuments": "ドキュメントなし",

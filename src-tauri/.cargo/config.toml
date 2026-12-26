@@ -19,22 +19,26 @@ jobs = 10
 # We do NOT use `target-cpu=native`: that would tie the binary to the build
 # machine's CPU and break portability of distributed artefacts.
 #
-# - x86-64-v3 = Haswell (2013+) — covers ~98% of Intel/AMD desktops, enables
-#   AVX2/BMI2/FMA for the compiler's autovectorizer.
+# - x86-64-v2 = Nehalem (2008+) / Bulldozer (2011+): SSE4.2 and POPCNT, no AVX.
+#   x86-64-v3 made every binary die with SIGILL at launch on CPUs without AVX2,
+#   which include 2013+ Pentium/Celeron parts and some virtual machines
+#   (https://github.com/QoreDB/QoreDB/issues/89). Crates that profit from AVX2
+#   (memchr, ring, DuckDB...) detect it at run time and are not affected.
+#   tests/cpu_baseline.rs and the release workflow guard this choice.
 # - apple-m1  = Apple Silicon baseline (M1/M2/M3/M4), enables NEON/ARMv8.5-A.
 # - Intel Mac (x86_64-apple-darwin) stays on the default macOS x86_64 baseline
 #   to preserve compatibility with older Intel Macs still supported by macOS.
 # ----------------------------------------------------------------------------
 
 [target.x86_64-unknown-linux-gnu]
-rustflags = ["-C", "target-cpu=x86-64-v3"]
+rustflags = ["-C", "target-cpu=x86-64-v2"]
 # Use mold linker if available (2-5x faster linking)
 # Install with: sudo pacman -S mold (Arch) or sudo apt install mold (Ubuntu)
 # linker = "clang"
-# rustflags = ["-C", "link-arg=-fuse-ld=mold", "-C", "target-cpu=x86-64-v3"]
+# rustflags = ["-C", "link-arg=-fuse-ld=mold", "-C", "target-cpu=x86-64-v2"]
 
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-cpu=x86-64-v3"]
+rustflags = ["-C", "target-cpu=x86-64-v2"]
 
 [target.aarch64-apple-darwin]
 rustflags = ["-C", "target-cpu=apple-m1"]

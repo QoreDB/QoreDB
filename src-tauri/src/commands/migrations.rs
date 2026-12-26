@@ -439,7 +439,12 @@ impl ApplyClaim {
     fn try_acquire(session: SessionId, version: &str) -> Option<Self> {
         let key = (session, version.to_string());
         let mut locks = apply_locks().lock().ok()?;
-        locks.insert(key.clone()).then_some(Self { key })
+        // Build the claim only once it is ours: dropping a refused one would lock
+        // the set again on this thread, then free a key someone else holds.
+        if !locks.insert(key.clone()) {
+            return None;
+        }
+        Some(Self { key })
     }
 }
 
@@ -1374,6 +1379,20 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_claim_excludes_the_same_migration_until_dropped() {
+        let session = SessionId::new();
+        let claim = ApplyClaim::try_acquire(session, "0001").expect("first claim");
+        assert!(ApplyClaim::try_acquire(session, "0001").is_none());
+        assert!(
+            ApplyClaim::try_acquire(session, "0001").is_none(),
+            "a refused claim must not free the one in progress"
+        );
+        assert!(ApplyClaim::try_acquire(session, "0002").is_some());
+        drop(claim);
+        assert!(ApplyClaim::try_acquire(session, "0001").is_some());
     }
 
     #[test]

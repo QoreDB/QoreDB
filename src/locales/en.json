@@ -1186,6 +1186,11 @@
         "rateLimit": "Rate limit per session: {{state}}",
         "idle": "Sessions idle for 10 minutes are closed.",
         "audit": "Every call is written to the audit log with the source “mcp”."
+      },
+      "migrations": {
+        "title": "Command-line migrations",
+        "description": "Switch on the connections “qore migrate apply” may write to. This is separate from AI agents, which never gain write access. Read-only connections stay refused.",
+        "toggle": "Allow command-line migrations"
       }
     },
     "localData": {

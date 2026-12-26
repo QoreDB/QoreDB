@@ -1186,6 +1186,11 @@
         "rateLimit": "Limite de débit par session : {{state}}",
         "idle": "Les sessions inactives depuis 10 minutes sont fermées.",
         "audit": "Chaque appel est inscrit dans le journal d’audit avec la source « mcp »."
+      },
+      "migrations": {
+        "title": "Migrations en ligne de commande",
+        "description": "Activez les connexions sur lesquelles « qore migrate apply » peut écrire. Ce réglage est distinct des agents IA, qui n’obtiennent jamais l’écriture. Les connexions en lecture seule restent refusées.",
+        "toggle": "Autoriser les migrations en ligne de commande"
       }
     },
     "localData": {

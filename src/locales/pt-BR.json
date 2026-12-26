@@ -1157,6 +1157,11 @@
         "rateLimit": "Limite de taxa por sessão: {{state}}",
         "idle": "Sessões ociosas por 10 minutos são encerradas.",
         "audit": "Cada chamada é registrada no log de auditoria com a origem “mcp”."
+      },
+      "migrations": {
+        "title": "Migrações pela linha de comando",
+        "description": "Ative as conexões em que \"qore migrate apply\" pode gravar. Esta opção é separada dos agentes de IA, que nunca recebem permissão de gravação. Conexões somente leitura continuam recusadas.",
+        "toggle": "Permitir migrações pela linha de comando"
       }
     },
     "localData": {

@@ -1157,6 +1157,11 @@
         "rateLimit": "Límite de frecuencia por sesión: {{state}}",
         "idle": "Las sesiones inactivas durante 10 minutos se cierran.",
         "audit": "Cada llamada se registra en el log de auditoría con la fuente «mcp»."
+      },
+      "migrations": {
+        "title": "Migraciones desde la línea de comandos",
+        "description": "Active las conexiones en las que «qore migrate apply» puede escribir. Este ajuste es independiente de los agentes de IA, que nunca obtienen permiso de escritura. Las conexiones de solo lectura se siguen rechazando.",
+        "toggle": "Permitir migraciones desde la línea de comandos"
       }
     },
     "localData": {

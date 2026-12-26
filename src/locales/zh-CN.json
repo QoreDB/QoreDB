@@ -1146,6 +1146,11 @@
         "rateLimit": "每个会话的速率限制:{{state}}",
         "idle": "空闲 10 分钟的会话将被关闭。",
         "audit": "每次调用都会以来源“mcp”写入审计日志。"
+      },
+      "migrations": {
+        "title": "命令行迁移",
+        "description": "开启“qore migrate apply”可以写入的连接。此设置与 AI 代理无关，代理永远不会获得写入权限。只读连接仍会被拒绝。",
+        "toggle": "允许命令行迁移"
       }
     },
     "localData": {

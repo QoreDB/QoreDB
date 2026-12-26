@@ -1157,6 +1157,11 @@
         "rateLimit": "Ratenbegrenzung pro Sitzung: {{state}}",
         "idle": "Sitzungen, die 10 Minuten inaktiv sind, werden geschlossen.",
         "audit": "Jeder Aufruf wird mit der Quelle „mcp“ im Audit-Log festgehalten."
+      },
+      "migrations": {
+        "title": "Migrationen über die Befehlszeile",
+        "description": "Schalten Sie die Verbindungen frei, auf die „qore migrate apply“ schreiben darf. Dies ist unabhängig von KI-Agenten, die nie Schreibzugriff erhalten. Schreibgeschützte Verbindungen werden weiterhin abgelehnt.",
+        "toggle": "Migrationen über die Befehlszeile erlauben"
       }
     },
     "localData": {

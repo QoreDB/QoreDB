@@ -113,6 +113,9 @@ pub struct SaveConnectionInput {
     /// `None` keeps the stored value, for callers that do not carry the flag.
     #[serde(default)]
     pub expose_to_agents: Option<bool>,
+    /// `None` keeps the stored value, for callers that do not carry the flag.
+    #[serde(default)]
+    pub allow_cli_migrations: Option<bool>,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -353,6 +356,7 @@ pub async fn save_connection(
     };
 
     let keep_exposure = input.expose_to_agents.is_none();
+    let keep_cli_migrations = input.allow_cli_migrations.is_none();
     let requested_masking = input.masking.clone();
     let pro = has_pro_license(&state).await;
     let mut connection = SavedConnection {
@@ -363,6 +367,7 @@ pub async fn save_connection(
         environment: input.environment,
         read_only: input.read_only,
         expose_to_agents: input.expose_to_agents.unwrap_or(false),
+        allow_cli_migrations: input.allow_cli_migrations.unwrap_or(false),
         host: input.host,
         port: input.port,
         username: input.username,
@@ -392,6 +397,10 @@ pub async fn save_connection(
             if keep_exposure {
                 connection.expose_to_agents = stored.as_ref().is_some_and(|c| c.expose_to_agents);
             }
+            if keep_cli_migrations {
+                connection.allow_cli_migrations =
+                    stored.as_ref().is_some_and(|c| c.allow_cli_migrations);
+            }
             let previous_masking = stored.map(|c| c.masking).unwrap_or_default();
             connection.masking = requested_masking.unwrap_or_else(|| previous_masking.clone());
             if let Err(error) = masking_change_allowed(pro, &previous_masking, &connection.masking)
@@ -418,6 +427,10 @@ pub async fn save_connection(
             let stored = storage.get_connection(&connection.id).ok();
             if keep_exposure {
                 connection.expose_to_agents = stored.as_ref().is_some_and(|c| c.expose_to_agents);
+            }
+            if keep_cli_migrations {
+                connection.allow_cli_migrations =
+                    stored.as_ref().is_some_and(|c| c.allow_cli_migrations);
             }
             let previous_masking = stored.map(|c| c.masking).unwrap_or_default();
             connection.masking = requested_masking.unwrap_or_else(|| previous_masking.clone());
@@ -469,6 +482,46 @@ pub async fn set_connection_exposed(
     connection_id: String,
     exposed: bool,
 ) -> Result<VaultResponse, String> {
+    update_stored_connection(
+        app,
+        state,
+        ws_manager,
+        project_id,
+        connection_id,
+        |connection| connection.expose_to_agents = exposed,
+    )
+    .await
+}
+
+/// Lets `qore migrate apply` write through a connection, or withdraws it.
+#[tauri::command]
+pub async fn set_connection_cli_migrations(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    ws_manager: State<'_, SharedWorkspaceManager>,
+    project_id: String,
+    connection_id: String,
+    allowed: bool,
+) -> Result<VaultResponse, String> {
+    update_stored_connection(
+        app,
+        state,
+        ws_manager,
+        project_id,
+        connection_id,
+        |connection| connection.allow_cli_migrations = allowed,
+    )
+    .await
+}
+
+async fn update_stored_connection(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    ws_manager: State<'_, SharedWorkspaceManager>,
+    project_id: String,
+    connection_id: String,
+    update: impl FnOnce(&mut SavedConnection),
+) -> Result<VaultResponse, String> {
     if state.lock().await.vault_lock.is_locked() {
         return Ok(VaultResponse {
             success: false,
@@ -482,7 +535,7 @@ pub async fn set_connection_exposed(
             .get_connection(&connection_id)
             .and_then(|mut connection| {
                 let credentials = ws_store.get_credentials(&connection_id)?;
-                connection.expose_to_agents = exposed;
+                update(&mut connection);
                 ws_store.save_connection(&connection, &credentials)
             }),
         None => {
@@ -496,7 +549,7 @@ pub async fn set_connection_exposed(
                 .get_connection(&connection_id)
                 .and_then(|mut connection| {
                     let credentials = storage.get_credentials(&connection_id)?;
-                    connection.expose_to_agents = exposed;
+                    update(&mut connection);
                     storage.save_connection(&connection, &credentials)
                 })
         }

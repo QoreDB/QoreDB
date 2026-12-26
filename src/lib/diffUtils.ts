@@ -249,7 +249,14 @@ export function formatDiffValue(value: Value): string {
 export function exportDiffAsCSV(diffResult: DiffResult): string {
   const { columns, rows } = diffResult;
 
-  const header = ['_status', '_comparison_incomplete', ...columns.map(c => c.name)];
+  const names = new Set(columns.map(c => c.name));
+  const metadataName = (name: string): string =>
+    names.has(name) ? metadataName(`_${name}`) : name;
+  const header = [
+    metadataName('_status'),
+    metadataName('_comparison_incomplete'),
+    ...columns.map(c => c.name),
+  ];
   const lines: string[] = [header.map(escapeCSV).join(',')];
 
   for (const row of rows) {
@@ -280,47 +287,38 @@ function escapeCSV(value: string): string {
   return value;
 }
 
+/** Version of the JSON layout below; bump it when the row shape changes. */
+export const DIFF_JSON_FORMAT_VERSION = 2;
+
+/**
+ * Column values live under `values` (and `previous` for the cells a modified row
+ * replaced), never beside the row metadata: `_status` or `_key` are valid SQL
+ * column names, and a JSON column may itself hold `{ old, new }`.
+ */
 export function exportDiffAsJSON(diffResult: DiffResult): string {
   const { columns, rows, stats } = diffResult;
 
+  const toObject = (cells: DiffCell[], onlyChanged = false) =>
+    Object.fromEntries(
+      columns.flatMap((column, index) =>
+        onlyChanged && !cells[index].changed ? [] : [[column.name, cells[index].value]]
+      )
+    );
+
   const exportData = {
+    formatVersion: DIFF_JSON_FORMAT_VERSION,
     incomplete: diffResult.incomplete,
     warnings: diffResult.warnings,
     columns: columns.map(c => ({ name: c.name, type: c.data_type })),
     stats,
-    rows: rows.map(row => {
-      const rowData: Record<string, unknown> = {
-        _status: row.status,
-        _key: row.rowKey,
-      };
-
-      if (row.status === 'removed') {
-        columns.forEach((col, i) => {
-          rowData[col.name] = row.leftCells[i].value;
-        });
-      } else if (row.status === 'added') {
-        columns.forEach((col, i) => {
-          rowData[col.name] = row.rightCells[i].value;
-        });
-      } else if (row.status === 'modified') {
-        columns.forEach((col, i) => {
-          if (row.leftCells[i].changed) {
-            rowData[col.name] = {
-              old: row.leftCells[i].value,
-              new: row.rightCells[i].value,
-            };
-          } else {
-            rowData[col.name] = row.leftCells[i].value;
-          }
-        });
-      } else {
-        columns.forEach((col, i) => {
-          rowData[col.name] = row.leftCells[i].value;
-        });
-      }
-
-      return rowData;
-    }),
+    rows: rows.map(row => ({
+      status: row.status,
+      key: row.rowKey,
+      values: toObject(
+        row.status === 'added' || row.status === 'modified' ? row.rightCells : row.leftCells
+      ),
+      ...(row.status === 'modified' ? { previous: toObject(row.leftCells, true) } : {}),
+    })),
   };
 
   return JSON.stringify(exportData, null, 2);

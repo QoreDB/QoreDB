@@ -99,12 +99,18 @@ principale : faire tourner PostgreSQL chez l'utilisateur.
 | L'extraction reste-t-elle cohérente et raisonnable ? | Extrait de 100 000 lignes sur un schéma avec cycles, toutes FK valides, durée et charge source mesurées |
 | Le masquage garde-t-il une base utilisable ? | Contraintes, unicité et jointures passent après substitution |
 
-Piste principale : la crate
-[postgresql_embedded](https://github.com/theseus-rs/postgresql-embedded) (0.22.0), qui
-télécharge ou embarque de vrais binaires PostgreSQL pour les trois systèmes. QoreDB
-épinglerait version et empreinte dans son propre manifeste. Sa licence PostgreSQL est à
-ajouter à `deny.toml` après validation. Le support d'extensions comme PostGIS ou pgvector
-n'est pas établi et doit être testé.
+Un [premier essai sous Linux](../tests/V0_2_0_POSTGRES_PROTOTYPE_2026-12-26.md) répond
+favorablement aux trois questions. Il reste à exécuter le serveur sur macOS et Windows.
+Ce qu'il fixe pour la suite :
+
+- Archives zonky plutôt que theseus : elles embarquent leurs bibliothèques et les
+  collations ICU. QoreDB épingle version et empreinte dans son propre manifeste, comme pour
+  l'IA locale. La licence PostgreSQL est à ajouter à `deny.toml` si la crate
+  [postgresql_embedded](https://github.com/theseus-rs/postgresql-embedded) est retenue.
+- PostGIS et pgvector ne sont pas fournis : refus expliqué, ou serveur de l'utilisateur.
+- Les FK nullables sont coupées au-delà du budget de lignes, avec le nombre de références
+  retirées ; sinon une simple hiérarchie copie toute la table.
+- Les deux extrémités d'une FK partagent toujours le même masque.
 
 `pglite-oxide` est écarté comme choix par défaut : une seule connexion à la fois.
 

@@ -16,7 +16,7 @@ use std::time::Instant;
 use futures::StreamExt;
 use sqlx::pool::PoolConnection;
 use sqlx::postgres::{PgPool, PgPoolOptions, PgRow, PgTypeInfo, Postgres};
-use sqlx::{PgConnection, Row};
+use sqlx::{Executor, PgConnection, Row, SqlSafeStr, Statement};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::drivers::pg_binary::{self, DecodeContext};
@@ -662,11 +662,20 @@ pub async fn execute_stream_in_namespace(
         active.insert(query_id, backend_pid);
     }
 
+    // While the rows stream, the connection is busy, and it may be the only one.
+    // A query that cannot be prepared reports it below, when it runs.
+    let ctx = match (&mut *conn)
+        .prepare(sqlx::AssertSqlSafe(query).into_sql_str())
+        .await
+    {
+        Ok(statement) => load_decode_context(&mut *conn, statement.columns()).await,
+        Err(_) => DecodeContext::default(),
+    };
+
     let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(&mut *conn);
     let mut columns_sent = false;
     let mut row_count = 0;
     let mut stream_error: Option<String> = None;
-    let mut ctx = DecodeContext::default();
     let mut types: Vec<PgTypeInfo> = Vec::new();
     let mut batch = Vec::with_capacity(500);
 
@@ -684,7 +693,6 @@ pub async fn execute_stream_in_namespace(
                         break;
                     }
                     columns_sent = true;
-                    ctx = load_decode_context(&pg.pool, pg_row.columns()).await;
                 }
 
                 let row = convert_row(&pg_row, &types, &ctx);
@@ -1686,15 +1694,30 @@ async fn query_table_with_dialect(
 
     let data_query = params.bind(sqlx::query(sqlx::AssertSqlSafe(data_sql.as_str())));
 
-    let pg_rows: Vec<PgRow> = {
+    let (pg_rows, ctx) = {
         let mut tx_guard = pg.lock_transaction().await?;
-        if let Some(ref mut conn) = *tx_guard {
-            data_query.fetch_all(&mut **conn).await
-        } else {
-            data_query.fetch_all(&pg.pool).await
-        }
-    }
-    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+        let mut pooled;
+        let conn = match *tx_guard {
+            Some(ref mut conn) => conn,
+            None => {
+                pooled = pg
+                    .pool
+                    .acquire()
+                    .await
+                    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+                &mut pooled
+            }
+        };
+        let rows: Vec<PgRow> = data_query
+            .fetch_all(&mut **conn)
+            .await
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+        let ctx = match rows.first() {
+            Some(row) => load_decode_context(&mut **conn, row.columns()).await,
+            None => DecodeContext::default(),
+        };
+        (rows, ctx)
+    };
 
     let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
@@ -1742,7 +1765,6 @@ async fn query_table_with_dialect(
             execution_time_ms,
         }
     } else {
-        let ctx = load_decode_context(&pg.pool, pg_rows[0].columns()).await;
         let (columns, rows) = columns_and_rows(&pg_rows, &ctx);
         QueryResult {
             columns,

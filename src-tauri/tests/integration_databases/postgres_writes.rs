@@ -267,6 +267,58 @@ async fn postgres_a_cell_keeps_its_value_whatever_was_typed_before() -> EngineRe
     driver.disconnect(session).await
 }
 
+/// The base64 a cell shows, or a CSV export holds, names the bytes. Text that
+/// is no base64 must not be stored as its own characters.
+async fn bytes_are_read_as_they_are_shown(
+    (driver, session, database): Fixture,
+) -> EngineResult<()> {
+    let table = unique_name("bytes");
+    let namespace = Namespace::with_schema(database, "public");
+    let sql = format!("CREATE TABLE {table} (id BYTEA PRIMARY KEY, more BYTEA[])");
+    driver.execute(session, &sql, QueryId::new()).await?;
+    let insert = |id: &str, more: &str| {
+        let row = row(&[("id", text(id)), ("more", text(more))]);
+        let (driver, namespace, table) = (&driver, &namespace, &table);
+        async move { driver.insert_row(session, namespace, table, &row).await }
+    };
+    insert("AP8=", r#"["AP8=", null]"#).await?;
+    insert(r"\x01ff", r#"["\\x01ff"]"#).await?;
+    insert("", "[]").await?;
+    assert!(insert("not base64!", "[]").await.is_err());
+    assert!(insert("Ag==", r#"["not base64!"]"#).await.is_err());
+
+    let sql = format!(
+        "SELECT string_agg(encode(id, 'hex') || ':' || coalesce(encode(more[1], 'hex'), '-'), ' ' ORDER BY id) FROM {table}"
+    );
+    let stored = scalar(driver.as_ref(), session, &sql).await?;
+    assert!(
+        matches!(&stored, Value::Text(stored) if stored == ":- 00ff:00ff 01ff:01ff"),
+        "{stored:?}"
+    );
+    let key = row(&[("id", text("AP8="))]);
+    let deleted = driver.delete_row(session, &namespace, &table, &key).await?;
+    assert_eq!(deleted.affected_rows, Some(1));
+    let sql = format!("DROP TABLE {table}");
+    driver.execute(session, &sql, QueryId::new()).await?;
+    driver.disconnect(session).await
+}
+
+#[tokio::test]
+async fn postgres_bytes_are_read_as_they_are_shown() -> EngineResult<()> {
+    match postgres("postgres_bytes_are_read_as_they_are_shown").await? {
+        Some(fixture) => bytes_are_read_as_they_are_shown(fixture).await,
+        None => Ok(()),
+    }
+}
+
+#[tokio::test]
+async fn cockroachdb_bytes_are_read_as_they_are_shown() -> EngineResult<()> {
+    match cockroachdb("cockroachdb_bytes_are_read_as_they_are_shown").await? {
+        Some(fixture) => bytes_are_read_as_they_are_shown(fixture).await,
+        None => Ok(()),
+    }
+}
+
 async fn pages_follow_a_timestamp((driver, session, database): Fixture) -> EngineResult<()> {
     let table = unique_name("paged");
     let namespace = Namespace::with_schema(database, "public");
@@ -405,6 +457,20 @@ async fn postgres_a_single_connection_is_enough() -> EngineResult<()> {
         assert!(
             matches!(stored, Value::Float(total) if total == 3.0),
             "{stored:?}"
+        );
+        let (sender, mut events) = tokio::sync::mpsc::channel(8);
+        driver
+            .execute_stream(session, &sql, QueryId::new(), sender)
+            .await?;
+        let mut streamed = None;
+        while let Some(event) = events.recv().await {
+            if let qoredb_lib::engine::traits::StreamEvent::RowBatch(rows) = event {
+                streamed = rows[0].values.first().cloned();
+            }
+        }
+        assert!(
+            matches!(streamed, Some(Value::Float(total)) if total == 3.0),
+            "{streamed:?}"
         );
         driver.delete_row(session, &namespace, &table, &key).await
     };

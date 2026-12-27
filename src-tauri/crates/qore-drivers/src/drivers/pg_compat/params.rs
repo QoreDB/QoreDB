@@ -108,6 +108,12 @@ impl Params {
             };
         }
         let text = column.input_text(value);
+        // Bytes are shown and exported in base64. Given to `bytea` as it is,
+        // that text would be stored as its own characters.
+        if column.name == "bytea" && !text.starts_with("\\x") {
+            self.values.push(Param::Text(text));
+            return format!("pg_catalog.decode(${index}::text, 'base64')");
+        }
         // `money` reads its input with the separators of the server's locale,
         // where the point of `12.34` may separate thousands.
         let through = if column.name == "money" && is_plain_number(&text) {
@@ -163,15 +169,38 @@ impl ColumnType {
             // array input that opens with a bracket, `[2:3]={1,2}`, is no JSON.
             Value::Text(text) if is_array && text.trim_start().starts_with('[') => {
                 match serde_json::from_str::<Vec<Value>>(text) {
+                    Ok(values) if self.name == "_bytea" => {
+                        pg_binary::member_text(&Value::Array(bytes_members(values)))
+                    }
                     Ok(values) => pg_binary::member_text(&Value::Array(values)),
                     Err(_) => text.clone(),
                 }
             }
             Value::Json(json) => json.to_string(),
+            Value::Array(values) if self.name == "_bytea" => {
+                pg_binary::member_text(&Value::Array(bytes_members(values.clone())))
+            }
             Value::Array(_) if !is_array => value.to_json().to_string(),
             _ => pg_binary::member_text(value),
         }
     }
+}
+
+/// Reads the base64 members of a `bytea[]`, as `Params::push` does for one value.
+/// A member that is not base64 becomes an input the server refuses.
+fn bytes_members(values: Vec<Value>) -> Vec<Value> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    values
+        .into_iter()
+        .map(|value| match value {
+            Value::Text(text) if !text.starts_with("\\x") => match STANDARD.decode(&text) {
+                Ok(bytes) => Value::Bytes(bytes),
+                Err(_) => Value::Text(format!("\\x (not base64) {text}")),
+            },
+            Value::Array(values) => Value::Array(bytes_members(values)),
+            other => other,
+        })
+        .collect()
 }
 
 fn is_plain_number(text: &str) -> bool {

@@ -33,7 +33,8 @@ jobs:
       matrix:
         include:
           - name: Linux x64
-            platform: ubuntu-latest
+            # Newer images have no webkit2gtk-driver package.
+            platform: ubuntu-24.04
           - name: macOS Apple Silicon
             platform: macos-latest
           - name: macOS Intel
@@ -105,6 +106,7 @@ jobs:
           "$bin/createdb" -h 127.0.0.1 -p 54321 -U qoredb testdb
 
       - name: Build the workspace and its tests
+        id: compile
         working-directory: src-tauri
         run: cargo test --locked --workspace --features "$FEATURES" --no-run
 
@@ -119,12 +121,12 @@ jobs:
           "${run[@]}" cargo test --locked --workspace --features "$FEATURES" --no-fail-fast
 
       - name: Build the application
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         working-directory: src-tauri
         run: cargo build --locked -p qoredb --features "$FEATURES"
 
       - name: Drive the application
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         timeout-minutes: 15
         env:
           QOREDB_UI_SCREENSHOTS: ${{ runner.temp }}/screenshots

@@ -201,9 +201,9 @@ try {
     window.__dialogs.library(true);
   });
   await page.getByTitle('Use query', { exact: true }).click();
-  await page.getByRole('dialog').waitFor();
+  await page.locator('#qv-n').waitFor();
   await page.evaluate(() => window.__workspace.switchWorkspace('/b/.qoredb'));
-  assert.equal(await page.getByRole('dialog').count(), 0);
+  await page.locator('#qv-n').waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.__selectedQuery), undefined);
   passed++;
   console.log('PASS the parameter prompt cannot submit a query from the previous project');

@@ -9,6 +9,9 @@ import { DiffSourcePanel } from '/src/components/Diff/DiffSourcePanel';
 import { QueryLibraryModal } from '/src/components/Query/QueryLibraryModal';
 import { TooltipProvider } from '/src/components/ui/tooltip';
 import { compareResults } from '/src/lib/diffUtils';
+import { setActiveWorkspace } from '/src/lib/stores/workspaceStore';
+
+setActiveWorkspace(null, 'default');
 
 function result(values) {
   return {

@@ -70,7 +70,7 @@ try {
   assert.equal(promptRequests.length, 1);
   assert.equal(await page.locator('#qv-amount').inputValue(), '9007199254740993');
   await page.locator('#qv-text').press('Escape');
-  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await page.locator('#qv-text').waitFor({ state: 'detached' });
   assert.equal(await useQuery.evaluate(element => document.activeElement === element), true);
   await page.waitForFunction(() => getComputedStyle(document.activeElement.parentElement).opacity === '1');
   assert.equal(await useQuery.evaluate(element => getComputedStyle(element.parentElement).opacity), '1');

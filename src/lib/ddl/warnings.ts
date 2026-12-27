@@ -20,13 +20,27 @@ export type DdlWarningCode =
   | 'alter.driverUnsupported'
   | 'pk.alterUnsupported'
   | 'pk.dropRequiresName'
-  | 'pk.uniqueNotDiffed';
+  | 'pk.uniqueNotDiffed'
+  | 'column.identityUnsupported'
+  | 'constraint.generatedName'
+  | 'constraint.nameUnknown'
+  | 'constraint.uniqueInPlaceUnsupported'
+  | 'duckdb.constraintInPlaceUnsupported'
+  | 'duckdb.generatedInPlaceUnsupported'
+  | 'sequence.referenced';
 
 export type DdlWarningParams = Record<string, string | number | undefined>;
 
 export interface DdlWarning {
   code: DdlWarningCode;
   params?: DdlWarningParams;
+}
+
+export interface DdlScript {
+  statements: string[];
+  warnings: DdlWarning[];
+  /** The changes that the statements do not make. */
+  unexpressed: string[];
 }
 
 export function warn(code: DdlWarningCode, params?: DdlWarningParams): DdlWarning {

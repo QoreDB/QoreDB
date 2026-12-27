@@ -443,6 +443,19 @@ fn a_renamed_column_keeps_what_covers_it() {
 }
 
 #[test]
+fn a_renamed_key_column_keeps_its_rank() {
+    let mut before = table(vec![key("a"), key("b")]);
+    before.primary_key = vec!["b".into(), "a".into()];
+    let mut after = before.clone();
+    after.columns[1].name = "c".into();
+    let renames = Renames {
+        columns: vec![("b".into(), "c".into())],
+    };
+    let ops = diff_tables(&before, &after, DdlDialect::Postgres, &renames);
+    assert_eq!(ops.len(), 1, "{ops:?}");
+}
+
+#[test]
 fn a_computed_column_that_changes_is_replaced_with_its_index() {
     let computed = |expression: &str| ColumnDef {
         generated: Some(GeneratedColumn {
@@ -645,6 +658,15 @@ fn a_unique_box_ticked_on_an_existing_column_adds_a_constraint() {
     let before = table(vec![column("a")]);
     let mut after = before.clone();
     after.columns[0].is_unique = true;
+    let mut covered = after.clone();
+    covered.indexes = vec![IndexDef {
+        unique: true,
+        is_constraint: true,
+        ..index("i", &["a"])
+    }];
+    let mut unticked = covered.clone();
+    unticked.columns[0].is_unique = false;
+    assert_eq!(kinds(&unticked, &covered), Vec::<String>::new());
     assert_eq!(
         alter(&before, &after, DdlDialect::Postgres).statements,
         [r#"ALTER TABLE "public"."users" ADD CONSTRAINT "users_a_key" UNIQUE ("a");"#]

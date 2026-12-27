@@ -2005,7 +2005,9 @@
     "previewPlaceholder": "테이블 이름과 컬럼을 하나 이상 입력하면 SQL 미리보기를 볼 수 있습니다.",
     "noColumns": "최소 한 개의 컬럼을 추가하세요.",
     "warningsCount": "경고 {{count}}개",
-    "warningsCount_other": "{{count}}개 경고"
+    "warningsCount_other": "{{count}}개 경고",
+    "indexDefinition": "정의",
+    "generatedAs": "계산됨: {{expression}}"
   },
   "dropTable": {
     "title": "테이블 삭제",
@@ -3818,7 +3820,9 @@
       "checkInPlaceUnsupported": "SQLite는 인플레이스로 CHECK를 ADD/DROP할 수 없습니다 — 테이블 재생성이 필요합니다."
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB는 인플레이스 외래 키 변경을 제한적으로 지원합니다 — 작업이 실패할 수 있습니다."
+      "fkInPlaceLimited": "DuckDB는 인플레이스 외래 키 변경을 제한적으로 지원합니다 — 작업이 실패할 수 있습니다.",
+      "constraintInPlaceUnsupported": "DuckDB는 제약 조건을 바로 추가하거나 삭제할 수 없습니다. 테이블을 다시 만들어야 합니다.",
+      "generatedInPlaceUnsupported": "DuckDB는 기존 테이블에 계산 열을 추가할 수 없습니다: \"{{name}}\"."
     },
     "sqlserver": {
       "defaultsManual": "SQL Server 기본값은 명명된 DEFAULT 제약 조건으로 관리됩니다 — 수동 처리가 필요합니다.",
@@ -3834,6 +3838,17 @@
       "alterUnsupported": "이 드라이버({{driver}})는 ALTER TABLE로 기본 키를 변경할 수 없습니다 — 테이블을 다시 만들어야 합니다.",
       "dropRequiresName": "\"{{table}}\"의 기본 키를 삭제할 수 없습니다: 제약 조건 이름을 알 수 없습니다.",
       "uniqueNotDiffed": "열 고유성은 비교되지 않습니다: 인트로스펙션이 이를 인덱스로 보고합니다."
+    },
+    "constraint": {
+      "nameUnknown": "이 제약 조건은 이름을 알 수 없어 삭제할 수 없습니다: {{name}}",
+      "uniqueInPlaceUnsupported": "이 드라이버는 UNIQUE 제약 조건을 바로 추가하거나 삭제할 수 없습니다: {{name}}. 고유 인덱스로 같은 효과를 얻을 수 있습니다.",
+      "generatedName": "이 제약 조건의 이름은 서버가 정한 것으로 데이터베이스마다 다릅니다: {{name}}"
+    },
+    "column": {
+      "identityUnsupported": "기존 열을 ID 열로 바꾸거나 해제할 수 없습니다: \"{{name}}\". 열을 다시 만들어야 합니다."
+    },
+    "sequence": {
+      "referenced": "\"{{name}}\"의 기본값은 시퀀스를 사용하며, 시퀀스가 미리 있어야 합니다."
     }
   },
   "backup": {

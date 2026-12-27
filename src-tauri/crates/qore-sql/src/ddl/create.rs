@@ -80,7 +80,8 @@ pub fn create_table(table: &TableDefinition, dialect: DdlDialect) -> DdlScript {
     if let Some(comment) = comment
         && dialect.has_inline_comments()
     {
-        statement.push_str(&format!(" COMMENT={}", quote_text(comment)));
+        let equals = if dialect.is_mysql() { "=" } else { " " };
+        statement.push_str(&format!(" COMMENT{equals}{}", quote_text(comment)));
     }
     statement.push(';');
     script.push(statement);

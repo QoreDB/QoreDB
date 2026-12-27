@@ -163,7 +163,7 @@ export function diffTableDefinitions(
     }
   }
 
-  const checkKey = (c: { name?: string; expression: string }) =>
+  const checkKey = (c: { name?: string | null; expression: string }) =>
     c.name ? `name:${c.name}` : `expr:${c.expression}`;
   const beforeChecks = new Map((before.checks ?? []).map(c => [checkKey(c), c]));
   const afterChecks = new Map((after.checks ?? []).map(c => [checkKey(c), c]));

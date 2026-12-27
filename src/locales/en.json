@@ -2057,7 +2057,9 @@
     "previewPlaceholder": "Add a table name and at least one column to see the SQL preview.",
     "noColumns": "Add at least one column.",
     "warningsCount": "{{count}} warning",
-    "warningsCount_other": "{{count}} warnings"
+    "warningsCount_other": "{{count}} warnings",
+    "indexDefinition": "Definition",
+    "generatedAs": "Computed: {{expression}}"
   },
   "dropTable": {
     "title": "Drop Table",
@@ -3874,7 +3876,9 @@
       "checkInPlaceUnsupported": "SQLite cannot ADD/DROP CHECK in place — recreate table required."
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB has limited support for in-place foreign key changes — operation may fail."
+      "fkInPlaceLimited": "DuckDB has limited support for in-place foreign key changes — operation may fail.",
+      "constraintInPlaceUnsupported": "DuckDB cannot add or drop a constraint in place: the table must be rebuilt.",
+      "generatedInPlaceUnsupported": "DuckDB cannot add a computed column to an existing table: \"{{name}}\"."
     },
     "sqlserver": {
       "defaultsManual": "SQL Server defaults are managed via named DEFAULT constraints — manual handling required.",
@@ -3890,6 +3894,17 @@
       "alterUnsupported": "This driver ({{driver}}) cannot change the primary key via ALTER TABLE — the table must be rebuilt.",
       "dropRequiresName": "Cannot drop the primary key of \"{{table}}\": the constraint name is unknown.",
       "uniqueNotDiffed": "Column uniqueness is not compared: introspection reports it as an index."
+    },
+    "constraint": {
+      "nameUnknown": "This constraint has no known name, so it cannot be dropped: {{name}}",
+      "uniqueInPlaceUnsupported": "This driver cannot add or drop a UNIQUE constraint in place: {{name}}. A unique index does the same job.",
+      "generatedName": "The server chose the name of this constraint, which is different in every database: {{name}}"
+    },
+    "column": {
+      "identityUnsupported": "An existing column cannot become an identity column, or stop being one: \"{{name}}\". It must be recreated."
+    },
+    "sequence": {
+      "referenced": "The default of \"{{name}}\" uses a sequence, which must exist beforehand."
     }
   },
   "backup": {

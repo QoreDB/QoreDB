@@ -42,6 +42,7 @@ pub mod sequences;
 pub mod share;
 pub mod snapshots;
 pub mod stream_msg;
+pub mod table_ddl;
 pub mod time_travel;
 pub mod triggers;
 pub mod vault;

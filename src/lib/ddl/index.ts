@@ -35,4 +35,10 @@ export type {
   ReferentialAction,
   TableDefinition,
 } from './types';
-export { type DdlWarning, type DdlWarningCode, type DdlWarningParams, warn } from './warnings';
+export {
+  type DdlScript,
+  type DdlWarning,
+  type DdlWarningCode,
+  type DdlWarningParams,
+  warn,
+} from './warnings';

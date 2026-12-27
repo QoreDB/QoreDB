@@ -270,6 +270,8 @@ pub fn run() {
             commands::query::list_events,
             commands::query::list_sequences,
             commands::query::describe_table,
+            commands::table_ddl::read_table_definition,
+            commands::table_ddl::build_table_ddl,
             commands::query::preview_table,
             commands::query::query_table,
             commands::query::peek_foreign_key,

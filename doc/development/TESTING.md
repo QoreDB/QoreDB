@@ -112,6 +112,10 @@ French error screenshot is saved to `.perf/schema-diff-incomplete.png`. No DDL o
 live database is involved; the pure `schemaCapture.test.ts` checks pagination
 failures, collisions and refusal of incomplete baselines separately.
 
+The [table dialogs check](../../scripts/test-table-ddl-ui.mjs), run with
+`node scripts/test-table-ddl-ui.mjs`, uses the same setup for the forms that create
+and change a table.
+
 `pnpm test` runs `test:ts` followed by `test:rust`. The latter runs `cargo test`
 in `src-tauri`, whose root is also the `qoredb` package. It does not run all
 workspace members' unit tests. Use explicit `-p` for changed crates. A workspace

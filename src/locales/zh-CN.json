@@ -2005,7 +2005,9 @@
     "previewPlaceholder": "输入表名和至少一列以查看 SQL 预览。",
     "noColumns": "请至少添加一列。",
     "warningsCount": "{{count}} 个警告",
-    "warningsCount_other": "{{count}} 个警告"
+    "warningsCount_other": "{{count}} 个警告",
+    "indexDefinition": "定义",
+    "generatedAs": "计算列：{{expression}}"
   },
   "dropTable": {
     "title": "删除表",
@@ -3818,7 +3820,9 @@
       "checkInPlaceUnsupported": "SQLite 无法就地 ADD/DROP CHECK — 需要重建表。"
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB 对就地外键更改的支持有限 — 操作可能失败。"
+      "fkInPlaceLimited": "DuckDB 对就地外键更改的支持有限 — 操作可能失败。",
+      "constraintInPlaceUnsupported": "DuckDB 无法就地添加或删除约束：需要重建表。",
+      "generatedInPlaceUnsupported": "DuckDB 无法向现有表添加计算列：“{{name}}”。"
     },
     "sqlserver": {
       "defaultsManual": "SQL Server 默认值通过命名的 DEFAULT 约束管理 — 需要手动处理。",
@@ -3834,6 +3838,17 @@
       "alterUnsupported": "此驱动（{{driver}}）无法通过 ALTER TABLE 更改主键 — 需要重建表。",
       "dropRequiresName": "无法删除“{{table}}”的主键：约束名称未知。",
       "uniqueNotDiffed": "不比较列唯一性：内省将其报告为索引。"
+    },
+    "constraint": {
+      "nameUnknown": "此约束名称未知，因此无法删除：{{name}}",
+      "uniqueInPlaceUnsupported": "此驱动无法就地添加或删除 UNIQUE 约束：{{name}}。唯一索引具有相同效果。",
+      "generatedName": "此约束的名称由服务器生成，在每个数据库中都不同：{{name}}"
+    },
+    "column": {
+      "identityUnsupported": "现有列无法变为标识列，也无法取消标识：“{{name}}”。需要重新创建该列。"
+    },
+    "sequence": {
+      "referenced": "“{{name}}”的默认值使用了序列，该序列必须事先存在。"
     }
   },
   "backup": {

@@ -12,9 +12,9 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { useTableDdl } from '@/hooks/useTableDdl';
 import type { Driver } from '@/lib/connection/drivers';
 import {
-  buildCreateTableStatements,
   buildQualifiedTableName,
   type CheckConstraintDef,
   type ColumnDef,
@@ -137,14 +137,16 @@ export function CreateTableModal({
     };
   }, [namespace, tableName, tableComment, columns, foreignKeys, indexes, checks]);
 
-  const buildResult = useMemo(() => {
-    if (!tableDefinition.tableName || tableDefinition.columns.length === 0) {
-      return { statements: [], warnings: [] };
-    }
-    return buildCreateTableStatements(tableDefinition, driver);
-  }, [tableDefinition, driver]);
+  const request = useMemo(
+    () =>
+      isOpen && tableDefinition.tableName && tableDefinition.columns.length > 0
+        ? { driver, after: tableDefinition }
+        : null,
+    [isOpen, tableDefinition, driver]
+  );
+  const { script, isCurrent, error: buildError } = useTableDdl(request);
 
-  const generatedSQL = useMemo(() => buildResult.statements.join('\n\n'), [buildResult]);
+  const generatedSQL = useMemo(() => script.statements.join('\n\n'), [script]);
 
   const sourceColumnNames = useMemo(
     () => columns.map(c => c.name).filter(n => n.trim().length > 0),
@@ -240,15 +242,15 @@ export function CreateTableModal({
       notify.error(t('createTable.tableNameRequired'));
       return;
     }
-    if (buildResult.statements.length === 0) {
-      notify.error(t('createTable.noColumns'));
+    if (script.statements.length === 0) {
+      notify.error(t('createTable.noColumns'), buildError ?? undefined);
       return;
     }
 
     setLoading(true);
     try {
       const fullName = buildQualifiedTableName(namespace, tableName.trim(), driver);
-      const [createStmt, ...rest] = buildResult.statements;
+      const [createStmt, ...rest] = script.statements;
       const createResult = await executeQuery(sessionId, createStmt, { namespace });
       if (!createResult.success) {
         notify.error(t('createTable.failed'), createResult.error);
@@ -303,7 +305,7 @@ export function CreateTableModal({
   const visibleSections = sections.filter(s => s.show);
 
   const supportsTableComment = capabilities.inlineTableComment || capabilities.separateTableComment;
-  const canSubmit = !loading && tableName.trim() && buildResult.statements.length > 0;
+  const canSubmit = !loading && tableName.trim() && isCurrent && script.statements.length > 0;
 
   return (
     <Dialog open={isOpen} onOpenChange={open => !open && handleClose()}>
@@ -401,18 +403,14 @@ export function CreateTableModal({
               />
             )}
             {activeSection === 'sql' && (
-              <CreateTablePreview
-                sql={generatedSQL}
-                warnings={buildResult.warnings}
-                driver={driver}
-              />
+              <CreateTablePreview sql={generatedSQL} warnings={script.warnings} driver={driver} />
             )}
           </div>
         </div>
 
-        {buildResult.warnings.length > 0 && activeSection !== 'sql' && (
+        {script.warnings.length > 0 && activeSection !== 'sql' && (
           <div className="px-1">
-            <WarningsBanner warnings={buildResult.warnings} />
+            <WarningsBanner warnings={script.warnings} />
           </div>
         )}
 

@@ -13,21 +13,19 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { useTableDdl } from '@/hooks/useTableDdl';
 import type { Driver } from '@/lib/connection/drivers';
 import {
-  buildAlterTableSQL,
   type CheckConstraintDef,
   type ColumnDef,
-  diffTableDefinitions,
   type ForeignKeyDef,
   getColumnTypes,
   getDdlCapabilities,
   type IndexDef,
   type TableDefinition,
-  warn,
 } from '@/lib/ddl';
 import { notify } from '@/lib/notify';
-import { describeTable, executeQuery, type Namespace, type TableSchema } from '@/lib/tauri';
+import { executeQuery, type Namespace, readTableDefinition } from '@/lib/tauri';
 import { cn } from '@/lib/utils';
 import { ChecksEditor } from './ChecksEditor';
 import { ColumnsEditor } from './ColumnsEditor';
@@ -41,13 +39,6 @@ import type {
 } from './createTableTypes';
 import { ForeignKeysEditor } from './ForeignKeysEditor';
 import { IndexesEditor } from './IndexesEditor';
-import {
-  buildAlterSnapshot,
-  tableSchemaPrimaryKeyName,
-  tableSchemaToColumns,
-  tableSchemaToForeignKeys,
-  tableSchemaToIndexes,
-} from './loadAlterTable';
 import { WarningsBanner } from './WarningsBanner';
 
 interface AlterTableModalProps {
@@ -57,7 +48,6 @@ interface AlterTableModalProps {
   namespace: Namespace;
   driver: Driver;
   tableName: string;
-  initialSchema?: TableSchema | null;
   onTableAltered?: (newName: string) => void;
 }
 
@@ -68,7 +58,6 @@ export function AlterTableModal({
   namespace,
   driver,
   tableName,
-  initialSchema,
   onTableAltered,
 }: AlterTableModalProps) {
   const { t } = useTranslation();
@@ -93,22 +82,22 @@ export function AlterTableModal({
   const [indexes, setIndexes] = useState<EditableIndex[]>([]);
   const [checks, setChecks] = useState<EditableCheck[]>([]);
   const [originalSnapshot, setOriginalSnapshot] = useState<TableDefinition | null>(null);
-  const [primaryKeyName, setPrimaryKeyName] = useState<string | undefined>(undefined);
   const [activeSection, setActiveSection] = useState<CreateTableSection>('columns');
   const [applying, setApplying] = useState(false);
 
-  function loadFromSchema(schema: TableSchema) {
-    const cols = tableSchemaToColumns(schema, idGen);
-    const fks = tableSchemaToForeignKeys(schema, idGen);
-    const idx = tableSchemaToIndexes(schema, idGen);
-    setColumns(cols);
-    setForeignKeys(fks);
-    setIndexes(idx);
-    setChecks([]);
-    setPrimaryKeyName(tableSchemaPrimaryKeyName(schema));
-    setOriginalSnapshot(
-      buildAlterSnapshot(namespace, tableName, cols, fks, idx, tableSchemaPrimaryKeyName(schema))
+  function loadDefinition(definition: TableDefinition) {
+    setTableComment(definition.comment ?? '');
+    setColumns(
+      definition.columns.map(column => ({
+        ...column,
+        _id: idGen.next('column'),
+        _originalName: column.name,
+      }))
     );
+    setForeignKeys((definition.foreignKeys ?? []).map(fk => ({ ...fk, _id: idGen.next('fk') })));
+    setIndexes((definition.indexes ?? []).map(idx => ({ ...idx, _id: idGen.next('idx') })));
+    setChecks((definition.checks ?? []).map(check => ({ ...check, _id: idGen.next('chk') })));
+    setOriginalSnapshot(definition);
   }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-run only when the modal context changes
@@ -117,15 +106,12 @@ export function AlterTableModal({
     setEditTableName(tableName);
     setTableComment('');
     setActiveSection('columns');
-    if (initialSchema) {
-      loadFromSchema(initialSchema);
-      return;
-    }
+    setOriginalSnapshot(null);
     setLoadingSchema(true);
-    describeTable(sessionId, namespace, tableName)
+    readTableDefinition(sessionId, namespace, tableName)
       .then(res => {
-        if (res.success && res.schema) {
-          loadFromSchema(res.schema);
+        if (res.success && res.definition) {
+          loadDefinition(res.definition);
         } else {
           notify.error(t('alterTable.loadFailed'), res.error);
           onClose();
@@ -136,14 +122,15 @@ export function AlterTableModal({
         onClose();
       })
       .finally(() => setLoadingSchema(false));
-  }, [isOpen, sessionId, namespace, tableName, initialSchema]);
+  }, [isOpen, sessionId, namespace, tableName]);
 
   const afterDefinition = useMemo<TableDefinition>(() => {
     return {
       namespace,
       tableName: editTableName.trim() || tableName,
       comment: tableComment.trim() || undefined,
-      primaryKeyName,
+      primaryKeyName: originalSnapshot?.primaryKeyName,
+      primaryKey: originalSnapshot?.primaryKey,
       columns: columns
         .filter(c => c.name.trim())
         .map(c => {
@@ -160,7 +147,7 @@ export function AlterTableModal({
           return rest as ForeignKeyDef;
         }),
       indexes: indexes
-        .filter(idx => idx.name.trim() && idx.columns.length > 0)
+        .filter(idx => idx.name.trim() && (idx.columns.length > 0 || idx.body))
         .map(idx => {
           const { _id, ...rest } = idx;
           void _id;
@@ -183,37 +170,29 @@ export function AlterTableModal({
     foreignKeys,
     indexes,
     checks,
-    primaryKeyName,
+    originalSnapshot,
   ]);
 
-  const buildResult = useMemo(() => {
-    if (!originalSnapshot) return { statements: [], warnings: [] };
-    const renames = columns
+  const request = useMemo(() => {
+    if (!originalSnapshot) return null;
+    const columnRenames = columns
       .filter(c => c._originalName && c._originalName !== c.name && c.name.trim().length > 0)
-      .map(c => ({ from: c._originalName as string, to: c.name }));
-    const ops = diffTableDefinitions(originalSnapshot, afterDefinition, {
-      columnRenames: renames,
-      tableRename:
-        originalTableName !== afterDefinition.tableName
-          ? { from: originalTableName, to: afterDefinition.tableName }
-          : undefined,
-    });
-    const res = buildAlterTableSQL(originalSnapshot, ops, driver);
-    // Introspection reports uniqueness as an index, so `isUnique` is always
-    // false on load and the checkbox can't be diffed. Say so rather than
-    // silently ignoring a ticked box.
-    if (columns.some(c => c.isUnique)) {
-      return { ...res, warnings: [...res.warnings, warn('pk.uniqueNotDiffed')] };
-    }
-    return res;
-  }, [originalSnapshot, afterDefinition, columns, originalTableName, driver]);
+      .map((c): [string, string] => [c._originalName as string, c.name]);
+    return {
+      driver,
+      before: originalSnapshot,
+      after: afterDefinition,
+      renames: { columns: columnRenames },
+    };
+  }, [originalSnapshot, afterDefinition, columns, driver]);
+  const { script, isCurrent, error: buildError } = useTableDdl(request);
 
-  const generatedSQL = useMemo(() => buildResult.statements.join('\n\n'), [buildResult]);
+  const generatedSQL = useMemo(() => script.statements.join('\n\n'), [script]);
   const sourceColumnNames = useMemo(
     () => columns.map(c => c.name).filter(n => n.trim().length > 0),
     [columns]
   );
-  const hasChanges = buildResult.statements.length > 0;
+  const hasChanges = isCurrent && script.statements.length > 0;
 
   function addColumn() {
     setColumns(prev => [
@@ -306,7 +285,7 @@ export function AlterTableModal({
 
     setApplying(true);
     try {
-      for (const stmt of buildResult.statements) {
+      for (const stmt of script.statements) {
         const r = await executeQuery(sessionId, stmt, { namespace });
         if (!r.success) {
           notify.error(t('alterTable.failed'), r.error);
@@ -450,17 +429,17 @@ export function AlterTableModal({
                 )}
                 {activeSection === 'sql' && (
                   <CreateTablePreview
-                    sql={generatedSQL || `-- ${t('alterTable.noChanges')}`}
-                    warnings={buildResult.warnings}
+                    sql={generatedSQL || `-- ${buildError ?? t('alterTable.noChanges')}`}
+                    warnings={script.warnings}
                     driver={driver}
                   />
                 )}
               </div>
             </div>
 
-            {buildResult.warnings.length > 0 && activeSection !== 'sql' && (
+            {script.warnings.length > 0 && activeSection !== 'sql' && (
               <div className="px-1">
-                <WarningsBanner warnings={buildResult.warnings} />
+                <WarningsBanner warnings={script.warnings} />
               </div>
             )}
 

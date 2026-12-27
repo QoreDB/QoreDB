@@ -2018,7 +2018,9 @@
     "previewPlaceholder": "Geben Sie einen Tabellennamen und mindestens eine Spalte ein, um die SQL-Vorschau anzuzeigen.",
     "noColumns": "Fügen Sie mindestens eine Spalte hinzu.",
     "warningsCount": "{{count}} Warnung",
-    "warningsCount_other": "{{count}} Warnungen"
+    "warningsCount_other": "{{count}} Warnungen",
+    "indexDefinition": "Definition",
+    "generatedAs": "Berechnet: {{expression}}"
   },
   "dropTable": {
     "title": "Tabelle löschen",
@@ -3835,7 +3837,9 @@
       "checkInPlaceUnsupported": "SQLite kann CHECK nicht direkt ADD/DROP — Tabelle muss neu erstellt werden."
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB unterstützt In-Place-Änderungen an Fremdschlüsseln nur eingeschränkt — der Vorgang kann fehlschlagen."
+      "fkInPlaceLimited": "DuckDB unterstützt In-Place-Änderungen an Fremdschlüsseln nur eingeschränkt — der Vorgang kann fehlschlagen.",
+      "constraintInPlaceUnsupported": "DuckDB kann einen Constraint nicht direkt hinzufügen oder entfernen: Die Tabelle muss neu erstellt werden.",
+      "generatedInPlaceUnsupported": "DuckDB kann einer bestehenden Tabelle keine berechnete Spalte hinzufügen: „{{name}}“."
     },
     "sqlserver": {
       "defaultsManual": "SQL Server-Standardwerte werden über benannte DEFAULT-Einschränkungen verwaltet — manuelle Behandlung erforderlich.",
@@ -3851,6 +3855,17 @@
       "alterUnsupported": "Dieser Treiber ({{driver}}) kann den Primärschlüssel nicht per ALTER TABLE ändern — die Tabelle muss neu erstellt werden.",
       "dropRequiresName": "Primärschlüssel von „{{table}}“ kann nicht entfernt werden: Der Constraint-Name ist unbekannt.",
       "uniqueNotDiffed": "Spalten-Eindeutigkeit wird nicht verglichen: Die Introspektion meldet sie als Index."
+    },
+    "constraint": {
+      "nameUnknown": "Dieser Constraint hat keinen bekannten Namen und kann daher nicht entfernt werden: {{name}}",
+      "uniqueInPlaceUnsupported": "Dieser Treiber kann einen UNIQUE-Constraint nicht direkt hinzufügen oder entfernen: {{name}}. Ein eindeutiger Index hat dieselbe Wirkung.",
+      "generatedName": "Der Server hat den Namen dieses Constraints vergeben; er ist in jeder Datenbank anders: {{name}}"
+    },
+    "column": {
+      "identityUnsupported": "Eine bestehende Spalte kann nicht zur Identitätsspalte werden oder diese Eigenschaft verlieren: „{{name}}“. Sie muss neu erstellt werden."
+    },
+    "sequence": {
+      "referenced": "Der Standardwert von „{{name}}“ nutzt eine Sequenz, die bereits existieren muss."
     }
   },
   "backup": {

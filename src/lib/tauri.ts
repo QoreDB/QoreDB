@@ -13,6 +13,7 @@ export * from './tauri/schema-browse';
 export * from './tauri/schema-objects';
 export * from './tauri/search';
 export * from './tauri/snapshots';
+export * from './tauri/table-ddl';
 export * from './tauri/time-travel';
 export * from './tauri/transactions';
 export * from './tauri/types';

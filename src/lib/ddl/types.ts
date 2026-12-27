@@ -31,6 +31,11 @@ export interface ColumnDef {
   isUnique: boolean;
   isAutoIncrement?: boolean;
   comment?: string;
+  generated?: { expression: string; stored: boolean };
+  /** `ALWAYS`, `BY DEFAULT`, `AUTOINCREMENT`, or the seed and step on SQL Server. */
+  identity?: string;
+  /** When it is not the default one. */
+  collation?: string;
 }
 
 export interface NamespaceLike {
@@ -43,6 +48,7 @@ export type ReferentialAction = 'CASCADE' | 'SET NULL' | 'SET DEFAULT' | 'RESTRI
 export interface ForeignKeyDef {
   name?: string;
   columns: string[];
+  refDatabase?: string | null;
   refSchema?: string | null;
   refTable: string;
   refColumns: string[];
@@ -56,10 +62,14 @@ export interface IndexDef {
   unique?: boolean;
   method?: string;
   where?: string;
+  /** What follows the table in `CREATE INDEX`, when the fields above do not say it all. */
+  body?: string;
+  /** Whether it exists through a UNIQUE constraint. */
+  isConstraint?: boolean;
 }
 
 export interface CheckConstraintDef {
-  name?: string;
+  name?: string | null;
   expression: string;
 }
 
@@ -76,6 +86,8 @@ export interface TableDefinition {
    * Postgres and SQL Server need it to drop the key; MySQL does not.
    */
   primaryKeyName?: string;
+  /** Order of the key. */
+  primaryKey?: string[];
 }
 
 export type AlterOp =

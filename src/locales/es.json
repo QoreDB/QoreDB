@@ -2019,7 +2019,9 @@
     "previewPlaceholder": "Introduce un nombre de tabla y al menos una columna para ver la vista previa SQL.",
     "noColumns": "Añade al menos una columna.",
     "warningsCount": "{{count}} advertencia",
-    "warningsCount_other": "{{count}} advertencias"
+    "warningsCount_other": "{{count}} advertencias",
+    "indexDefinition": "Definición",
+    "generatedAs": "Calculada: {{expression}}"
   },
   "dropTable": {
     "title": "Eliminar tabla",
@@ -3838,7 +3840,9 @@
       "checkInPlaceUnsupported": "SQLite no puede ADD/DROP CHECK in situ — se requiere recrear la tabla."
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB tiene soporte limitado para cambios in situ de claves foráneas — la operación puede fallar."
+      "fkInPlaceLimited": "DuckDB tiene soporte limitado para cambios in situ de claves foráneas — la operación puede fallar.",
+      "constraintInPlaceUnsupported": "DuckDB no puede añadir ni eliminar una restricción in situ: hay que recrear la tabla.",
+      "generatedInPlaceUnsupported": "DuckDB no puede añadir una columna calculada a una tabla existente: «{{name}}»."
     },
     "sqlserver": {
       "defaultsManual": "Los valores por defecto de SQL Server se gestionan mediante restricciones DEFAULT con nombre — se requiere manejo manual.",
@@ -3854,6 +3858,17 @@
       "alterUnsupported": "Este driver ({{driver}}) no puede cambiar la clave primaria con ALTER TABLE — hay que recrear la tabla.",
       "dropRequiresName": "No se puede eliminar la clave primaria de «{{table}}»: se desconoce el nombre de la restricción.",
       "uniqueNotDiffed": "La unicidad de columna no se compara: la introspección la reporta como un índice."
+    },
+    "constraint": {
+      "nameUnknown": "Esta restricción no tiene un nombre conocido, por lo que no se puede eliminar: {{name}}",
+      "uniqueInPlaceUnsupported": "Este driver no puede añadir ni eliminar una restricción UNIQUE in situ: {{name}}. Un índice único hace lo mismo.",
+      "generatedName": "El servidor eligió el nombre de esta restricción, distinto en cada base de datos: {{name}}"
+    },
+    "column": {
+      "identityUnsupported": "Una columna existente no puede convertirse en columna de identidad ni dejar de serlo: «{{name}}». Hay que recrearla."
+    },
+    "sequence": {
+      "referenced": "El valor predeterminado de «{{name}}» usa una secuencia, que debe existir antes."
     }
   },
   "backup": {

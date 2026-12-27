@@ -27,6 +27,7 @@ pub mod ratelimit;
 pub mod replay;
 pub mod schema_search;
 pub mod sensitive;
+pub mod table_ddl;
 pub mod vault;
 pub mod virtual_relations;
 pub mod workspace;

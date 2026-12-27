@@ -193,7 +193,10 @@ pub fn diff_tables(
                 to: column.name.clone(),
             });
         }
-        if column.is_unique && !previous.is_unique && !column.is_primary_key {
+        let is_covered = after.indexes.iter().any(|index| {
+            index.unique && index.predicate.is_none() && index.columns == [column.name.as_str()]
+        });
+        if column.is_unique && !previous.is_unique && !column.is_primary_key && !is_covered {
             adds.push((
                 1,
                 AlterOp::AddIndex {
@@ -276,7 +279,12 @@ pub fn diff_tables(
         names.into_iter().map(str::to_string).collect::<Vec<_>>()
     };
     let old_key = owned(before.key_columns());
-    let new_key = owned(after.key_columns());
+    let renamed_after = TableDefinition {
+        primary_key: current(&after.primary_key),
+        columns: after.columns.clone(),
+        ..Default::default()
+    };
+    let new_key = owned(renamed_after.key_columns());
     if current(&old_key) != current(&new_key) || is_replaced(&old_key) {
         if !old_key.is_empty() {
             drops.push(AlterOp::DropPrimaryKey {

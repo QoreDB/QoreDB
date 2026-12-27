@@ -2058,7 +2058,9 @@
     "previewPlaceholder": "Renseignez un nom de table et au moins une colonne pour afficher l'aperçu SQL.",
     "noColumns": "Ajoutez au moins une colonne.",
     "warningsCount": "{{count}} avertissement",
-    "warningsCount_other": "{{count}} avertissements"
+    "warningsCount_other": "{{count}} avertissements",
+    "indexDefinition": "Définition",
+    "generatedAs": "Calculée : {{expression}}"
   },
   "dropTable": {
     "title": "Supprimer la table",
@@ -3876,7 +3878,9 @@
       "checkInPlaceUnsupported": "SQLite ne peut pas ADD/DROP CHECK sur place — recréation de la table requise."
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB a un support limité pour les modifications de clés étrangères en place — l'opération peut échouer."
+      "fkInPlaceLimited": "DuckDB a un support limité pour les modifications de clés étrangères en place — l'opération peut échouer.",
+      "constraintInPlaceUnsupported": "DuckDB ne peut ni ajouter ni supprimer une contrainte sur place : la table doit être recréée.",
+      "generatedInPlaceUnsupported": "DuckDB ne peut pas ajouter de colonne calculée à une table existante : « {{name}} »."
     },
     "sqlserver": {
       "defaultsManual": "Les valeurs par défaut SQL Server sont gérées via des contraintes DEFAULT nommées — traitement manuel requis.",
@@ -3892,6 +3896,17 @@
       "alterUnsupported": "Ce driver ({{driver}}) ne peut pas modifier la clé primaire via ALTER TABLE — recréation de la table requise.",
       "dropRequiresName": "Impossible de supprimer la clé primaire de « {{table}} » : le nom de la contrainte est inconnu.",
       "uniqueNotDiffed": "L'unicité de colonne n'est pas comparée : l'introspection la remonte comme un index."
+    },
+    "constraint": {
+      "nameUnknown": "Cette contrainte n'a pas de nom connu et ne peut donc pas être supprimée : {{name}}",
+      "uniqueInPlaceUnsupported": "Ce driver ne peut ni ajouter ni supprimer une contrainte UNIQUE sur place : {{name}}. Un index unique a le même effet.",
+      "generatedName": "Le serveur a choisi le nom de cette contrainte, qui change d'une base à l'autre : {{name}}"
+    },
+    "column": {
+      "identityUnsupported": "Une colonne existante ne peut ni devenir une colonne identité ni cesser de l'être : « {{name}} ». Elle doit être recréée."
+    },
+    "sequence": {
+      "referenced": "Le défaut de « {{name}} » utilise une séquence, qui doit déjà exister."
     }
   },
   "backup": {

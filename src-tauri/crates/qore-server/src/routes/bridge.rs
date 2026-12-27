@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use qore_core::{CollectionListOptions, Namespace, TableQueryOptions};
+use qore_service::table_ddl::{Renames, TableDefinition};
 
 use crate::config::QUERY_TIMEOUT_MS;
 use crate::controlplane::AuthContext;
@@ -156,6 +157,45 @@ pub async fn invoke(
                     Err(e) => failure(e.sanitized()),
                 },
             )
+        }
+
+        "read_table_definition" => {
+            let session = match parse_session(&req_str(&args, "sessionId")?) {
+                Ok(s) => s,
+                Err(e) => return Ok(failure(e)),
+            };
+            let read = qore_service::table_ddl::read_table_definition(
+                &state.ctx.session_manager,
+                session,
+                &req_namespace(&args)?,
+                &req_str(&args, "table")?,
+            )
+            .await;
+            Ok(match read {
+                Ok(definition) => Json(json!({ "success": true, "definition": definition })),
+                Err(e) => failure(e.sanitized()),
+            })
+        }
+
+        // Writes SQL without running it: `execute_query` checks what is run.
+        "build_table_ddl" => {
+            #[derive(Deserialize)]
+            struct Args {
+                driver: String,
+                before: Option<TableDefinition>,
+                after: TableDefinition,
+                renames: Option<Renames>,
+            }
+            let args: Args = serde_json::from_value(args)
+                .map_err(|error| ApiError::bad_request(error.to_string()))?;
+            qore_service::table_ddl::build_table_ddl(
+                &args.driver,
+                args.before.as_ref(),
+                &args.after,
+                &args.renames.unwrap_or_default(),
+            )
+            .map(|script| Json(json!(script)))
+            .map_err(|error| ApiError::bad_request(error.sanitized()))
         }
 
         "query_table" => {

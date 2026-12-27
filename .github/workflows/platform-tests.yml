@@ -154,7 +154,7 @@ jobs:
               version=$(powershell -NoProfile -Command '(Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}").pv' | tr -d '\r')
               driver="$RUNNER_TEMP/edgedriver"
               curl -sSfL --retry 3 -o "$driver.zip" "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip"
-              unzip -q "$driver.zip" -d "$driver"
+              powershell -NoProfile -Command "Expand-Archive '$driver.zip' '$driver'"
               node scripts/test-desktop-app.mjs "$app.exe" --native-driver "$driver/msedgedriver.exe"
               ;;
           esac

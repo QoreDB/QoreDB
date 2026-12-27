@@ -136,6 +136,13 @@ forme du JSON doit figurer dans les notes de version.
 
 ### v0.1.44 — Socle
 
+Réalisé et vérifié sous Linux ; reste à passer en CI sur macOS et Windows, puis en recette
+dans l'application. PostgreSQL y gagne aussi un correctif de corruption : une cellule
+`numeric` modifiée pouvait recevoir une valeur fausse. Deux écarts avec le plan ci-dessous :
+les tests TypeScript n'ont pas servi de fixtures communes, chaque moteur rejouant
+directement le DDL produit ; et le correctif de `vendor/sqlx-mysql` a disparu, sqlx 0.9 le
+contient.
+
 - Schéma fidèle (L) : lire FK composites, actions de FK, CHECK et colonnes générées sur
   PostgreSQL, SQLite et DuckDB. Ce qui n'est pas lu est déclaré, jamais ignoré en silence.
 - Diff de schéma et DDL en Rust (L) : les tests TypeScript deviennent des fixtures

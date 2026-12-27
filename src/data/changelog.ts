@@ -20,6 +20,78 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.1.44',
+    date: '2026-12-27',
+    items: [
+      {
+        title: 'PostgreSQL edits store exactly what you typed',
+        description:
+          'Editing a cell could store a wrong number without any error: typing 3 right after 1.5 in a numeric column wrote a value close to zero. Row forms, CSV imports, the sandbox and filters went through the same path. Values now travel as text and PostgreSQL converts them itself. Check numeric cells edited with an earlier version.',
+        type: 'fix',
+      },
+      {
+        title: 'Dates, enums, arrays and NULL can be edited on PostgreSQL',
+        description:
+          'Every column that is not text refused some edits, NULL included. They are now accepted, and infinite dates, ranges, intervals, composite and enum arrays show as PostgreSQL prints them.',
+        type: 'fix',
+      },
+      {
+        title: 'Migrations run one at a time, in order',
+        description:
+          'Two people, or the app and a script, can no longer apply migrations to the same database at once. Applying a version out of order is refused unless you accept it, versions recorded without a file are listed, and PostgreSQL and DuckDB migrations can target a schema.',
+        type: 'feature',
+      },
+      {
+        title: 'qore migrate',
+        description:
+          'Apply the migrations of a workspace from a terminal or a CI job with qore migrate status, plan and apply. Each connection has its own switch for it, off by default, and production asks for --confirm-production.',
+        type: 'feature',
+      },
+      {
+        title: 'The structure of tables is read in full',
+        description:
+          'Types keep their length and precision, and composite foreign keys, checks, computed and identity columns, comments, partial and expression indexes are all described. The table dialogs show them and no longer drop what they did not show.',
+        type: 'improvement',
+      },
+      {
+        title: 'Table dialogs write DDL that runs',
+        description:
+          'Changing several properties of a MySQL column no longer undoes some of them, SQL Server types keep their length, and altering a table works on Supabase, Neon, TimescaleDB and MotherDuck.',
+        type: 'fix',
+      },
+      {
+        title: 'Generated migrations run as they are',
+        description:
+          'Tables are created and dropped in the order their foreign keys require, checks, comments and computed columns are included, and the name of the MySQL database is no longer written. What QoreDB cannot compare is listed. Recapture your baselines to benefit from it.',
+        type: 'improvement',
+        proOnly: true,
+      },
+      {
+        title: 'Schema exports can be replayed',
+        description:
+          'Tables are written in the order of their foreign keys, with everything QoreDB reads of them. Views, which used to be exported as tables, are now only listed.',
+        type: 'fix',
+      },
+      {
+        title: 'CSV imports and row forms keep your values',
+        description:
+          'Postal codes such as 01234 keep their zero, long numbers and decimals are no longer rounded, and text typed into a number field is refused instead of being saved as NULL.',
+        type: 'fix',
+      },
+      {
+        title: 'CockroachDB works again',
+        description: 'Queries, tables and cancellation failed on current versions of CockroachDB.',
+        type: 'fix',
+      },
+      {
+        title: 'SQLite 3.54',
+        description:
+          'Brings the end of month and end of year date modifiers and a security fix. The rows that a PRAGMA returns are now shown.',
+        type: 'improvement',
+      },
+    ],
+  },
+  {
     version: '0.1.43',
     date: '2026-12-27',
     items: [

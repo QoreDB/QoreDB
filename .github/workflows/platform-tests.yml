@@ -90,7 +90,9 @@ jobs:
       - name: Build the frontend
         run: pnpm build
 
+      # Homebrew has no PostgreSQL bottle left for Intel and would build it.
       - name: Start PostgreSQL
+        if: matrix.platform != 'macos-15-intel'
         timeout-minutes: 10
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -118,7 +120,7 @@ jobs:
         working-directory: src-tauri
         env:
           RUST_TEST_THREADS: '1'
-          QOREDB_TEST_POSTGRES_REQUIRED: 'true'
+          QOREDB_TEST_POSTGRES_REQUIRED: ${{ matrix.platform != 'macos-15-intel' }}
         run: |
           run=()
           if [ "$RUNNER_OS" = Linux ]; then run=(dbus-run-session --); fi

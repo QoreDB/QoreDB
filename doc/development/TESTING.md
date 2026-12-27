@@ -245,7 +245,8 @@ justifies a broader run.
 
 [Platform Tests](../../.github/workflows/platform-tests.yml) runs the whole
 workspace on Linux, macOS (Apple Silicon and Intel) and Windows, with the
-features of the released application, the embedded engines and a real PostgreSQL.
+features of the released application, the embedded engines and a real PostgreSQL
+(not on Intel Macs, where Homebrew would have to build it).
 The other databases are only tested on Linux, by the workflows that start them.
 
 It ends with [test-desktop-app.mjs](../../scripts/test-desktop-app.mjs), which

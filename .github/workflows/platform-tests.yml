@@ -15,14 +15,14 @@ on:
       - 'src/**'
       - 'src-tauri/**'
   push:
-    branches: [main, claude/blissful-davinci-qmwxfk]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: platform-tests-${{ github.ref }}-${{ github.sha }}
+  group: platform-tests-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

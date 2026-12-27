@@ -1,6 +1,7 @@
 # Plan v0.2.0 — Des branches locales pour vos bases
 
-Statut : proposition révisée le 2026-12-26, non démarrée. Établie sur `main`
+Statut : proposition révisée le 2026-12-27. Correctifs, prototype et socle réalisés, non
+publiés ; les branches (v0.1.45 et suivantes) ne sont pas commencées. Établie sur `main`
 (`352dd34`, v0.1.42 publiée le 2026-12-08). La première version de ce plan prenait le
 changement vérifié comme thème ; il devient ici l'étape de retour vers la base d'origine.
 

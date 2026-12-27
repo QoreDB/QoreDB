@@ -368,19 +368,23 @@ pub async fn import_csv(
     let mut errors: Vec<String> = Vec::new();
 
     // Used as fallback when no explicit column mapping is provided.
-    let table_columns: Vec<String> = match driver.describe_table(session, &namespace, &table).await
-    {
-        Ok(schema) => schema.columns.iter().map(|c| c.name.clone()).collect(),
-        Err(e) => {
-            return Ok(ImportResponse {
-                success: false,
-                imported_rows: 0,
-                failed_rows: 0,
-                errors: vec![format!("Failed to describe table: {}", e)],
-                execution_time_ms: start_time.elapsed().as_micros() as f64 / 1000.0,
-            });
-        }
-    };
+    let table_columns: Vec<(String, String)> =
+        match driver.describe_table(session, &namespace, &table).await {
+            Ok(schema) => schema
+                .columns
+                .iter()
+                .map(|c| (c.name.clone(), c.data_type.to_lowercase()))
+                .collect(),
+            Err(e) => {
+                return Ok(ImportResponse {
+                    success: false,
+                    imported_rows: 0,
+                    failed_rows: 0,
+                    errors: vec![format!("Failed to describe table: {}", e)],
+                    execution_time_ms: start_time.elapsed().as_micros() as f64 / 1000.0,
+                });
+            }
+        };
 
     for (row_idx, result) in rdr.records().enumerate() {
         let record = match result {
@@ -402,7 +406,11 @@ pub async fn import_csv(
         if let Some(ref mapping) = config.column_mapping {
             for (csv_idx, table_col) in mapping {
                 if let Some(field) = record.get(*csv_idx) {
-                    let value = csv_field_to_value(field, &null_string);
+                    let data_type = table_columns
+                        .iter()
+                        .find(|(name, _)| name == table_col)
+                        .map_or("", |(_, data_type)| data_type);
+                    let value = csv_field_to_value(field, &null_string, data_type);
                     row_data.columns.insert(table_col.clone(), value);
                 }
             }
@@ -410,16 +418,18 @@ pub async fn import_csv(
             // Match CSV headers against table columns; ignore unknowns.
             for (i, field) in record.iter().enumerate() {
                 if let Some(header) = csv_headers.get(i) {
-                    if table_columns.iter().any(|c| c == header) {
-                        let value = csv_field_to_value(field, &null_string);
+                    if let Some((_, data_type)) =
+                        table_columns.iter().find(|(name, _)| name == header)
+                    {
+                        let value = csv_field_to_value(field, &null_string, data_type);
                         row_data.columns.insert(header.clone(), value);
                     }
                 }
             }
         } else {
             for (i, field) in record.iter().enumerate() {
-                if let Some(col_name) = table_columns.get(i) {
-                    let value = csv_field_to_value(field, &null_string);
+                if let Some((col_name, data_type)) = table_columns.get(i) {
+                    let value = csv_field_to_value(field, &null_string, data_type);
                     row_data.columns.insert(col_name.clone(), value);
                 }
             }
@@ -488,10 +498,26 @@ pub async fn import_csv(
     })
 }
 
-/// Converts a CSV field string to a Value, handling null strings and type inference.
-fn csv_field_to_value(field: &str, null_string: &str) -> Value {
+/// Reads a field as the column it goes to: a text column keeps `007` and `TRUE`
+/// as they are written, and digits a double would round stay text everywhere.
+fn csv_field_to_value(field: &str, null_string: &str, data_type: &str) -> Value {
     if field == null_string || (null_string.is_empty() && field.is_empty()) {
         return Value::Null;
+    }
+
+    const TEXTUAL: [&str; 9] = [
+        "char",
+        "text",
+        "string",
+        "clob",
+        "enum",
+        "uuid",
+        "name",
+        "bit",
+        "user-defined",
+    ];
+    if TEXTUAL.iter().any(|name| data_type.contains(name)) {
+        return Value::Text(field.to_string());
     }
 
     match field.to_lowercase().as_str() {
@@ -504,11 +530,26 @@ fn csv_field_to_value(field: &str, null_string: &str) -> Value {
         return Value::Int(n);
     }
 
-    if let Ok(f) = field.parse::<f64>() {
-        return Value::Float(f);
+    let approximate = ["float", "double", "real"]
+        .iter()
+        .any(|name| data_type.contains(name));
+    match field.parse::<f64>() {
+        Ok(f) if f.is_finite() && (approximate || survives_double(field, f)) => Value::Float(f),
+        _ => Value::Text(field.to_string()),
     }
+}
 
-    Value::Text(field.to_string())
+/// Whether the double names the same number as the plain digits it came from.
+fn survives_double(field: &str, parsed: f64) -> bool {
+    fn significant(text: &str) -> &str {
+        let digits = text.trim_start_matches(['+', '-']).trim_start_matches('0');
+        if digits.contains('.') {
+            digits.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            digits
+        }
+    }
+    significant(field) == significant(&parsed.to_string())
 }
 
 #[derive(Debug, Serialize)]
@@ -701,4 +742,39 @@ pub async fn import_sql(
         errors,
         error: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(field: &str, data_type: &str) -> String {
+        format!("{:?}", csv_field_to_value(field, "", data_type))
+    }
+
+    #[test]
+    fn text_columns_keep_what_the_file_says() {
+        for data_type in ["character varying", "varchar(10)", "text", "user-defined"] {
+            for field in ["01234", "1.10", "TRUE", "1e5", "+33612345678"] {
+                assert_eq!(read(field, data_type), format!("Text({field:?})"));
+            }
+        }
+    }
+
+    #[test]
+    fn numbers_are_read_only_when_nothing_is_lost() {
+        assert_eq!(read("007", "integer"), "Int(7)");
+        assert_eq!(read("1.50", "numeric"), "Float(1.5)");
+        assert_eq!(read("-0.25", "decimal(10,2)"), "Float(-0.25)");
+        assert_eq!(read("0.0", "numeric"), "Float(0.0)");
+        let exact = "12345678901234567890.12";
+        assert_eq!(read(exact, "numeric"), format!("Text({exact:?})"));
+        assert_eq!(
+            read("0.1234567890123456789", "double precision"),
+            "Float(0.12345678901234568)"
+        );
+        assert_eq!(read("infinity", "date"), "Text(\"infinity\")");
+        assert_eq!(read("true", "boolean"), "Bool(true)");
+        assert_eq!(read("", "integer"), "Null");
+    }
 }

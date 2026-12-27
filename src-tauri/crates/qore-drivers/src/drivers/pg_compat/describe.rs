@@ -14,7 +14,7 @@ type ColumnRow = (
     Option<String>,
     Option<String>,
     Option<String>,
-    bool,
+    Option<String>,
 );
 type IndexRow = (
     String,
@@ -38,12 +38,17 @@ SELECT a.attname::text, \
        nullif(pg_catalog.to_jsonb(a) ->> 'attidentity', ''), \
        nullif(pg_catalog.to_jsonb(a) ->> 'attgenerated', ''), \
        pg_catalog.col_description(c.oid, a.attnum::int), \
-       a.attcollation <> t.typcollation \
+       CASE WHEN a.attcollation <> t.typcollation \
+            THEN CASE WHEN cn.nspname::text IN ('pg_catalog', 'public') THEN '' \
+                      ELSE pg_catalog.quote_ident(cn.nspname::text) || '.' END \
+              || pg_catalog.quote_ident(co.collname::text) END \
 FROM pg_catalog.pg_attribute a \
 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
 JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
 JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace \
+LEFT JOIN pg_catalog.pg_collation co ON co.oid = a.attcollation \
+LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace \
 LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
 WHERE n.nspname::text = $1 AND c.relname::text = $2 AND a.attnum > 0 AND NOT a.attisdropped \
 ORDER BY a.attnum";
@@ -244,10 +249,7 @@ async fn read_catalog(
         .bind(table)
         .fetch_all(&mut *tx)
         .await?;
-    for (name, data_type, nullable, default, identity, generated, comment, collated) in columns {
-        if collated {
-            gap(SchemaGapKind::Collation, &name);
-        }
+    for (name, data_type, nullable, default, identity, generated, comment, collation) in columns {
         let generated = generated
             .zip(default.clone())
             .map(|(kind, expression)| GeneratedColumn {
@@ -273,6 +275,7 @@ async fn read_catalog(
             identity: identity
                 .map(|kind| if kind == "a" { "ALWAYS" } else { "BY DEFAULT" }.to_string()),
             comment,
+            collation,
         });
     }
 

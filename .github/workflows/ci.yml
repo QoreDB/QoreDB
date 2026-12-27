@@ -74,7 +74,7 @@ jobs:
         run: cd src-tauri && cargo deny check
 
       - name: Start database containers
-        run: docker compose up -d postgres cockroachdb mysql mongodb mongodb-tls dragonfly
+        run: docker compose up -d postgres cockroachdb mysql mariadb mongodb mongodb-tls dragonfly
 
       - name: Wait for databases
         run: |
@@ -96,6 +96,7 @@ jobs:
           wait_for postgres docker compose exec -T postgres pg_isready -U qoredb -d testdb
           wait_for cockroachdb docker compose exec -T cockroachdb ./cockroach sql --insecure -e "SELECT 1"
           wait_for mysql docker compose exec -T mysql mysqladmin ping -uroot -proot_test --silent
+          wait_for mariadb docker compose exec -T mariadb healthcheck.sh --connect --innodb_initialized
           wait_for mongodb docker compose exec -T mongodb mongosh -u qoredb -p qoredb_test --authenticationDatabase admin --quiet --eval "db.runCommand({ ping: 1 })"
           wait_for dragonfly docker compose exec -T dragonfly redis-cli -a qoredb_test --no-auth-warning ping
           wait_for mongodb-tls docker compose exec -T mongodb-tls mongosh --tls --tlsCAFile /tls/ca.crt -u qoredb -p qoredb_test --authenticationDatabase admin --quiet --eval "db.runCommand({ ping: 1 })"
@@ -106,6 +107,7 @@ jobs:
           QOREDB_TEST_POSTGRES_REQUIRED: "true"
           QOREDB_TEST_COCKROACHDB_REQUIRED: "true"
           QOREDB_TEST_MYSQL_REQUIRED: "true"
+          QOREDB_TEST_MARIADB_REQUIRED: "true"
           QOREDB_TEST_MONGO_REQUIRED: "true"
           QOREDB_TEST_DRAGONFLY_REQUIRED: "true"
           QOREDB_TEST_PLANETSCALE_REQUIRED: "true"

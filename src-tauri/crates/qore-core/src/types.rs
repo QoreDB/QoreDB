@@ -543,7 +543,7 @@ mod tests {
 /// - For MySQL: database
 /// - For MongoDB: database
 /// - For SQLite: N/A (uses default namespace)
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Namespace {
     pub database: String,
     pub schema: Option<String>,
@@ -1111,7 +1111,6 @@ pub enum SchemaGapKind {
     Constraint,
     /// Deferrable, not validated, `MATCH FULL`: read without its options.
     ConstraintOption,
-    Collation,
     StorageOption,
     /// The engine does not report this part of the schema at all.
     Unavailable,
@@ -1160,9 +1159,13 @@ pub struct TableColumn {
     /// How the column gets its value when it is computed from others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generated: Option<GeneratedColumn>,
-    /// `ALWAYS` or `BY DEFAULT` for an SQL identity column.
+    /// `ALWAYS` or `BY DEFAULT` for an SQL identity column, `AUTOINCREMENT`
+    /// where SQLite was asked never to reuse a key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
+    /// When it is not the default of its type or table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
 }

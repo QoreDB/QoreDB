@@ -8,6 +8,9 @@ fn outline(schema: &TableSchema, name: &str) -> Vec<String> {
     let mut lines = Vec::new();
     for column in &schema.columns {
         let mut line = format!("{} {}", column.name, column.data_type);
+        if let Some(collation) = &column.collation {
+            line.push_str(&format!(" collate {collation}"));
+        }
         if !column.nullable {
             line.push_str(" not null");
         }
@@ -152,7 +155,7 @@ async fn postgres_describes_what_a_table_declares() -> EngineResult<()> {
             "net numeric = price * (2)::numeric stored",
             "at timestamp(3) without time zone default now()",
             "code character(3) not null",
-            "c text",
+            r#"c text collate "C""#,
             r#"primary Some(["id"])"#,
             r#"key fk#0 pb -> parent.b delete Some("CASCADE") update Some("SET NULL")"#,
             r#"key fk#1 pa -> parent.a delete Some("CASCADE") update Some("SET NULL")"#,
@@ -168,7 +171,6 @@ async fn postgres_describes_what_a_table_declares() -> EngineResult<()> {
             r#"comment Some("things")"#,
             "gap RowSecurity t",
             "gap Constraint t_pa_excl",
-            "gap Collation c",
         ]
     );
     Ok(())
@@ -264,7 +266,7 @@ async fn mysql_describes_what_a_table_declares() -> EngineResult<()> {
             "e enum('x','y') default 'x' -- le e",
             "bits bit(3) default b'101'",
             "txt text",
-            "other varchar(4)",
+            "other varchar(4) collate latin1_swedish_ci",
             r#"primary Some(["id"])"#,
             r#"key NAME_fk#0 b -> NAME_parent.b delete Some("CASCADE") update Some("RESTRICT")"#,
             r#"key NAME_fk#1 a -> NAME_parent.a delete Some("CASCADE") update Some("RESTRICT")"#,
@@ -279,7 +281,6 @@ async fn mysql_describes_what_a_table_declares() -> EngineResult<()> {
             "  CREATE INDEX `sorted` ON `testdb`.`NAME` (`a` DESC)",
             r#"index uniq ["price"] Some("btree") unique where None"#,
             r#"comment Some("things")"#,
-            "gap Collation other",
             "gap Trigger NAME_trg",
         ]
     );

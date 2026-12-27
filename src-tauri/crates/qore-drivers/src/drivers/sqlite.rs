@@ -26,7 +26,7 @@ use sqlx::pool::PoolConnection;
 use sqlx::sqlite::{
     Sqlite, SqliteColumn, SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteRow,
 };
-use sqlx::{Column, Executor, Row, SqlSafeStr, Statement, TypeInfo, ValueRef};
+use sqlx::{Column, Executor, Row, SqlSafeStr, SqliteConnection, Statement, TypeInfo, ValueRef};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::create_table_sql;
@@ -198,6 +198,25 @@ impl SqliteDriver {
             .get(&session)
             .cloned()
             .ok_or_else(|| EngineError::session_not_found(session.0.to_string()))
+    }
+
+    /// SQLite looks for the name of a new index in what the connection last
+    /// knew of the schema. When another one has dropped it since, `CREATE INDEX`
+    /// fails, and does nothing at all with `IF NOT EXISTS`.
+    async fn refresh_schema(conn: &mut SqliteConnection, query: &str) -> EngineResult<()> {
+        let text = query.trim_start();
+        // A comment may hide the keyword, and the extra read costs nothing.
+        if text.starts_with(['-', '/'])
+            || text
+                .get(..6)
+                .is_some_and(|word| word.eq_ignore_ascii_case("create"))
+        {
+            sqlx::query("SELECT 1 FROM sqlite_schema LIMIT 1")
+                .fetch_optional(conn)
+                .await
+                .map_err(|error| EngineError::execution_error(error.to_string()))?;
+        }
+        Ok(())
     }
 
     /// The column at `rank`, from 1, in the primary key of `table`.
@@ -927,6 +946,7 @@ impl DataEngine for SqliteDriver {
                     })
                 }
             } else {
+                Self::refresh_schema(conn, query).await?;
                 let result = sqlx::query(sqlx::AssertSqlSafe(query))
                     .execute(&mut **conn)
                     .await
@@ -992,6 +1012,7 @@ impl DataEngine for SqliteDriver {
                     })
                 }
             } else {
+                Self::refresh_schema(&mut conn, query).await?;
                 let result = sqlx::query(sqlx::AssertSqlSafe(query))
                     .execute(&mut *conn)
                     .await
@@ -1083,18 +1104,12 @@ impl DataEngine for SqliteDriver {
                 .columns
                 .iter()
                 .find(|column| column.name.eq_ignore_ascii_case(&name));
-            if let Some(parsed) = parsed {
-                if parsed
-                    .collation
-                    .as_deref()
-                    .is_some_and(|collation| !collation.eq_ignore_ascii_case("binary"))
-                {
-                    gap(SchemaGapKind::Collation, &name);
-                }
-                if parsed.autoincrement {
-                    gap(SchemaGapKind::ConstraintOption, &name);
-                }
-            }
+            let collation = parsed
+                .and_then(|column| column.collation.clone())
+                .filter(|collation| !collation.eq_ignore_ascii_case("binary"));
+            let identity = parsed
+                .is_some_and(|column| column.autoincrement)
+                .then(|| "AUTOINCREMENT".to_string());
             let generated = parsed.and_then(|column| column.generated.clone());
             if hidden > 1 && generated.is_none() {
                 gap(SchemaGapKind::Unavailable, &name);
@@ -1114,6 +1129,8 @@ impl DataEngine for SqliteDriver {
                 default_value: dflt_value,
                 is_primary_key: pk > 0,
                 generated,
+                collation,
+                identity,
                 ..Default::default()
             });
         }
@@ -2215,9 +2232,7 @@ mod tests {
             gaps,
             [
                 (SchemaGapKind::Trigger, "tr".to_string()),
-                (SchemaGapKind::ConstraintOption, "id".to_string()),
                 (SchemaGapKind::ConstraintOption, "pb".to_string()),
-                (SchemaGapKind::Collation, "pb".to_string()),
             ]
         );
 
@@ -2650,6 +2665,32 @@ mod tests {
         assert_eq!(child.rows.len(), 0);
 
         driver.disconnect(session_id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_index_dropped_by_another_connection_can_be_created_again() {
+        use sqlx::Connection;
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let options = SqliteConnectOptions::new().filename(file.path());
+        let mut first = SqliteConnection::connect_with(&options).await.unwrap();
+        let mut second = SqliteConnection::connect_with(&options).await.unwrap();
+        for sql in ["CREATE TABLE t (a)", "CREATE INDEX i ON t (a)"] {
+            sqlx::query(sql).execute(&mut first).await.unwrap();
+        }
+        sqlx::query("SELECT * FROM t")
+            .fetch_all(&mut second)
+            .await
+            .unwrap();
+        sqlx::query("DROP INDEX i")
+            .execute(&mut first)
+            .await
+            .unwrap();
+
+        let create = "CREATE INDEX i ON t (a)";
+        SqliteDriver::refresh_schema(&mut second, create)
+            .await
+            .unwrap();
+        sqlx::query(create).execute(&mut second).await.unwrap();
     }
 
     #[tokio::test]

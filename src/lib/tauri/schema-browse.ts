@@ -115,7 +115,6 @@ export type SchemaGapKind =
   | 'inheritance'
   | 'constraint'
   | 'constraint_option'
-  | 'collation'
   | 'storage_option'
   | 'unavailable';
 
@@ -146,8 +145,10 @@ export interface TableColumn {
   is_auto_increment?: boolean;
   /** Computed by the database, which refuses any value for it. */
   generated?: GeneratedColumn;
-  /** `ALWAYS` or `BY DEFAULT` for an SQL identity column. */
+  /** `ALWAYS` or `BY DEFAULT` for an SQL identity, `AUTOINCREMENT` on SQLite. */
   identity?: string;
+  /** When it is not the default of its type or table. */
+  collation?: string;
   comment?: string;
 }
 

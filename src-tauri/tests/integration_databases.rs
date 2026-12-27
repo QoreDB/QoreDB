@@ -12,9 +12,10 @@ use qoredb_lib::engine::{
     drivers::{
         bigquery::BigQueryDriver, cassandra::CassandraDriver, clickhouse::ClickHouseDriver,
         cockroachdb::CockroachDbDriver, documentdb::DocumentDbDriver, duckdb::DuckDbDriver,
-        elasticsearch::ElasticsearchDriver, mongodb::MongoDriver, mysql::MySqlDriver,
-        planetscale::PlanetScaleDriver, postgres::PostgresDriver, redis::RedisDriver,
-        snowflake::SnowflakeDriver, sqlite::SqliteDriver, sqlserver::SqlServerDriver,
+        elasticsearch::ElasticsearchDriver, mariadb::MariaDbDriver, mongodb::MongoDriver,
+        mysql::MySqlDriver, planetscale::PlanetScaleDriver, postgres::PostgresDriver,
+        redis::RedisDriver, snowflake::SnowflakeDriver, sqlite::SqliteDriver,
+        sqlserver::SqlServerDriver,
     },
     error::{EngineError, EngineResult},
     traits::DataEngine,
@@ -58,6 +59,7 @@ enum Service {
     Postgres,
     CockroachDb,
     MySql,
+    MariaDb,
     Mongo,
     DocumentDb,
     Redis,
@@ -79,6 +81,7 @@ impl Service {
             Service::Postgres => "PostgreSQL",
             Service::CockroachDb => "CockroachDB",
             Service::MySql => "MySQL",
+            Service::MariaDb => "MariaDB",
             Service::Mongo => "MongoDB",
             Service::DocumentDb => "MongoDB (TLS, DocumentDB stand-in)",
             Service::Redis => "Redis",
@@ -100,6 +103,7 @@ impl Service {
             Service::Postgres => "QOREDB_TEST_POSTGRES_REQUIRED",
             Service::CockroachDb => "QOREDB_TEST_COCKROACHDB_REQUIRED",
             Service::MySql => "QOREDB_TEST_MYSQL_REQUIRED",
+            Service::MariaDb => "QOREDB_TEST_MARIADB_REQUIRED",
             Service::Mongo => "QOREDB_TEST_MONGO_REQUIRED",
             Service::DocumentDb => "QOREDB_TEST_DOCUMENTDB_REQUIRED",
             Service::Redis => "QOREDB_TEST_REDIS_REQUIRED",
@@ -542,6 +546,20 @@ async fn connect_cockroachdb() -> EngineResult<(Arc<CockroachDbDriver>, SessionI
 async fn connect_mysql() -> EngineResult<(Arc<MySqlDriver>, SessionId, ConnectionConfig)> {
     let config = mysql_config();
     let driver = Arc::new(MySqlDriver::new());
+    wait_for_connection(driver.as_ref(), &config).await?;
+    let session = driver.connect(&config).await?;
+    Ok((driver, session, config))
+}
+
+async fn connect_mariadb() -> EngineResult<(Arc<MariaDbDriver>, SessionId, ConnectionConfig)> {
+    let mut config = mysql_config();
+    config.driver = "mariadb".to_string();
+    config.host = env_or_default("QOREDB_TEST_MARIADB_HOST", "127.0.0.1");
+    config.port = env_u16_or_default("QOREDB_TEST_MARIADB_PORT", 3307);
+    config.username = env_or_default("QOREDB_TEST_MARIADB_USER", "qoredb");
+    config.password = env_or_default("QOREDB_TEST_MARIADB_PASSWORD", "qoredb_test");
+    config.database = Some(env_or_default("QOREDB_TEST_MARIADB_DB", "testdb"));
+    let driver = Arc::new(MariaDbDriver::new());
     wait_for_connection(driver.as_ref(), &config).await?;
     let session = driver.connect(&config).await?;
     Ok((driver, session, config))
@@ -3246,3 +3264,6 @@ mod postgres_writes;
 
 #[path = "integration_databases/table_descriptions.rs"]
 mod table_descriptions;
+
+#[path = "integration_databases/table_definitions.rs"]
+mod table_definitions;

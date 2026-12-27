@@ -117,9 +117,6 @@ pub(super) async fn describe_table(
         .into_iter()
         .map(
             |(name, data_type, is_nullable, default, column_key, extra, comment, collation)| {
-                if collation.is_some() && collation != table_collation {
-                    gap(SchemaGapKind::Collation, &name);
-                }
                 let extra = extra.to_ascii_lowercase();
                 let generated = match generated.remove(&name) {
                     Some(expression) => Some(GeneratedColumn {
@@ -145,6 +142,7 @@ pub(super) async fn describe_table(
                     default_value,
                     generated,
                     comment: comment.filter(|comment| !comment.is_empty()),
+                    collation: collation.filter(|name| Some(name) != table_collation.as_ref()),
                     ..Default::default()
                 }
             },
@@ -448,6 +446,7 @@ fn catalog_expression(text: &str, is_mariadb: bool) -> String {
         }
         text = unescaped;
     }
+    text = without_backslash_escapes(&text);
     let mut depth = 0i32;
     let mut quote = None;
     for (index, c) in text.char_indices() {
@@ -471,6 +470,39 @@ fn catalog_expression(text: &str, is_mariadb: bool) -> String {
     text
 }
 
+/// The catalogs escape text with backslashes whatever the session, and ours
+/// takes a backslash for itself (`NO_BACKSLASH_ESCAPES`).
+fn without_backslash_escapes(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut quote = None;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some('\'' | '"'), '\\') => match chars.next() {
+                Some('n') => plain.push('\n'),
+                Some('r') => plain.push('\r'),
+                Some('0') => plain.push('\0'),
+                Some(escaped) => {
+                    if quote == Some(escaped) {
+                        plain.push(escaped);
+                    }
+                    plain.push(escaped);
+                }
+                None => plain.push('\\'),
+            },
+            _ => {
+                match quote {
+                    Some(open) if open == c => quote = None,
+                    None if matches!(c, '\'' | '"' | '`') => quote = Some(c),
+                    _ => {}
+                }
+                plain.push(c);
+            }
+        }
+    }
+    plain
+}
+
 /// MySQL reports a literal without its quotes, and tells an expression by its
 /// `EXTRA`; MariaDB reports both as they would be written.
 ///
@@ -486,7 +518,7 @@ fn default_expression(
         if value.eq_ignore_ascii_case("null") {
             return None;
         }
-        value.to_string()
+        without_backslash_escapes(value)
     } else if is_now {
         value.to_string()
     } else if extra.contains("default_generated") {
@@ -494,7 +526,7 @@ fn default_expression(
     } else if is_numeric(data_type) {
         value.to_string()
     } else {
-        format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
+        format!("'{}'", value.replace('\'', "''"))
     };
     if let Some((_, update)) = extra.split_once("on update ") {
         text.push_str(" ON UPDATE ");
@@ -546,6 +578,19 @@ mod tests {
                 "default_generated"
             ),
             "(concat(_latin1'a','b'))"
+        );
+        assert_eq!(mysql(r"a\b", "varchar(4)", ""), r"'a\b'");
+        assert_eq!(
+            mysql(
+                r"concat(\'b\\\'c\',\'\\\\\')",
+                "varchar(4)",
+                "default_generated"
+            ),
+            r"(concat('b''c','\'))"
+        );
+        assert_eq!(
+            default_expression(r"concat('b\'c','\\','it''s\n')", "text", "", true).unwrap(),
+            "concat('b''c','\\','it''s\n')"
         );
         assert_eq!(default_expression("NULL", "text", "", true), None);
         assert_eq!(

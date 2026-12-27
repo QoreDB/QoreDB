@@ -47,6 +47,18 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
 
+  # No volume: the tests make what they need.
+  mariadb:
+    image: mariadb:11
+    container_name: qoredb-mariadb
+    environment:
+      MARIADB_ROOT_PASSWORD: root_test
+      MARIADB_USER: qoredb
+      MARIADB_PASSWORD: qoredb_test
+      MARIADB_DATABASE: testdb
+    ports:
+      - '3307:3306'
+
   mongodb:
     image: mongo:7
     container_name: qoredb-mongodb

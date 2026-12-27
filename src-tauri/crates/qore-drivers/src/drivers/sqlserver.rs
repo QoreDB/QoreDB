@@ -41,10 +41,12 @@ use qore_core::types::{
     MssqlAuthMode, Namespace, PaginatedQueryResult, PaginationCapability, QueryId, QueryResult,
     Routine, RoutineDefinition, RoutineList, RoutineListOptions, RoutineOperationResult,
     RoutineType, Row as QRow, RowData, SearchMode, SessionId, SnapshotSupport, SortDirection,
-    TableColumn, TableIndex, TableQueryOptions, TableSchema, Trigger, TriggerDefinition,
-    TriggerEvent, TriggerList, TriggerListOptions, TriggerOperationResult, TriggerTiming, Value,
+    TableQueryOptions, TableSchema, Trigger, TriggerDefinition, TriggerEvent, TriggerList,
+    TriggerListOptions, TriggerOperationResult, TriggerTiming, Value,
 };
 use qore_sql::safety;
+
+mod describe;
 
 type MssqlPool = Pool<ConnectionManager>;
 type MssqlClient = Client<Compat<TcpStream>>;
@@ -582,193 +584,7 @@ impl DataEngine for SqlServerDriver {
         })?;
         let schema = namespace.schema.as_deref().unwrap_or("dbo");
 
-        // Bind schema/table as `@P1`/`@P2` rather than interpolating — same defence as list_collections (audit B3-C2).
-        let col_sql = "SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT, \
-             COLUMNPROPERTY(OBJECT_ID(QUOTENAME(TABLE_SCHEMA) + '.' + QUOTENAME(TABLE_NAME)), COLUMN_NAME, 'IsIdentity') AS IS_IDENTITY \
-             FROM INFORMATION_SCHEMA.COLUMNS \
-             WHERE TABLE_SCHEMA = @P1 AND TABLE_NAME = @P2 \
-             ORDER BY ORDINAL_POSITION";
-        let col_stream = conn
-            .query(col_sql, &[&schema, &table])
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-        let col_rows = col_stream
-            .into_first_result()
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let mut columns: Vec<TableColumn> = col_rows
-            .iter()
-            .map(|row| {
-                let name: &str = row.get::<&str, _>(0).unwrap_or("");
-                let data_type: &str = row.get::<&str, _>(1).unwrap_or("");
-                let is_nullable: &str = row.get::<&str, _>(2).unwrap_or("YES");
-                let default_value: Option<&str> = row.get(3);
-                let is_identity: i32 = row.get(4).unwrap_or(0);
-                TableColumn {
-                    name: name.to_string(),
-                    data_type: data_type.to_string(),
-                    nullable: is_nullable == "YES",
-                    default_value: default_value.map(|s| s.to_string()),
-                    is_primary_key: false,
-                    is_auto_increment: is_identity == 1,
-                    ..Default::default()
-                }
-            })
-            .collect();
-
-        let pk_sql = "SELECT c.name AS column_name \
-             FROM sys.indexes i \
-             JOIN sys.index_columns ic ON i.object_id = ic.object_id AND i.index_id = ic.index_id \
-             JOIN sys.columns c ON ic.object_id = c.object_id AND ic.column_id = c.column_id \
-             JOIN sys.tables t ON i.object_id = t.object_id \
-             JOIN sys.schemas s ON t.schema_id = s.schema_id \
-             WHERE i.is_primary_key = 1 AND s.name = @P1 AND t.name = @P2 \
-             ORDER BY ic.key_ordinal";
-        let pk_stream = conn
-            .query(pk_sql, &[&schema, &table])
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-        let pk_rows = pk_stream
-            .into_first_result()
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let pk_columns: Vec<String> = pk_rows
-            .iter()
-            .filter_map(|row| row.get::<&str, _>(0).map(|s| s.to_string()))
-            .collect();
-
-        for col in &mut columns {
-            if pk_columns.contains(&col.name) {
-                col.is_primary_key = true;
-            }
-        }
-
-        let fk_sql = "SELECT \
-                 kcu.COLUMN_NAME, \
-                 kcu2.TABLE_NAME AS referenced_table, \
-                 kcu2.COLUMN_NAME AS referenced_column, \
-                 kcu2.TABLE_SCHEMA AS referenced_schema, \
-                 tc.CONSTRAINT_NAME \
-             FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc \
-             JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu \
-                 ON tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME AND tc.TABLE_SCHEMA = kcu.TABLE_SCHEMA \
-             JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS rc \
-                 ON tc.CONSTRAINT_NAME = rc.CONSTRAINT_NAME AND tc.TABLE_SCHEMA = rc.CONSTRAINT_SCHEMA \
-             JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu2 \
-                 ON rc.UNIQUE_CONSTRAINT_NAME = kcu2.CONSTRAINT_NAME \
-                 AND rc.UNIQUE_CONSTRAINT_SCHEMA = kcu2.TABLE_SCHEMA \
-                 AND kcu.ORDINAL_POSITION = kcu2.ORDINAL_POSITION \
-             WHERE tc.CONSTRAINT_TYPE = 'FOREIGN KEY' \
-                 AND tc.TABLE_SCHEMA = @P1 AND tc.TABLE_NAME = @P2 \
-             ORDER BY tc.CONSTRAINT_NAME, kcu.ORDINAL_POSITION";
-        let fk_stream = conn
-            .query(fk_sql, &[&schema, &table])
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-        let fk_rows = fk_stream
-            .into_first_result()
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let mut foreign_keys: Vec<ForeignKey> = fk_rows
-            .iter()
-            .filter_map(|row| {
-                let col: &str = row.get(0)?;
-                let ref_table: &str = row.get(1)?;
-                let ref_col: &str = row.get(2)?;
-                let ref_schema: Option<&str> = row.get(3);
-                let constraint_name: Option<&str> = row.get(4);
-                Some(ForeignKey {
-                    column: col.to_string(),
-                    referenced_table: ref_table.to_string(),
-                    referenced_column: ref_col.to_string(),
-                    referenced_schema: ref_schema.map(|s| s.to_string()),
-                    referenced_database: None,
-                    constraint_name: constraint_name.map(|s| s.to_string()),
-                    is_virtual: false,
-                    ..Default::default()
-                })
-            })
-            .collect();
-        ForeignKey::number_positions(&mut foreign_keys);
-
-        let idx_sql = "SELECT i.name AS index_name, \
-                    c.name AS column_name, \
-                    i.is_unique, \
-                    i.is_primary_key \
-             FROM sys.indexes i \
-             JOIN sys.index_columns ic ON i.object_id = ic.object_id AND i.index_id = ic.index_id \
-             JOIN sys.columns c ON ic.object_id = c.object_id AND ic.column_id = c.column_id \
-             JOIN sys.tables t ON i.object_id = t.object_id \
-             JOIN sys.schemas s ON t.schema_id = s.schema_id \
-             WHERE s.name = @P1 AND t.name = @P2 AND i.name IS NOT NULL \
-             ORDER BY i.name, ic.key_ordinal";
-        let idx_stream = conn
-            .query(idx_sql, &[&schema, &table])
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-        let idx_rows = idx_stream
-            .into_first_result()
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let mut index_map: HashMap<String, (Vec<String>, bool, bool)> = HashMap::new();
-        for row in &idx_rows {
-            let idx_name: &str = row.get::<&str, _>(0).unwrap_or("");
-            let col_name: &str = row.get::<&str, _>(1).unwrap_or("");
-            let is_unique: bool = row.get::<bool, _>(2).unwrap_or(false);
-            let is_primary: bool = row.get::<bool, _>(3).unwrap_or(false);
-            let entry = index_map
-                .entry(idx_name.to_string())
-                .or_insert_with(|| (Vec::new(), is_unique, is_primary));
-            entry.0.push(col_name.to_string());
-        }
-
-        let indexes: Vec<TableIndex> = index_map
-            .into_iter()
-            .map(|(name, (cols, is_unique, is_primary))| TableIndex {
-                name,
-                columns: cols,
-                is_unique,
-                is_primary,
-                index_type: None,
-                ..Default::default()
-            })
-            .collect();
-
-        let count_sql = "SELECT SUM(p.rows) AS row_count \
-             FROM sys.partitions p \
-             JOIN sys.tables t ON p.object_id = t.object_id \
-             JOIN sys.schemas s ON t.schema_id = s.schema_id \
-             WHERE s.name = @P1 AND t.name = @P2 AND p.index_id IN (0, 1)";
-        let count_stream = conn
-            .query(count_sql, &[&schema, &table])
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-        let count_rows = count_stream
-            .into_first_result()
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let row_count_estimate: Option<u64> = count_rows
-            .first()
-            .and_then(|row| row.get::<i64, _>(0))
-            .map(|c| c.max(0) as u64);
-
-        Ok(TableSchema {
-            columns,
-            primary_key: if pk_columns.is_empty() {
-                None
-            } else {
-                Some(pk_columns)
-            },
-            foreign_keys,
-            row_count_estimate,
-            indexes,
-            ..Default::default()
-        })
+        describe::describe_table(&mut conn, schema, table).await
     }
 
     async fn preview_table(

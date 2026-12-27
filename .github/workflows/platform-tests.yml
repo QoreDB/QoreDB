@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: platform-tests-${{ github.ref }}
+  group: platform-tests-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

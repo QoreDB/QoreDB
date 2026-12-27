@@ -52,18 +52,15 @@ import {
   slugify,
   summarize,
 } from '@/lib/migrations/parse';
-import { compareSnapshots, type SchemaDelta } from '@/lib/migrations/schemaCompare';
-import {
-  captureBaselineSnapshot,
-  captureSnapshot,
-  generateMigration,
-} from '@/lib/migrations/schemaDiff';
 import { acceptRefusal, nextMigrationDirection } from '@/lib/migrations/status';
 import { notify } from '@/lib/notify';
 import { confirmDialog } from '@/lib/stores/confirmStore';
 import {
   type ApplyMigrationResponse,
   applyMigration,
+  captureSchemaSnapshot,
+  compareSchemaSnapshots,
+  generateSchemaMigration,
   getMigrationStatus,
   listNamespaces,
   type MigrationDirection,
@@ -72,6 +69,7 @@ import {
   type MigrationStatusReport,
   type Namespace,
   requestMigrationConfirmationToken,
+  type SchemaDelta,
   wsDeleteMigration,
   wsReadMigration,
   wsWriteMigration,
@@ -422,11 +420,14 @@ export function MigrationsPanel({
     if (!sessionId || !connectionId || !schemaDiffSupported) return;
     setCapturing(true);
     try {
-      const snapshot = await captureBaselineSnapshot(
+      const { snapshot, failedTables } = await captureSchemaSnapshot(
         sessionId,
-        driver as Driver,
         targetDatabase || undefined
       );
+      // A partial baseline must never replace a complete one.
+      if (failedTables.length > 0) {
+        throw new Error(t('migrations.schemaEnumerationIncomplete'));
+      }
       await saveBaseline(connectionId, targetDatabase || undefined, snapshot);
       notify.success(t('migrations.baselineCaptured'));
     } catch (err) {
@@ -434,15 +435,14 @@ export function MigrationsPanel({
     } finally {
       setCapturing(false);
     }
-  }, [sessionId, connectionId, schemaDiffSupported, driver, targetDatabase, t]);
+  }, [sessionId, connectionId, schemaDiffSupported, targetDatabase, t]);
 
   const handleGenerate = useCallback(async () => {
     if (!sessionId || !connectionId || !schemaDiffSupported || !baseline) return;
     setGenerating(true);
     try {
-      const { snapshot: live, failedTables } = await captureSnapshot(
+      const { snapshot: live, failedTables } = await captureSchemaSnapshot(
         sessionId,
-        driver as Driver,
         targetDatabase || undefined
       );
       // An incomplete capture would make missing tables look dropped and emit
@@ -451,7 +451,7 @@ export function MigrationsPanel({
         notify.error(t('migrations.generateIncomplete', { count: failedTables.length }));
         return;
       }
-      const result = generateMigration(baseline, live, driver as Driver);
+      const result = await generateSchemaMigration(baseline, live);
       setGenerateWarnings(result.warnings);
       if (result.isEmpty) {
         notify.info(t('migrations.noChanges'));
@@ -492,33 +492,21 @@ export function MigrationsPanel({
     } finally {
       setGenerating(false);
     }
-  }, [
-    sessionId,
-    connectionId,
-    schemaDiffSupported,
-    driver,
-    targetDatabase,
-    baseline,
-    migrations,
-    t,
-  ]);
+  }, [sessionId, connectionId, schemaDiffSupported, targetDatabase, baseline, migrations, t]);
 
   const handleCheckDrift = useCallback(async () => {
     if (!sessionId || !schemaDiffSupported || !baseline) return;
     setCheckingDrift(true);
     try {
-      const { snapshot: live, failedTables } = await captureSnapshot(
+      const { snapshot: live, failedTables } = await captureSchemaSnapshot(
         sessionId,
-        driver as Driver,
         targetDatabase || undefined
       );
       if (failedTables.length > 0) {
         notify.warning(t('migrations.captureIncomplete', { count: failedTables.length }));
       }
       // Skip tables that failed to describe so a transient failure isn't reported as a drop.
-      const delta = compareSnapshots(baseline, live, {
-        ignoreKeys: new Set(failedTables),
-      });
+      const delta = await compareSchemaSnapshots(baseline, live, { ignoreTables: failedTables });
       setSelected(null);
       setDriftReport(delta);
       if (!delta.hasChanges) notify.success(t('migrations.driftNone'));
@@ -527,7 +515,7 @@ export function MigrationsPanel({
     } finally {
       setCheckingDrift(false);
     }
-  }, [sessionId, schemaDiffSupported, driver, targetDatabase, baseline, t]);
+  }, [sessionId, schemaDiffSupported, targetDatabase, baseline, t]);
 
   if (isDefault) {
     return (
@@ -726,6 +714,13 @@ export function MigrationsPanel({
               time: new Date(baseline.capturedAt).toLocaleTimeString(),
               count: Object.keys(baseline.tables).length,
             })}
+          </div>
+        )}
+
+        {canGenerate && baseline && !baseline.format && (
+          <div className="flex items-center gap-2 px-4 py-2 text-xs bg-amber-500/10 text-amber-700 dark:text-amber-400 border-b border-border">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            {t('migrations.legacyBaseline')}
           </div>
         )}
 

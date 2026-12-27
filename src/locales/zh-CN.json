@@ -3424,7 +3424,12 @@
         "replay_set": "回放集",
         "instant_api": "Instant API"
       }
-    }
+    },
+    "checkLabel": "CHECK",
+    "commentLabel": "注释",
+    "expressionLabel": "表达式",
+    "notCompared": "未比较，因为 QoreDB 不读取其定义：",
+    "legacyBaseline": "此基线来自旧版 QoreDB：无法检测长度、CHECK 和注释的变更。请重新捕获以进行完整比较。"
   },
   "snapshots": {
     "title": "快照",
@@ -3798,7 +3803,6 @@
   },
   "ddlWarnings": {
     "indexes": {
-      "unsupported": "此驱动程序不支持索引：{{name}}",
       "uniqueDowngraded": "此驱动程序中 UNIQUE 索引已降级为普通索引：{{name}}",
       "methodIgnored": "此驱动程序忽略索引方法 \"{{method}}\"：{{name}}",
       "partialUnsupported": "此驱动程序不支持部分索引 WHERE 子句：{{name}}"
@@ -3820,24 +3824,15 @@
       "checkInPlaceUnsupported": "SQLite 无法就地 ADD/DROP CHECK — 需要重建表。"
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB 对就地外键更改的支持有限 — 操作可能失败。",
       "constraintInPlaceUnsupported": "DuckDB 无法就地添加或删除约束：需要重建表。",
       "generatedInPlaceUnsupported": "DuckDB 无法向现有表添加计算列：“{{name}}”。"
-    },
-    "sqlserver": {
-      "defaultsManual": "SQL Server 默认值通过命名的 DEFAULT 约束管理 — 需要手动处理。",
-      "commentsManual": "SQL Server 注释使用 sp_addextendedproperty — 不会自动发出。"
-    },
-    "internal": {
-      "columnNotFound": "在表快照中找不到列 \"{{name}}\" — 操作已跳过。"
     },
     "alter": {
       "driverUnsupported": "驱动程序不支持 ALTER TABLE：{{driver}}"
     },
     "pk": {
       "alterUnsupported": "此驱动（{{driver}}）无法通过 ALTER TABLE 更改主键 — 需要重建表。",
-      "dropRequiresName": "无法删除“{{table}}”的主键：约束名称未知。",
-      "uniqueNotDiffed": "不比较列唯一性：内省将其报告为索引。"
+      "dropRequiresName": "无法删除“{{table}}”的主键：约束名称未知。"
     },
     "constraint": {
       "nameUnknown": "此约束名称未知，因此无法删除：{{name}}",
@@ -3849,6 +3844,9 @@
     },
     "sequence": {
       "referenced": "“{{name}}”的默认值使用了序列，该序列必须事先存在。"
+    },
+    "schema": {
+      "notWritten": "“{{table}}”还包含以下内容，但脚本中没有：{{objects}}"
     }
   },
   "backup": {

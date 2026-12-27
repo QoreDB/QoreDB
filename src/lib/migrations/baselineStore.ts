@@ -7,13 +7,24 @@
 //! databases keeps a baseline per database.
 
 import { useSyncExternalStore } from 'react';
-import { wsDeleteBaseline, wsReadBaseline, wsWriteBaseline } from '@/lib/tauri';
-import type { SchemaSnapshot } from './schemaDiff';
+import {
+  type SchemaSnapshot,
+  wsDeleteBaseline,
+  wsReadBaseline,
+  wsWriteBaseline,
+} from '@/lib/tauri';
 
-const FILE_VERSION = 1 as const;
+/**
+ * Version 1 held what the interface read of a table, less than the backend
+ * does now. Those snapshots are still read, and compared as such. A version of
+ * QoreDB that only knows them must not take the new ones for its own: it would
+ * see a change in every table.
+ */
+const FILE_VERSION = 2;
+const READABLE_VERSIONS = [1, FILE_VERSION];
 
 interface BaselineFile {
-  version: typeof FILE_VERSION;
+  version: number;
   baselines: Record<string, SchemaSnapshot>;
 }
 
@@ -42,10 +53,10 @@ function isSnapshot(value: unknown): value is SchemaSnapshot {
   );
 }
 
-function parseFile(raw: string): BaselineFile {
+export function parseBaselineFile(raw: string): BaselineFile {
   try {
     const parsed = JSON.parse(raw) as Partial<BaselineFile>;
-    if (parsed?.version !== FILE_VERSION || typeof parsed.baselines !== 'object') {
+    if (!READABLE_VERSIONS.includes(parsed?.version ?? 0) || typeof parsed.baselines !== 'object') {
       return emptyFile();
     }
     // Drop malformed entries rather than trusting the whole file blindly.
@@ -67,7 +78,7 @@ function serialize(file: BaselineFile): string {
 export async function loadBaselineFile(connectionId: string): Promise<void> {
   try {
     const raw = await wsReadBaseline(connectionId);
-    cache.set(connectionId, raw ? parseFile(raw) : emptyFile());
+    cache.set(connectionId, raw ? parseBaselineFile(raw) : emptyFile());
   } catch (err) {
     console.warn('Failed to load baseline file:', err);
     cache.set(connectionId, emptyFile());

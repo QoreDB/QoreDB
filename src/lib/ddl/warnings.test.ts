@@ -3,16 +3,17 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const DDL_SOURCES = 'src-tauri/crates/qore-sql/src/ddl';
+const SOURCES = [
+  'qore-sql/src/ddl/alter.rs',
+  'qore-sql/src/ddl/create.rs',
+  'qore-service/src/schema_diff/generate.rs',
+].map(path => `src-tauri/crates/${path}`);
 const LOCALES = 'src/locales';
 
 /** The codes that the backend can answer, read from what emits them. */
 function emittedCodes(): string[] {
-  const codes = ['alter.rs', 'create.rs'].flatMap(file =>
-    Array.from(
-      readFileSync(`${DDL_SOURCES}/${file}`, 'utf8').matchAll(/"([a-z]+\.[a-zA-Z]+)"/g),
-      match => match[1]
-    )
+  const codes = SOURCES.flatMap(file =>
+    Array.from(readFileSync(file, 'utf8').matchAll(/"([a-z]+\.[a-zA-Z]+)"/g), match => match[1])
   );
   return Array.from(new Set(codes)).sort();
 }
@@ -32,6 +33,7 @@ function lookup(messages: unknown, path: string): unknown {
 describe('DDL warnings', () => {
   it('finds the codes in the backend sources', () => {
     expect(emittedCodes()).toContain('sqlite.alterColumnUnsupported');
+    expect(emittedCodes()).toContain('schema.notWritten');
     expect(emittedCodes().length).toBeGreaterThan(15);
   });
 

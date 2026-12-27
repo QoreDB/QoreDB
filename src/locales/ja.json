@@ -3424,7 +3424,12 @@
         "replay_set": "リプレイ",
         "instant_api": "Instant API"
       }
-    }
+    },
+    "checkLabel": "CHECK",
+    "commentLabel": "コメント",
+    "expressionLabel": "式",
+    "notCompared": "QoreDB が定義を読み取らないため、比較していないもの:",
+    "legacyBaseline": "このベースラインは以前のバージョンの QoreDB で作成されたため、長さ、CHECK、コメントの変更は検出されません。完全に比較するには再取得してください。"
   },
   "snapshots": {
     "title": "スナップショット",
@@ -3798,7 +3803,6 @@
   },
   "ddlWarnings": {
     "indexes": {
-      "unsupported": "このドライバーではインデックスはサポートされていません: {{name}}",
       "uniqueDowngraded": "このドライバーでは UNIQUE インデックスが通常のインデックスにダウングレードされました: {{name}}",
       "methodIgnored": "このドライバーではインデックスメソッド「{{method}}」は無視されます: {{name}}",
       "partialUnsupported": "このドライバーでは部分インデックスの WHERE 句はサポートされていません: {{name}}"
@@ -3820,24 +3824,15 @@
       "checkInPlaceUnsupported": "SQLite はインプレースで CHECK を ADD/DROP できません — テーブルの再作成が必要です。"
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB はインプレースの外部キー変更を限定的にサポート — 操作が失敗する可能性があります。",
       "constraintInPlaceUnsupported": "DuckDB は制約をインプレースで追加・削除できません。テーブルの再作成が必要です。",
       "generatedInPlaceUnsupported": "DuckDB は既存のテーブルに計算列を追加できません:「{{name}}」。"
-    },
-    "sqlserver": {
-      "defaultsManual": "SQL Server のデフォルトは名前付き DEFAULT 制約で管理されます — 手動での処理が必要です。",
-      "commentsManual": "SQL Server のコメントは sp_addextendedproperty を使用します — 自動的には出力されません。"
-    },
-    "internal": {
-      "columnNotFound": "カラム「{{name}}」がテーブルスナップショットに見つかりません — 操作はスキップされました。"
     },
     "alter": {
       "driverUnsupported": "ドライバーでは ALTER TABLE はサポートされていません: {{driver}}"
     },
     "pk": {
       "alterUnsupported": "このドライバー ({{driver}}) は ALTER TABLE で主キーを変更できません — テーブルの再作成が必要です。",
-      "dropRequiresName": "「{{table}}」の主キーを削除できません: 制約名が不明です。",
-      "uniqueNotDiffed": "列の一意性は比較されません: イントロスペクションではインデックスとして報告されます。"
+      "dropRequiresName": "「{{table}}」の主キーを削除できません: 制約名が不明です。"
     },
     "constraint": {
       "nameUnknown": "この制約は名前が不明なため削除できません: {{name}}",
@@ -3849,6 +3844,9 @@
     },
     "sequence": {
       "referenced": "「{{name}}」のデフォルト値はシーケンスを使用します。事前に存在している必要があります。"
+    },
+    "schema": {
+      "notWritten": "「{{table}}」には、スクリプトに含まれない次のものもあります: {{objects}}"
     }
   },
   "backup": {

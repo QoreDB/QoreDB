@@ -66,7 +66,7 @@ pub struct SeedDataResult {
 }
 
 #[cfg(feature = "pro")]
-async fn license_allows_pro(state: &State<'_, crate::SharedState>) -> bool {
+pub(super) async fn license_allows_pro(state: &State<'_, crate::SharedState>) -> bool {
     let tier = {
         let guard = state.lock().await;
         guard.license_manager.effective_status().tier
@@ -75,7 +75,7 @@ async fn license_allows_pro(state: &State<'_, crate::SharedState>) -> bool {
 }
 
 #[cfg(not(feature = "pro"))]
-async fn license_allows_pro(_state: &State<'_, crate::SharedState>) -> bool {
+pub(super) async fn license_allows_pro(_state: &State<'_, crate::SharedState>) -> bool {
     false
 }
 

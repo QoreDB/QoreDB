@@ -107,10 +107,16 @@ Shared failure injection and concurrent/process-exit file checks live in the
 The [schema-diff browser check](../../scripts/test-schema-diff-ui.mjs), run with
 `node scripts/test-schema-diff-ui.mjs`, uses the same Vite/Playwright setup.
 It mounts the real viewer with simulated IPC to check incomplete capture errors,
-partial comparison wording, valid empty schemas and late-session cleanup. A
-French error screenshot is saved to `.perf/schema-diff-incomplete.png`. No DDL or
-live database is involved; the pure `schemaCapture.test.ts` checks pagination
-failures, collisions and refusal of incomplete baselines separately.
+partial comparison wording, valid empty schemas, what could not be compared and
+late-session cleanup. A French error screenshot is saved to
+`.perf/schema-diff-incomplete.png`. No DDL or live database is involved.
+
+Capture, comparison and generation are in Rust:
+`cargo test --manifest-path src-tauri/Cargo.toml -p qore-service --lib schema_diff`
+covers pagination failures, incomplete captures, baselines of earlier versions,
+statement order and irreversible rollbacks. The `schema_migrations` integration
+tests, built with the `pro` feature, apply a generated migration, roll it back
+and apply it again on each engine.
 
 The [table dialogs check](../../scripts/test-table-ddl-ui.mjs), run with
 `node scripts/test-table-ddl-ui.mjs`, uses the same setup for the forms that create

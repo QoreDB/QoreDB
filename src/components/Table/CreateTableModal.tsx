@@ -304,7 +304,7 @@ export function CreateTableModal({
   ];
   const visibleSections = sections.filter(s => s.show);
 
-  const supportsTableComment = capabilities.inlineTableComment || capabilities.separateTableComment;
+  const supportsTableComment = capabilities.supportsComments;
   const canSubmit = !loading && tableName.trim() && isCurrent && script.statements.length > 0;
 
   return (

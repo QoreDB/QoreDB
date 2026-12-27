@@ -28,7 +28,7 @@ export interface ColumnDef {
   nullable: boolean;
   defaultValue?: string;
   isPrimaryKey: boolean;
-  isUnique: boolean;
+  isUnique?: boolean;
   isAutoIncrement?: boolean;
   comment?: string;
   generated?: { expression: string; stored: boolean };
@@ -81,38 +81,8 @@ export interface TableDefinition {
   indexes?: IndexDef[];
   checks?: CheckConstraintDef[];
   comment?: string;
-  /**
-   * Name of the primary key constraint, when introspection reported one.
-   * Postgres and SQL Server need it to drop the key; MySQL does not.
-   */
+  /** Name of the primary key constraint, which most engines need to drop it. */
   primaryKeyName?: string;
   /** Order of the key. */
   primaryKey?: string[];
 }
-
-export type AlterOp =
-  | { kind: 'add_column'; column: ColumnDef }
-  | { kind: 'drop_column'; columnName: string }
-  | { kind: 'rename_column'; from: string; to: string }
-  | {
-      kind: 'change_type';
-      columnName: string;
-      newType: string;
-      length?: number;
-      precision?: number;
-      scale?: number;
-    }
-  | { kind: 'set_nullable'; columnName: string; nullable: boolean }
-  | { kind: 'set_default'; columnName: string; defaultValue?: string }
-  | { kind: 'set_column_comment'; columnName: string; comment: string }
-  | { kind: 'add_foreign_key'; foreignKey: ForeignKeyDef }
-  | { kind: 'drop_foreign_key'; name: string }
-  | { kind: 'add_index'; index: IndexDef }
-  | { kind: 'drop_index'; name: string }
-  | { kind: 'add_check'; check: CheckConstraintDef }
-  | { kind: 'drop_check'; name: string }
-  | { kind: 'rename_table'; newName: string }
-  | { kind: 'set_table_comment'; comment: string }
-  | { kind: 'add_primary_key'; columns: string[] }
-  /** `name` is the constraint to drop, when introspection knew it. */
-  | { kind: 'drop_primary_key'; name?: string };

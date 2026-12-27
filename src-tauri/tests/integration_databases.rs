@@ -3267,3 +3267,6 @@ mod table_descriptions;
 
 #[path = "integration_databases/table_definitions.rs"]
 mod table_definitions;
+
+#[path = "integration_databases/schema_migrations.rs"]
+mod schema_migrations;

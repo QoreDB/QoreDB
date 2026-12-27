@@ -3443,7 +3443,12 @@
         "replay_set": "Replay",
         "instant_api": "Instant API"
       }
-    }
+    },
+    "checkLabel": "CHECK",
+    "commentLabel": "comentario",
+    "expressionLabel": "expresión",
+    "notCompared": "Sin comparar, porque QoreDB no lee su definición:",
+    "legacyBaseline": "Esta referencia proviene de una versión anterior de QoreDB: no se detectan los cambios de longitud, de CHECK ni de comentarios. Vuelva a capturarla para una comparación completa."
   },
   "snapshots": {
     "title": "Capturas",
@@ -3818,7 +3823,6 @@
   },
   "ddlWarnings": {
     "indexes": {
-      "unsupported": "Los índices no son compatibles con este driver: {{name}}",
       "uniqueDowngraded": "Índice UNIQUE degradado a índice simple en este driver: {{name}}",
       "methodIgnored": "Método de índice «{{method}}» ignorado en este driver: {{name}}",
       "partialUnsupported": "Cláusula WHERE de índice parcial no compatible con este driver: {{name}}"
@@ -3840,24 +3844,15 @@
       "checkInPlaceUnsupported": "SQLite no puede ADD/DROP CHECK in situ — se requiere recrear la tabla."
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB tiene soporte limitado para cambios in situ de claves foráneas — la operación puede fallar.",
       "constraintInPlaceUnsupported": "DuckDB no puede añadir ni eliminar una restricción in situ: hay que recrear la tabla.",
       "generatedInPlaceUnsupported": "DuckDB no puede añadir una columna calculada a una tabla existente: «{{name}}»."
-    },
-    "sqlserver": {
-      "defaultsManual": "Los valores por defecto de SQL Server se gestionan mediante restricciones DEFAULT con nombre — se requiere manejo manual.",
-      "commentsManual": "Los comentarios de SQL Server usan sp_addextendedproperty — no se emiten automáticamente."
-    },
-    "internal": {
-      "columnNotFound": "Columna «{{name}}» no encontrada en la instantánea de la tabla — operación omitida."
     },
     "alter": {
       "driverUnsupported": "ALTER TABLE no es compatible con el driver: {{driver}}"
     },
     "pk": {
       "alterUnsupported": "Este driver ({{driver}}) no puede cambiar la clave primaria con ALTER TABLE — hay que recrear la tabla.",
-      "dropRequiresName": "No se puede eliminar la clave primaria de «{{table}}»: se desconoce el nombre de la restricción.",
-      "uniqueNotDiffed": "La unicidad de columna no se compara: la introspección la reporta como un índice."
+      "dropRequiresName": "No se puede eliminar la clave primaria de «{{table}}»: se desconoce el nombre de la restricción."
     },
     "constraint": {
       "nameUnknown": "Esta restricción no tiene un nombre conocido, por lo que no se puede eliminar: {{name}}",
@@ -3869,6 +3864,9 @@
     },
     "sequence": {
       "referenced": "El valor predeterminado de «{{name}}» usa una secuencia, que debe existir antes."
+    },
+    "schema": {
+      "notWritten": "«{{table}}» también tiene esto, que el script no incluye: {{objects}}"
     }
   },
   "backup": {

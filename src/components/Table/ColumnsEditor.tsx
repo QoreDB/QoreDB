@@ -53,7 +53,7 @@ export function ColumnsEditor({
   };
 
   const supportsAutoIncrement = isMySqlFamily(driver);
-  const showCommentField = capabilities.inlineColumnComments || capabilities.separateColumnComments;
+  const showCommentField = capabilities.supportsComments;
 
   return (
     <div className="space-y-2">

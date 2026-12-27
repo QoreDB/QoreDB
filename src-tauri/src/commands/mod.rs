@@ -37,6 +37,7 @@ pub mod query;
 pub mod replay;
 pub mod routines;
 pub mod sandbox;
+pub mod schema_diff;
 pub mod schema_export;
 pub mod sequences;
 pub mod share;

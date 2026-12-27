@@ -12,6 +12,7 @@ mod service;
 
 pub use access::{MigrationAccess, open_session};
 pub use drivers::{SCHEMA_MIGRATION_DRIVERS, SCHEMA_TARGET_DRIVERS};
+pub use history::HISTORY_TABLE;
 pub use runner::{
     ApplyMigrationResponse, MigrationBlockReason, MigrationDirection, MigrationOverrides,
 };

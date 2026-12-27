@@ -3440,7 +3440,12 @@
         "replay_set": "Replay",
         "instant_api": "Instant API"
       }
-    }
+    },
+    "checkLabel": "CHECK",
+    "commentLabel": "Kommentar",
+    "expressionLabel": "Ausdruck",
+    "notCompared": "Nicht verglichen, da QoreDB ihre Definition nicht liest:",
+    "legacyBaseline": "Diese Baseline stammt aus einer älteren QoreDB-Version: Änderungen an Längen, CHECKs und Kommentaren werden nicht erkannt. Für einen vollständigen Vergleich neu erfassen."
   },
   "snapshots": {
     "title": "Snapshots",
@@ -3815,7 +3820,6 @@
   },
   "ddlWarnings": {
     "indexes": {
-      "unsupported": "Indizes werden von diesem Treiber nicht unterstützt: {{name}}",
       "uniqueDowngraded": "UNIQUE-Index auf einfachen Index zurückgestuft auf diesem Treiber: {{name}}",
       "methodIgnored": "Indexmethode „{{method}}\" auf diesem Treiber ignoriert: {{name}}",
       "partialUnsupported": "WHERE-Klausel für partiellen Index auf diesem Treiber nicht unterstützt: {{name}}"
@@ -3837,24 +3841,15 @@
       "checkInPlaceUnsupported": "SQLite kann CHECK nicht direkt ADD/DROP — Tabelle muss neu erstellt werden."
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB unterstützt In-Place-Änderungen an Fremdschlüsseln nur eingeschränkt — der Vorgang kann fehlschlagen.",
       "constraintInPlaceUnsupported": "DuckDB kann einen Constraint nicht direkt hinzufügen oder entfernen: Die Tabelle muss neu erstellt werden.",
       "generatedInPlaceUnsupported": "DuckDB kann einer bestehenden Tabelle keine berechnete Spalte hinzufügen: „{{name}}“."
-    },
-    "sqlserver": {
-      "defaultsManual": "SQL Server-Standardwerte werden über benannte DEFAULT-Einschränkungen verwaltet — manuelle Behandlung erforderlich.",
-      "commentsManual": "SQL Server-Kommentare verwenden sp_addextendedproperty — nicht automatisch ausgegeben."
-    },
-    "internal": {
-      "columnNotFound": "Spalte „{{name}}\" nicht im Tabellen-Snapshot gefunden — Vorgang übersprungen."
     },
     "alter": {
       "driverUnsupported": "ALTER TABLE wird vom Treiber nicht unterstützt: {{driver}}"
     },
     "pk": {
       "alterUnsupported": "Dieser Treiber ({{driver}}) kann den Primärschlüssel nicht per ALTER TABLE ändern — die Tabelle muss neu erstellt werden.",
-      "dropRequiresName": "Primärschlüssel von „{{table}}“ kann nicht entfernt werden: Der Constraint-Name ist unbekannt.",
-      "uniqueNotDiffed": "Spalten-Eindeutigkeit wird nicht verglichen: Die Introspektion meldet sie als Index."
+      "dropRequiresName": "Primärschlüssel von „{{table}}“ kann nicht entfernt werden: Der Constraint-Name ist unbekannt."
     },
     "constraint": {
       "nameUnknown": "Dieser Constraint hat keinen bekannten Namen und kann daher nicht entfernt werden: {{name}}",
@@ -3866,6 +3861,9 @@
     },
     "sequence": {
       "referenced": "Der Standardwert von „{{name}}“ nutzt eine Sequenz, die bereits existieren muss."
+    },
+    "schema": {
+      "notWritten": "„{{table}}“ hat außerdem Folgendes, das im Skript fehlt: {{objects}}"
     }
   },
   "backup": {

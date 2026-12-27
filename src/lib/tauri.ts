@@ -10,6 +10,7 @@ export * from './tauri/mutations';
 export * from './tauri/query';
 export * from './tauri/sandbox';
 export * from './tauri/schema-browse';
+export * from './tauri/schema-diff';
 export * from './tauri/schema-objects';
 export * from './tauri/search';
 export * from './tauri/snapshots';

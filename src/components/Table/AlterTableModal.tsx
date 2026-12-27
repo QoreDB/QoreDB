@@ -319,7 +319,7 @@ export function AlterTableModal({
   ];
   const visibleSections = sections.filter(s => s.show);
 
-  const supportsTableComment = capabilities.inlineTableComment || capabilities.separateTableComment;
+  const supportsTableComment = capabilities.supportsComments;
 
   return (
     <Dialog open={isOpen} onOpenChange={open => !open && onClose()}>

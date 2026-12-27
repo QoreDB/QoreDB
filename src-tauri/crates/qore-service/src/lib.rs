@@ -25,6 +25,7 @@ pub mod policy;
 pub mod query;
 pub mod ratelimit;
 pub mod replay;
+pub mod schema_diff;
 pub mod schema_search;
 pub mod sensitive;
 pub mod table_ddl;

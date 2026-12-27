@@ -2,138 +2,84 @@
 
 import { Driver } from '../connection/drivers';
 
-export type IndexMethodPlacement = 'before-columns' | 'after-columns' | 'none';
-
+/** What the forms offer for a table. The backend knows how to write it. */
 export interface DdlCapabilities {
   supportsForeignKeys: boolean;
   supportsCheckConstraints: boolean;
-  supportsUniqueConstraint: boolean;
-  /** Whether the primary key can be added/dropped through ALTER TABLE. */
-  supportsAlterPrimaryKey: boolean;
-
-  inlineColumnComments: boolean;
-  separateColumnComments: boolean;
-  inlineTableComment: boolean;
-  separateTableComment: boolean;
-
+  supportsComments: boolean;
   supportsIndexes: boolean;
   supportsUniqueIndex: boolean;
   supportsIndexMethod: boolean;
-  indexMethodPlacement: IndexMethodPlacement;
   supportsPartialIndex: boolean;
 }
 
 const NO_DDL: DdlCapabilities = {
   supportsForeignKeys: false,
   supportsCheckConstraints: false,
-  supportsUniqueConstraint: false,
-  supportsAlterPrimaryKey: false,
-  inlineColumnComments: false,
-  separateColumnComments: false,
-  inlineTableComment: false,
-  separateTableComment: false,
+  supportsComments: false,
   supportsIndexes: false,
   supportsUniqueIndex: false,
   supportsIndexMethod: false,
-  indexMethodPlacement: 'none',
   supportsPartialIndex: false,
 };
 
 const POSTGRES_CAPS: DdlCapabilities = {
   supportsForeignKeys: true,
   supportsCheckConstraints: true,
-  supportsUniqueConstraint: true,
-  supportsAlterPrimaryKey: true,
-  inlineColumnComments: false,
-  separateColumnComments: true,
-  inlineTableComment: false,
-  separateTableComment: true,
+  supportsComments: true,
   supportsIndexes: true,
   supportsUniqueIndex: true,
   supportsIndexMethod: true,
-  indexMethodPlacement: 'before-columns',
   supportsPartialIndex: true,
 };
 
 const MYSQL_CAPS: DdlCapabilities = {
   supportsForeignKeys: true,
   supportsCheckConstraints: true,
-  supportsUniqueConstraint: true,
-  supportsAlterPrimaryKey: true,
-  inlineColumnComments: true,
-  separateColumnComments: false,
-  inlineTableComment: true,
-  separateTableComment: false,
+  supportsComments: true,
   supportsIndexes: true,
   supportsUniqueIndex: true,
   supportsIndexMethod: true,
-  indexMethodPlacement: 'after-columns',
   supportsPartialIndex: false,
 };
 
 const SQLITE_CAPS: DdlCapabilities = {
   supportsForeignKeys: true,
   supportsCheckConstraints: true,
-  supportsUniqueConstraint: true,
-  // SQLite can only change a primary key by rebuilding the table.
-  supportsAlterPrimaryKey: false,
-  inlineColumnComments: false,
-  separateColumnComments: false,
-  inlineTableComment: false,
-  separateTableComment: false,
+  supportsComments: false,
   supportsIndexes: true,
   supportsUniqueIndex: true,
   supportsIndexMethod: false,
-  indexMethodPlacement: 'none',
   supportsPartialIndex: true,
 };
 
 const DUCKDB_CAPS: DdlCapabilities = {
   supportsForeignKeys: true,
   supportsCheckConstraints: true,
-  supportsUniqueConstraint: true,
-  // DuckDB's ALTER TABLE cannot add or drop constraints.
-  supportsAlterPrimaryKey: false,
-  inlineColumnComments: false,
-  separateColumnComments: true,
-  inlineTableComment: false,
-  separateTableComment: true,
+  supportsComments: true,
   supportsIndexes: true,
   supportsUniqueIndex: true,
   supportsIndexMethod: false,
-  indexMethodPlacement: 'none',
   supportsPartialIndex: false,
 };
 
 const CLICKHOUSE_CAPS: DdlCapabilities = {
   supportsForeignKeys: false, // ClickHouse has no FK enforcement.
   supportsCheckConstraints: true, // CONSTRAINT … CHECK is supported on MergeTree.
-  supportsUniqueConstraint: false,
-  supportsAlterPrimaryKey: false, // The sorting key is fixed at table creation.
-  inlineColumnComments: true,
-  separateColumnComments: false,
-  inlineTableComment: true,
-  separateTableComment: false,
+  supportsComments: true,
   supportsIndexes: true, // Data-skipping indices.
   supportsUniqueIndex: false,
   supportsIndexMethod: true, // INDEX … TYPE bloom_filter|minmax|set
-  indexMethodPlacement: 'after-columns',
   supportsPartialIndex: false,
 };
 
 const SQLSERVER_CAPS: DdlCapabilities = {
   supportsForeignKeys: true,
   supportsCheckConstraints: true,
-  supportsUniqueConstraint: true,
-  supportsAlterPrimaryKey: true,
-  inlineColumnComments: false,
-  separateColumnComments: true,
-  inlineTableComment: false,
-  separateTableComment: true,
+  supportsComments: true,
   supportsIndexes: true,
   supportsUniqueIndex: true,
   supportsIndexMethod: false,
-  indexMethodPlacement: 'none',
   supportsPartialIndex: true,
 };
 
@@ -141,8 +87,6 @@ const SINGLESTORE_CAPS: DdlCapabilities = {
   ...MYSQL_CAPS,
   supportsForeignKeys: false,
   supportsCheckConstraints: false,
-  supportsUniqueConstraint: false,
-  supportsAlterPrimaryKey: false,
   supportsUniqueIndex: false,
 };
 
@@ -185,8 +129,4 @@ const CAPABILITIES: Record<Driver, DdlCapabilities> = {
 
 export function getDdlCapabilities(driver: Driver): DdlCapabilities {
   return CAPABILITIES[driver] ?? NO_DDL;
-}
-
-export function quoteSqlString(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
 }

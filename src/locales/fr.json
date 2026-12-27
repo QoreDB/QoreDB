@@ -3481,7 +3481,12 @@
         "replay_set": "Replay",
         "instant_api": "Instant API"
       }
-    }
+    },
+    "checkLabel": "CHECK",
+    "commentLabel": "commentaire",
+    "expressionLabel": "expression",
+    "notCompared": "Non comparés, car QoreDB ne lit pas leur définition :",
+    "legacyBaseline": "Cette baseline vient d'une version antérieure de QoreDB : les changements de longueur, de CHECK et de commentaire ne sont pas détectés. Recapturez-la pour une comparaison complète."
   },
   "snapshots": {
     "title": "Snapshots",
@@ -3856,7 +3861,6 @@
   },
   "ddlWarnings": {
     "indexes": {
-      "unsupported": "Les index ne sont pas pris en charge par ce driver : {{name}}",
       "uniqueDowngraded": "Index UNIQUE rétrogradé en index simple sur ce driver : {{name}}",
       "methodIgnored": "Méthode d'index « {{method}} » ignorée sur ce driver : {{name}}",
       "partialUnsupported": "Clause WHERE d'index partiel non prise en charge sur ce driver : {{name}}"
@@ -3878,24 +3882,15 @@
       "checkInPlaceUnsupported": "SQLite ne peut pas ADD/DROP CHECK sur place — recréation de la table requise."
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB a un support limité pour les modifications de clés étrangères en place — l'opération peut échouer.",
       "constraintInPlaceUnsupported": "DuckDB ne peut ni ajouter ni supprimer une contrainte sur place : la table doit être recréée.",
       "generatedInPlaceUnsupported": "DuckDB ne peut pas ajouter de colonne calculée à une table existante : « {{name}} »."
-    },
-    "sqlserver": {
-      "defaultsManual": "Les valeurs par défaut SQL Server sont gérées via des contraintes DEFAULT nommées — traitement manuel requis.",
-      "commentsManual": "Les commentaires SQL Server utilisent sp_addextendedproperty — non émis automatiquement."
-    },
-    "internal": {
-      "columnNotFound": "Colonne « {{name}} » introuvable dans l'instantané de la table — opération ignorée."
     },
     "alter": {
       "driverUnsupported": "ALTER TABLE n'est pas pris en charge par le driver : {{driver}}"
     },
     "pk": {
       "alterUnsupported": "Ce driver ({{driver}}) ne peut pas modifier la clé primaire via ALTER TABLE — recréation de la table requise.",
-      "dropRequiresName": "Impossible de supprimer la clé primaire de « {{table}} » : le nom de la contrainte est inconnu.",
-      "uniqueNotDiffed": "L'unicité de colonne n'est pas comparée : l'introspection la remonte comme un index."
+      "dropRequiresName": "Impossible de supprimer la clé primaire de « {{table}} » : le nom de la contrainte est inconnu."
     },
     "constraint": {
       "nameUnknown": "Cette contrainte n'a pas de nom connu et ne peut donc pas être supprimée : {{name}}",
@@ -3907,6 +3902,9 @@
     },
     "sequence": {
       "referenced": "Le défaut de « {{name}} » utilise une séquence, qui doit déjà exister."
+    },
+    "schema": {
+      "notWritten": "« {{table}} » possède aussi ceci, absent du script : {{objects}}"
     }
   },
   "backup": {

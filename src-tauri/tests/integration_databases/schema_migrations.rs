@@ -241,7 +241,7 @@ async fn mysql_family_follows(driver: Arc<dyn DataEngine>, session: SessionId, d
             "DROP INDEX {p}by_note ON {p}orders",
             "ALTER TABLE {p}orders DROP COLUMN note",
             "CREATE UNIQUE INDEX {p}by_note ON {p}orders (status(5), total)",
-            "ALTER TABLE {p}orders MODIFY total decimal(12,4) COMMENT 'it''s taxed'",
+            "ALTER TABLE {p}orders MODIFY total decimal(12,4) COMMENT 'it''s taxed \\'",
             "ALTER TABLE {p}customers MODIFY name varchar(20) NOT NULL",
         ],
     );

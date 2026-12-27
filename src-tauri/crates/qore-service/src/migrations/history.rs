@@ -60,7 +60,11 @@ pub(crate) struct MigrationTarget {
     pub driver: Arc<dyn DataEngine>,
     pub session: SessionId,
     pub database: String,
+    /// The schema chosen by the caller, set for every statement.
     pub schema: Option<String>,
+    /// Without a chosen schema, the one the role creates objects in. Statements
+    /// are left to the engine, whose `search_path` may hold more than that.
+    pub default_schema: Option<String>,
 }
 
 impl MigrationTarget {
@@ -78,7 +82,13 @@ impl MigrationTarget {
                 .map(str::trim)
                 .filter(|schema| !schema.is_empty())
                 .map(str::to_string),
+            default_schema: None,
         }
+    }
+
+    /// The schema unqualified names land in, as far as it is known.
+    pub(crate) fn effective_schema(&self) -> Option<&str> {
+        self.schema.as_deref().or(self.default_schema.as_deref())
     }
 
     pub(crate) fn driver_id(&self) -> &'static str {
@@ -95,7 +105,7 @@ impl MigrationTarget {
     /// Qualified as soon as the schema is known: the driver keeps `public` in
     /// the search path, so a bare name could reach another schema's history.
     pub(crate) fn history_table(&self) -> String {
-        match &self.schema {
+        match self.effective_schema() {
             Some(schema) if quotes_schema_target(self.driver_id()) => {
                 format!("\"{}\".{HISTORY_TABLE}", schema.replace('"', "\"\""))
             }

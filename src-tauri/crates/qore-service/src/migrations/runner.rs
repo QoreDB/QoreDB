@@ -6,11 +6,12 @@
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
-use qore_core::Value;
+use qore_core::{EngineResult, QueryResult, Value};
 use serde::{Deserialize, Serialize};
 
 use super::drivers::{
-    RunLock, is_lock_contention, is_mysql_family, run_lock, schema_migration_driver_supported,
+    RunLock, has_search_path, is_lock_contention, is_mysql_family, run_lock,
+    schema_migration_driver_supported,
 };
 use super::files::parse_version;
 use super::history::{
@@ -36,6 +37,7 @@ pub enum MigrationBlockReason {
     DuplicateVersion,
     MalformedVersion,
     UnsplittableScript,
+    EmptyScript,
     SafetyBlocked,
     UnsupportedDriver,
     /// A run died part-way and the driver could not undo it.
@@ -332,6 +334,8 @@ struct OpenRun<'a> {
     /// Rolling back undoes everything the script did.
     transactional: bool,
     named_lock: Option<String>,
+    /// The connection keeps the `search_path` it is given until the run ends.
+    owns_search_path: bool,
 }
 
 impl<'a> OpenRun<'a> {
@@ -352,6 +356,7 @@ impl<'a> OpenRun<'a> {
             pinned,
             transactional: supports_tx && transactional,
             named_lock: None,
+            owns_search_path: pinned && has_search_path(target.driver_id()),
         };
         if !pinned {
             return Ok(run);
@@ -371,6 +376,18 @@ impl<'a> OpenRun<'a> {
             )
         };
         let failed = |message: String| fail(format!("Failed to lock migration history: {message}"));
+
+        // A pooled connection keeps the path of whatever ran on it before.
+        if run.owns_search_path
+            && target.schema.is_none()
+            && let Err(e) = target.execute("SET LOCAL search_path TO DEFAULT").await
+        {
+            run.abandon().await;
+            return Err(fail(format!(
+                "Failed to reset the search path: {}",
+                e.sanitized_message()
+            )));
+        }
 
         let refusal = match lock {
             RunLock::None => return Ok(run),
@@ -398,6 +415,20 @@ impl<'a> OpenRun<'a> {
         Err(refusal)
     }
 
+    /// Runs a statement of the script. The history statements before it have
+    /// already moved the connection to the chosen schema; saying so again would
+    /// undo a `SET search_path` made by the script itself.
+    async fn execute_script(&self, sql: &str) -> EngineResult<QueryResult> {
+        if !self.owns_search_path {
+            return self.target.execute(sql).await;
+        }
+        let target = MigrationTarget {
+            schema: None,
+            ..self.target.clone()
+        };
+        target.execute(sql).await
+    }
+
     /// Undoes what can be undone and lets the next run start.
     async fn abandon(&self) {
         if !self.pinned {
@@ -423,6 +454,14 @@ impl<'a> OpenRun<'a> {
                 return Err(e.sanitized_message());
             }
             self.release_named_lock().await;
+        }
+        // Outlives the commit when the script did not say `LOCAL`, and would
+        // follow the connection into the pool.
+        if self.owns_search_path
+            && let Err(e) = self.target.execute("SET search_path TO DEFAULT").await
+        {
+            self.abandon().await;
+            return Err(e.sanitized_message());
         }
         self.target
             .driver
@@ -484,7 +523,11 @@ pub(crate) async fn run_migration(run: MigrationRun<'_>) -> ApplyMigrationRespon
             }
         };
     if statements.is_empty() {
-        return fail("Migration script has no statements".to_string());
+        return blocked(
+            MigrationBlockReason::EmptyScript,
+            "Migration script has no statements".to_string(),
+            false,
+        );
     }
 
     // Phase A: classify and vet EVERY statement before executing any of them.
@@ -622,7 +665,7 @@ pub(crate) async fn run_migration(run: MigrationRun<'_>) -> ApplyMigrationRespon
     let started = std::time::Instant::now();
     for (index, sql, ctx, warn) in &planned {
         let t0 = std::time::Instant::now();
-        let res = target.execute(sql).await;
+        let res = open.execute_script(sql).await;
         let ms = t0.elapsed().as_micros() as f64 / 1000.0;
         let error = match res {
             Ok(r) => {
@@ -653,9 +696,11 @@ pub(crate) async fn run_migration(run: MigrationRun<'_>) -> ApplyMigrationRespon
             let failed_at = chrono::Utc::now().to_rfc3339();
             let marked = match mark_failed(target, history_version, &failed_at).await {
                 Ok(()) => open.finish().await,
-                Err(marker) => {
+                // The connection may be what failed. Unmarked, the claim that an
+                // implicit commit made permanent would read as applied.
+                Err(_) => {
                     open.abandon().await;
-                    Err(marker)
+                    mark_failed(target, history_version, &failed_at).await
                 }
             };
             match marked {
@@ -1244,7 +1289,7 @@ mod tests {
         assert!(resp.success, "{:?}", resp.error);
         let log = driver.call_log();
         let lock = position(&log, "LOCK TABLE");
-        assert_eq!(log[lock - 1], DriverCall::Begin);
+        assert!(log[..lock].contains(&DriverCall::Begin));
         assert!(lock < position(&log, "SELECT version, name"));
 
         let busy = Arc::new(MockDriver::new("postgres").with_transactions(true));
@@ -1331,17 +1376,49 @@ mod tests {
         migration.target.schema = Some("tenant".to_string());
         let resp = run_migration(migration).await;
         assert!(resp.success, "{:?}", resp.error);
-        assert!(driver.namespace_calls().iter().all(|namespace| {
-            namespace
-                .as_ref()
-                .is_some_and(|namespace| namespace.schema.as_deref() == Some("tenant"))
-        }));
+        // The connection stays in the schema the claim moved it to.
+        for (sql, namespace) in executed(&driver).iter().zip(driver.namespace_calls()) {
+            let schema = namespace.and_then(|namespace| namespace.schema);
+            let is_history = sql.contains("qoredb_migrations");
+            if is_history || sql.starts_with("CREATE TABLE a") {
+                assert_eq!(schema.as_deref(), is_history.then_some("tenant"), "{sql}");
+            }
+        }
         assert!(
             executed(&driver)
                 .iter()
                 .filter(|q| q.contains("qoredb_migrations"))
                 .all(|q| q.contains("\"tenant\".qoredb_migrations"))
         );
+    }
+
+    #[tokio::test]
+    async fn a_failure_the_connection_could_not_record_is_recorded_on_another() {
+        let attempt = async |lost_at: Option<usize>| {
+            let driver = mysql();
+            driver.add("SELECT version, name", empty_history());
+            driver.add_err("CREATE TABLE a (id int)", "server has gone away");
+            driver.set_default(empty_result());
+            if let Some(n) = lost_at {
+                driver.fail_nth_execute(n, "server has gone away");
+            }
+            let resp = run_migration(run(
+                &harness(),
+                driver.clone(),
+                true,
+                "CREATE TABLE a (id int);",
+                Environment::Development,
+            ))
+            .await;
+            (executed(&driver), resp.error.expect("error"))
+        };
+        let is_marker = |sql: &String| sql.contains("SET failed_at");
+        let (ran, _) = attempt(None).await;
+        let marker = ran.iter().position(is_marker).expect("marker");
+
+        let (ran, error) = attempt(Some(marker)).await;
+        assert_eq!(ran.iter().filter(|sql| is_marker(sql)).count(), 2);
+        assert!(error.contains("marked as failed"), "{error}");
     }
 
     #[tokio::test]

@@ -436,6 +436,72 @@ async fn postgres_migrations_stay_in_the_chosen_schema() -> EngineResult<()> {
     fixture.manager.disconnect(session).await
 }
 
+/// A script runs with the whole `search_path` of its role, and keeps the one it
+/// sets itself. Neither may follow the connection into the pool.
+#[tokio::test]
+async fn postgres_scripts_keep_their_search_path() -> EngineResult<()> {
+    let fixture = Fixture::new();
+    let Some((admin, app)) = postgres_schema(&fixture, "postgres_search_path").await? else {
+        return Ok(());
+    };
+    let (extras, role) = (unique_name("extras"), unique_name("role"));
+    let password = unique_name("secret");
+    for sql in [
+        format!("CREATE SCHEMA {extras}"),
+        format!("CREATE DOMAIN {extras}.label AS text"),
+        format!("CREATE ROLE {role} LOGIN PASSWORD '{password}'"),
+        format!("ALTER ROLE {role} SET search_path TO {app}, {extras}, public"),
+        format!("GRANT ALL ON SCHEMA {app}, {extras} TO {role}"),
+    ] {
+        fixture.sql(admin, None, &sql).await;
+    }
+    let config = ConnectionConfig {
+        username: role.clone(),
+        password,
+        pool_max_connections: Some(1),
+        pool_min_connections: Some(0),
+        ..postgres_config()
+    };
+    let session = fixture.manager.connect(config).await?;
+
+    fixture.write("1_own.sql", "CREATE TABLE own (v label);", "");
+    let moves =
+        |table: &str| format!("SET search_path TO {extras};\nCREATE TABLE {table} (id int);");
+    fixture.write("2_moved.sql", &moves("moved"), "");
+    fixture.write("3_moved.sql", &moves("moved_too"), "");
+    let chosen = |schema| TargetSelection {
+        database: Some(DEFAULT_DB),
+        schema,
+    };
+    let runs = [
+        ("1_own.sql", None),
+        ("2_moved.sql", None),
+        ("3_moved.sql", Some(app.as_str())),
+    ];
+    for (filename, schema) in runs {
+        let up = MigrationDirection::Up;
+        let response = fixture.run(session, chosen(schema), filename, up).await;
+        assert!(response.success, "{filename}: {:?}", response.error);
+        let left = format!("pg_namespace WHERE nspname = '{app}' AND nspname = current_schema()");
+        assert_eq!(fixture.count(session, None, &left).await, 1, "{filename}");
+    }
+    let status = fixture.status(session, chosen(None)).await;
+    assert_eq!(status.schema.as_deref(), Some(app.as_str()));
+    for (schema, table) in [(&app, "own"), (&extras, "moved"), (&extras, "moved_too")] {
+        let table = format!("{schema}.{table}");
+        assert_eq!(fixture.count(session, None, &table).await, 0, "{table}");
+    }
+
+    fixture.manager.disconnect(session).await?;
+    for sql in [
+        format!("DROP SCHEMA {app}, {extras} CASCADE"),
+        format!("DROP ROLE {role}"),
+    ] {
+        fixture.sql(admin, None, &sql).await;
+    }
+    fixture.manager.disconnect(admin).await
+}
+
 #[tokio::test]
 async fn postgres_migrations_continue_an_older_history() -> EngineResult<()> {
     let fixture = Fixture::new();

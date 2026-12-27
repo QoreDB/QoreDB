@@ -52,6 +52,7 @@ export type MigrationBlockReason =
   | 'duplicate_version'
   | 'malformed_version'
   | 'unsplittable_script'
+  | 'empty_script'
   | 'safety_blocked'
   | 'unsupported_driver'
   | 'partially_applied'

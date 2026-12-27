@@ -60,6 +60,14 @@ pub(crate) fn quotes_schema_target(driver_id: &str) -> bool {
     SCHEMA_TARGET_DRIVERS.contains(&driver_id)
 }
 
+/// Engines where unqualified names follow a `search_path`.
+pub(crate) fn has_search_path(driver_id: &str) -> bool {
+    matches!(
+        driver_id,
+        "postgres" | "cockroachdb" | "yugabytedb" | "timescaledb" | "supabase" | "neon"
+    )
+}
+
 /// The schema a fresh session would create objects in. Read from the setting's
 /// reset value because pooled connections keep the `search_path` of whatever
 /// ran on them before, which `current_schema()` would report.

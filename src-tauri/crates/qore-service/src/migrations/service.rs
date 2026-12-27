@@ -182,7 +182,7 @@ async fn resolve_target(
     if let Some(sql) = default_schema_query(driver_id) {
         // Unreadable: keep the engine's own resolution, as before this existed.
         if let Ok(result) = target.execute(sql).await {
-            target.schema = result
+            target.default_schema = result
                 .rows
                 .first()
                 .and_then(|row| row.values.first())
@@ -226,7 +226,7 @@ pub async fn status(
     let files = load_files(workspace)?;
     let (target, history) = inspect(session_manager, session, selection).await?;
     Ok(MigrationStatusReport {
-        schema: target.schema,
+        schema: target.effective_schema().map(str::to_string),
         migrations: status_entries(&files, &history),
         orphans: orphans(&files, &history),
     })
@@ -317,7 +317,7 @@ pub async fn plan(
     let (target, history) = inspect(session_manager, session, selection).await?;
     let (pending, problems) = build_plan(target.driver_id(), &files, &history);
     Ok(MigrationPlan {
-        schema: target.schema,
+        schema: target.effective_schema().map(str::to_string),
         pending,
         problems,
         orphans: orphans(&files, &history),
@@ -383,6 +383,20 @@ fn build_plan(
             continue;
         }
 
+        let is_drifted = history
+            .find(&entry.version)
+            .is_some_and(|row| !checksum_matches(&row.checksum, &file.content));
+        if is_drifted {
+            problem(
+                MigrationBlockReason::ChecksumMismatch,
+                format!(
+                    "`{filename}` changed since it was applied and rolled back. Apply it from \
+                     the Migrations Manager to accept its new content."
+                ),
+                true,
+            );
+        }
+
         // Parsed above: a malformed version never reaches this point.
         let version = parse_version(filename).unwrap_or_default();
         let out_of_order = last_applied.is_some_and(|last| version < last);
@@ -394,18 +408,27 @@ fn build_plan(
             );
         }
         let up = split_up_down(&file.content).0;
-        let statements = match qore_sql::migration_split::split_migration_statements(driver_id, &up)
-        {
-            Ok(statements) => statements.iter().map(|s| s.text.to_string()).collect(),
-            Err(e) => {
-                problem(
-                    MigrationBlockReason::UnsplittableScript,
-                    format!("Cannot split `{filename}` safely: {e}"),
-                    false,
-                );
-                Vec::new()
-            }
-        };
+        let statements: Vec<String> =
+            match qore_sql::migration_split::split_migration_statements(driver_id, &up) {
+                Ok(statements) => {
+                    if statements.is_empty() {
+                        problem(
+                            MigrationBlockReason::EmptyScript,
+                            format!("`{filename}` has nothing to run in its up section."),
+                            false,
+                        );
+                    }
+                    statements.iter().map(|s| s.text.to_string()).collect()
+                }
+                Err(e) => {
+                    problem(
+                        MigrationBlockReason::UnsplittableScript,
+                        format!("Cannot split `{filename}` safely: {e}"),
+                        false,
+                    );
+                    Vec::new()
+                }
+            };
         pending.push((
             version,
             PlannedMigration {
@@ -471,7 +494,11 @@ pub async fn apply(
         MigrationDirection::Down => (down, "down"),
     };
     if script.trim().is_empty() {
-        return Ok(fail(format!("Migration has no {section} script")));
+        return Ok(blocked(
+            MigrationBlockReason::EmptyScript,
+            format!("Migration has no {section} script"),
+            false,
+        ));
     }
 
     let driver = session_driver(services.session_manager, session).await?;
@@ -665,6 +692,8 @@ mod tests {
             file("4_twin.sql", "SELECT 1;"),
             file("04_twin.sql", "SELECT 1;"),
             file("5_dead.sql", "SELECT 1;"),
+            file("6_reworked.sql", "SELECT 1;"),
+            file("7_empty.sql", "-- nothing yet"),
             file("oops.sql", "SELECT 1;"),
         ];
         let history = History {
@@ -675,10 +704,15 @@ mod tests {
                     failed_at: Some("2026-01-02T00:00:00Z".to_string()),
                     ..applied("5", String::new())
                 },
+                HistoryRow {
+                    rolled_back_at: Some("2026-01-02T00:00:00Z".to_string()),
+                    ..applied("6", "v2:other".to_string())
+                },
             ],
         };
         let (pending, problems) = build_plan("postgres", &files, &history);
-        assert_eq!(pending.len(), 1);
+        let versions: Vec<_> = pending.iter().map(|p| p.version.as_str()).collect();
+        assert_eq!(versions, ["2", "6", "7"]);
         assert!(pending[0].out_of_order);
         let mut reasons: Vec<_> = problems.iter().map(|p| format!("{:?}", p.reason)).collect();
         reasons.sort();
@@ -686,8 +720,10 @@ mod tests {
             reasons,
             [
                 "ChecksumMismatch",
+                "ChecksumMismatch",
                 "DuplicateVersion",
                 "DuplicateVersion",
+                "EmptyScript",
                 "MalformedVersion",
                 "OutOfOrder",
                 "PartiallyApplied",

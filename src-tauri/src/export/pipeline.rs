@@ -843,12 +843,15 @@ mod tests {
 
     #[test]
     fn rejects_path_with_parent_traversal() {
-        assert!(validate_output_path("/home/user/../../../etc/passwd").is_err());
+        let path = std::env::temp_dir().join("..").join("export.csv");
+        let error = validate_output_path(path.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("'..'"), "{error}");
     }
 
     #[test]
     fn accepts_valid_absolute_path() {
-        assert!(validate_output_path("/tmp/export.csv").is_ok());
+        let path = std::env::temp_dir().join("export.csv");
+        assert!(validate_output_path(path.to_str().unwrap()).is_ok());
     }
 }
 

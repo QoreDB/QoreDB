@@ -91,18 +91,22 @@ jobs:
         run: pnpm build
 
       - name: Start PostgreSQL
+        timeout-minutes: 10
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: |
           set -euo pipefail
           case "$RUNNER_OS" in
             Linux) bin=$(ls -d /usr/lib/postgresql/*/bin | tail -n 1) ;;
-            macOS) brew install --quiet postgresql@16; bin="$(brew --prefix postgresql@16)/bin" ;;
+            macOS) brew install postgresql@16; bin="$(brew --prefix postgresql@16)/bin" ;;
             Windows) bin=$(cygpath -u "$PGBIN") ;;
           esac
           data="$RUNNER_TEMP/postgres"
           "$bin/initdb" -D "$data" -U qoredb -A trust -E UTF8 --locale=C >/dev/null
           "$bin/pg_ctl" -D "$data" -w -l "$RUNNER_TEMP/postgres.log" \
             -o "-p 54321 -c listen_addresses=127.0.0.1 -c max_connections=200 -c unix_socket_directories=" \
-            start >/dev/null
+            start >/dev/null 2>&1
           "$bin/createdb" -h 127.0.0.1 -p 54321 -U qoredb testdb
 
       - name: Build the workspace and its tests

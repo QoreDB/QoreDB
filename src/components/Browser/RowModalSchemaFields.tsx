@@ -53,7 +53,7 @@ export function RowModalSchemaFields({
                   id={`${col.name}-null`}
                   checked={nulls[col.name] || false}
                   onCheckedChange={checked => onNullToggle(col.name, checked as boolean)}
-                  disabled={readOnly || maskedColumns?.has(col.name)}
+                  disabled={readOnly || !!col.generated || maskedColumns?.has(col.name)}
                 />
                 <label
                   htmlFor={`${col.name}-null`}
@@ -69,8 +69,16 @@ export function RowModalSchemaFields({
             id={col.name}
             value={formData[col.name] || ''}
             onChange={e => onInputChange(col.name, e.target.value)}
-            disabled={nulls[col.name] || readOnly || maskedColumns?.has(col.name)}
-            placeholder={col.default_value ? `Default: ${col.default_value}` : ''}
+            disabled={
+              nulls[col.name] || readOnly || !!col.generated || maskedColumns?.has(col.name)
+            }
+            placeholder={
+              col.generated
+                ? `= ${col.generated.expression}`
+                : col.default_value
+                  ? `Default: ${col.default_value}`
+                  : ''
+            }
             className="font-mono text-sm"
           />
         </div>

@@ -3243,3 +3243,6 @@ mod postgres_types;
 
 #[path = "integration_databases/postgres_writes.rs"]
 mod postgres_writes;
+
+#[path = "integration_databases/table_descriptions.rs"]
+mod table_descriptions;

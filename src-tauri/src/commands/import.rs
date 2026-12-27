@@ -505,18 +505,18 @@ fn csv_field_to_value(field: &str, null_string: &str, data_type: &str) -> Value 
         return Value::Null;
     }
 
-    const TEXTUAL: [&str; 9] = [
-        "char",
-        "text",
-        "string",
-        "clob",
-        "enum",
-        "uuid",
-        "name",
-        "bit",
-        "user-defined",
+    // Every other type, an array or an enum included, reads what is written.
+    const INFERRED: [&str; 13] = [
+        "int", "numeric", "number", "dec", "fixed", "float", "double", "real", "money", "serial",
+        "bool", "counter", "variant",
     ];
-    if TEXTUAL.iter().any(|name| data_type.contains(name)) {
+    let name = data_type.split('(').next().unwrap_or_default();
+    let is_inferred = name.is_empty()
+        || (INFERRED.iter().any(|known| name.contains(known))
+            && !["interval", "point", "[]"]
+                .iter()
+                .any(|other| data_type.contains(other)));
+    if !is_inferred {
         return Value::Text(field.to_string());
     }
 
@@ -754,7 +754,16 @@ mod tests {
 
     #[test]
     fn text_columns_keep_what_the_file_says() {
-        for data_type in ["character varying", "varchar(10)", "text", "user-defined"] {
+        for data_type in [
+            "character varying",
+            "varchar(10)",
+            "text",
+            "text[]",
+            "integer[]",
+            "public.mood",
+            "enum('1','2')",
+            "bit(3)",
+        ] {
             for field in ["01234", "1.10", "TRUE", "1e5", "+33612345678"] {
                 assert_eq!(read(field, data_type), format!("Text({field:?})"));
             }

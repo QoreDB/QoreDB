@@ -29,6 +29,7 @@ use sqlx::sqlite::{
 use sqlx::{Column, Executor, Row, SqlSafeStr, Statement, TypeInfo, ValueRef};
 use tokio::sync::{Mutex, RwLock};
 
+use crate::create_table_sql;
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamEvent, StreamSender};
@@ -37,9 +38,10 @@ use qore_core::types::{
     ConnectionConfig, FilterOperator, ForeignKey, MaintenanceMessage, MaintenanceMessageLevel,
     MaintenanceOperationInfo, MaintenanceOperationType, MaintenanceRequest, MaintenanceResult,
     Namespace, PaginatedQueryResult, PaginationCapability, QueryId, QueryResult, Row as QRow,
-    RowData, RowInsertResult, SearchMode, SessionId, SnapshotSupport, SortDirection, TableColumn,
-    TableIndex, TableQueryOptions, TableSchema, Trigger, TriggerEvent, TriggerList,
-    TriggerListOptions, TriggerOperationResult, TriggerTiming, TruncateAllResult, Value,
+    RowData, RowInsertResult, SchemaGap, SchemaGapKind, SearchMode, SessionId, SnapshotSupport,
+    SortDirection, TableColumn, TableIndex, TableQueryOptions, TableSchema, Trigger, TriggerEvent,
+    TriggerList, TriggerListOptions, TriggerOperationResult, TriggerTiming, TruncateAllResult,
+    Value,
 };
 use qore_sql::safety;
 
@@ -196,6 +198,19 @@ impl SqliteDriver {
             .get(&session)
             .cloned()
             .ok_or_else(|| EngineError::session_not_found(session.0.to_string()))
+    }
+
+    /// The column at `rank`, from 1, in the primary key of `table`.
+    async fn primary_key_column(
+        pool: &SqlitePool,
+        table: &str,
+        rank: i64,
+    ) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT name FROM pragma_table_info(?) WHERE pk = ?")
+            .bind(table)
+            .bind(rank)
+            .fetch_optional(pool)
+            .await
     }
 
     fn quote_ident(name: &str) -> String {
@@ -1011,32 +1026,99 @@ impl DataEngine for SqliteDriver {
         let pool = &sqlite_session.pool;
 
         let table_ident = Self::quote_ident(table);
-        let pragma_query = format!("PRAGMA table_info({})", table_ident);
+        let failed = |e: sqlx::Error| EngineError::execution_error(e.to_string());
 
-        let column_rows: Vec<(i64, String, String, i64, Option<String>, i64)> =
+        let objects: Vec<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? COLLATE NOCASE",
+        )
+        .bind(table)
+        .fetch_all(pool)
+        .await
+        .map_err(failed)?;
+        let source = objects
+            .iter()
+            .find(|(kind, name, _)| kind == "table" && name.eq_ignore_ascii_case(table))
+            .map(|(_, _, sql)| sql.as_deref().and_then(create_table_sql::parse));
+
+        let mut gaps = Vec::new();
+        let mut gap = |kind, name: &str| {
+            gaps.push(SchemaGap {
+                kind,
+                name: name.to_string(),
+            })
+        };
+        // A virtual table, or text that was not understood: what only the text
+        // says is missing.
+        if matches!(source, Some(None)) {
+            gap(SchemaGapKind::Unavailable, table);
+        }
+        let source = source.flatten().unwrap_or_default();
+        if !source.options.is_empty() {
+            gap(SchemaGapKind::StorageOption, table);
+        }
+        for (kind, name, _) in &objects {
+            if kind == "trigger" {
+                gap(SchemaGapKind::Trigger, name);
+            }
+        }
+
+        // `table_xinfo` rather than `table_info`, which hides computed columns.
+        let pragma_query = format!("PRAGMA table_xinfo({})", table_ident);
+        let column_rows: Vec<(i64, String, String, i64, Option<String>, i64, i64)> =
             sqlx::query_as(sqlx::AssertSqlSafe(pragma_query.as_str()))
                 .fetch_all(pool)
                 .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                .map_err(failed)?;
 
-        let mut pk_columns: Vec<String> = Vec::new();
-        let mut columns: Vec<TableColumn> = column_rows
-            .into_iter()
-            .map(|(_cid, name, data_type, notnull, dflt_value, pk)| {
-                let is_primary_key = pk > 0;
-                if is_primary_key {
-                    pk_columns.push(name.clone());
+        let mut key: Vec<(i64, String)> = Vec::new();
+        let mut columns: Vec<TableColumn> = Vec::new();
+        for (_cid, name, data_type, notnull, dflt_value, pk, hidden) in column_rows {
+            if hidden == 1 {
+                continue;
+            }
+            if pk > 0 {
+                key.push((pk, name.clone()));
+            }
+            let parsed = source
+                .columns
+                .iter()
+                .find(|column| column.name.eq_ignore_ascii_case(&name));
+            if let Some(parsed) = parsed {
+                if parsed
+                    .collation
+                    .as_deref()
+                    .is_some_and(|collation| !collation.eq_ignore_ascii_case("binary"))
+                {
+                    gap(SchemaGapKind::Collation, &name);
                 }
-                TableColumn {
-                    name,
-                    data_type,
-                    nullable: notnull == 0,
-                    default_value: dflt_value,
-                    is_primary_key,
-                    is_auto_increment: false,
+                if parsed.autoincrement {
+                    gap(SchemaGapKind::ConstraintOption, &name);
                 }
-            })
-            .collect();
+            }
+            let generated = parsed.and_then(|column| column.generated.clone());
+            if hidden > 1 && generated.is_none() {
+                gap(SchemaGapKind::Unavailable, &name);
+            }
+            // The type of a computed column carries the words of its clause.
+            let data_type = match generated.is_some() {
+                true => data_type
+                    .strip_suffix("GENERATED ALWAYS")
+                    .map_or(data_type.as_str(), str::trim_end)
+                    .to_string(),
+                false => data_type,
+            };
+            columns.push(TableColumn {
+                name,
+                data_type,
+                nullable: notnull == 0,
+                default_value: dflt_value,
+                is_primary_key: pk > 0,
+                generated,
+                ..Default::default()
+            });
+        }
+        key.sort();
+        let pk_columns: Vec<String> = key.into_iter().map(|(_, name)| name).collect();
 
         if pk_columns.len() == 1 {
             if let Some(col) = columns
@@ -1048,54 +1130,104 @@ impl DataEngine for SqliteDriver {
         }
 
         let fk_query = format!("PRAGMA foreign_key_list({})", table_ident);
-        let fk_rows: Vec<(i64, i64, String, String, String, String, String, String)> =
-            sqlx::query_as(sqlx::AssertSqlSafe(fk_query.as_str()))
-                .fetch_all(pool)
-                .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        // The target column is NULL when the key was declared without one.
+        let mut fk_rows: Vec<(
+            i64,
+            i64,
+            String,
+            String,
+            Option<String>,
+            String,
+            String,
+            String,
+        )> = sqlx::query_as(sqlx::AssertSqlSafe(fk_query.as_str()))
+            .fetch_all(pool)
+            .await
+            .map_err(failed)?;
+        // Keys are listed from the last declared to the first.
+        fk_rows.sort_by_key(|row| (std::cmp::Reverse(row.0), row.1));
+        let key_count = fk_rows.iter().filter(|row| row.1 == 0).count();
+        let named = source.foreign_keys.len() == key_count;
 
-        let foreign_keys: Vec<ForeignKey> = fk_rows
-            .into_iter()
-            .map(
-                |(_id, _seq, ref_table, from_col, to_col, _on_update, _on_delete, _match)| {
-                    ForeignKey {
-                        column: from_col,
-                        referenced_table: ref_table,
-                        referenced_column: to_col,
-                        referenced_schema: None,
-                        referenced_database: None,
-                        constraint_name: None,
-                        is_virtual: false,
-                    }
-                },
-            )
-            .collect();
+        let mut foreign_keys: Vec<ForeignKey> = Vec::new();
+        let mut declared = source.foreign_keys.iter();
+        let mut clause = None;
+        for (_, seq, ref_table, from_col, to_col, on_update, on_delete, _match) in fk_rows {
+            if seq == 0 {
+                clause = declared.next().filter(|_| named);
+                if clause.is_some_and(|clause| clause.deferrable) {
+                    gap(SchemaGapKind::ConstraintOption, &from_col);
+                }
+            }
+            let referenced_column = match to_col {
+                Some(column) => column,
+                None => Self::primary_key_column(pool, &ref_table, seq + 1)
+                    .await
+                    .map_err(failed)?
+                    .unwrap_or_default(),
+            };
+            let action = |action: String| (action != "NO ACTION").then_some(action);
+            foreign_keys.push(ForeignKey {
+                column: from_col,
+                referenced_table: ref_table,
+                referenced_column,
+                constraint_name: clause.and_then(|clause| clause.name.clone()),
+                position: seq as u32,
+                on_delete: action(on_delete),
+                on_update: action(on_update),
+                ..Default::default()
+            });
+        }
 
         let index_query = format!("PRAGMA index_list({})", table_ident);
         let index_list: Vec<(i64, String, i64, String, i64)> =
             sqlx::query_as(sqlx::AssertSqlSafe(index_query.as_str()))
                 .fetch_all(pool)
                 .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                .map_err(failed)?;
 
         let mut indexes: Vec<TableIndex> = Vec::new();
-        for (_seq, index_name, is_unique, _origin, _partial) in index_list {
-            let index_info_query = format!("PRAGMA index_info({})", Self::quote_ident(&index_name));
-            let index_cols: Vec<(i64, i64, String)> =
+        for (_seq, name, is_unique, origin, partial) in index_list {
+            let index_info_query = format!("PRAGMA index_xinfo({})", Self::quote_ident(&name));
+            let mut index_cols: Vec<(i64, i64, Option<String>, i64, String, i64)> =
                 sqlx::query_as(sqlx::AssertSqlSafe(index_info_query.as_str()))
                     .fetch_all(pool)
                     .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(failed)?;
+            index_cols.retain(|row| row.5 == 1);
 
-            let columns: Vec<String> = index_cols.into_iter().map(|(_, _, name)| name).collect();
-
-            let is_primary = index_name.starts_with("sqlite_autoindex_");
+            let sql = objects
+                .iter()
+                .find(|(kind, object, _)| kind == "index" && *object == name)
+                .and_then(|(_, _, sql)| sql.clone());
+            let is_plain = index_cols.iter().all(|(_, _, column, desc, collation, _)| {
+                column.is_some() && *desc == 0 && collation.eq_ignore_ascii_case("binary")
+            });
+            let written: Vec<String> = sql
+                .as_deref()
+                .map(create_table_sql::index_items)
+                .unwrap_or_default()
+                .into_iter()
+                .map(create_table_sql::IndexItem::into_text)
+                .collect();
             indexes.push(TableIndex {
-                name: index_name,
-                columns,
+                columns: index_cols
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(rank, (_, _, column, ..))| {
+                        column.or_else(|| written.get(rank).cloned())
+                    })
+                    .collect(),
                 is_unique: is_unique != 0,
-                is_primary,
-                index_type: None,
+                is_primary: origin == "pk",
+                is_constraint: origin == "u",
+                predicate: sql
+                    .as_deref()
+                    .filter(|_| partial != 0)
+                    .and_then(create_table_sql::index_predicate),
+                definition: sql.filter(|_| !is_plain),
+                name,
+                ..Default::default()
             });
         }
 
@@ -1117,6 +1249,9 @@ impl DataEngine for SqliteDriver {
             foreign_keys,
             row_count_estimate,
             indexes,
+            checks: source.checks,
+            gaps: Some(gaps),
+            ..Default::default()
         })
     }
 
@@ -1970,6 +2105,129 @@ impl DataEngine for SqliteDriver {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    async fn memory() -> (SqliteDriver, SessionId, Namespace) {
+        let driver = SqliteDriver::new();
+        let config: ConnectionConfig = serde_json::from_value(serde_json::json!({
+            "driver": "sqlite", "host": ":memory:", "port": 0, "username": "", "password": "",
+            "database": null, "ssl": false, "environment": "development", "read_only": false,
+        }))
+        .unwrap();
+        let session = driver.connect(&config).await.unwrap();
+        (driver, session, Namespace::new("main"))
+    }
+
+    #[tokio::test]
+    async fn describe_reads_what_the_table_declares() {
+        let (driver, session, namespace) = memory().await;
+        for sql in [
+            "CREATE TABLE parent (a INT, b TEXT, PRIMARY KEY (b, a))",
+            "CREATE TABLE t (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                pa INT, pb TEXT COLLATE NOCASE,
+                price REAL DEFAULT 1.5 CONSTRAINT positive CHECK (price > 0),
+                code TEXT NOT NULL UNIQUE,
+                total REAL GENERATED ALWAYS AS (price * 2) STORED,
+                short TEXT AS (substr(code, 1, 3)),
+                owner INT REFERENCES solo,
+                CONSTRAINT fk_parent FOREIGN KEY (pb, pa) REFERENCES parent
+                    ON DELETE CASCADE ON UPDATE SET NULL DEFERRABLE INITIALLY DEFERRED,
+                CHECK (pa <> 3 OR pb IS NULL)
+            )",
+            "CREATE TABLE solo (id INTEGER PRIMARY KEY)",
+            "CREATE INDEX plain ON t (pa, code)",
+            "CREATE INDEX part ON t (pa) WHERE pa > 5",
+            "CREATE INDEX expr ON t (lower(code), price DESC)",
+            "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END",
+        ] {
+            driver.execute(session, sql, QueryId::new()).await.unwrap();
+        }
+
+        let schema = driver
+            .describe_table(session, &namespace, "t")
+            .await
+            .unwrap();
+        let column = |name: &str| schema.columns.iter().find(|c| c.name == name).unwrap();
+        assert_eq!(schema.columns.len(), 8);
+        let total = column("total").generated.as_ref().unwrap();
+        assert_eq!(
+            (total.expression.as_str(), total.stored),
+            ("price * 2", true)
+        );
+        assert!(!column("short").generated.as_ref().unwrap().stored);
+        assert_eq!(column("total").data_type, "REAL");
+
+        let keys: Vec<_> = schema
+            .foreign_keys
+            .iter()
+            .map(|key| {
+                (
+                    key.position,
+                    key.column.as_str(),
+                    key.referenced_column.as_str(),
+                    key.constraint_name.as_deref(),
+                    key.on_delete.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                (0, "owner", "id", None, None),
+                (0, "pb", "b", Some("fk_parent"), Some("CASCADE")),
+                (1, "pa", "a", Some("fk_parent"), Some("CASCADE")),
+            ]
+        );
+        assert_eq!(
+            schema.foreign_keys[1].on_update.as_deref(),
+            Some("SET NULL")
+        );
+
+        let checks: Vec<_> = schema
+            .checks
+            .iter()
+            .map(|check| (check.name.as_deref(), check.expression.as_str()))
+            .collect();
+        assert_eq!(
+            checks,
+            [
+                (Some("positive"), "price > 0"),
+                (None, "pa <> 3 OR pb IS NULL")
+            ]
+        );
+
+        let index = |name: &str| schema.indexes.iter().find(|i| i.name == name).unwrap();
+        assert_eq!(index("plain").definition, None);
+        assert_eq!(index("part").predicate.as_deref(), Some("pa > 5"));
+        assert_eq!(index("expr").columns, ["lower(code)", "price"]);
+        assert!(index("expr").definition.is_some());
+        let unique = index("sqlite_autoindex_t_1");
+        assert!(unique.is_constraint && unique.is_unique && !unique.is_primary);
+
+        let mut gaps: Vec<_> = schema
+            .gaps
+            .unwrap()
+            .into_iter()
+            .map(|gap| (gap.kind, gap.name))
+            .collect();
+        gaps.sort();
+        assert_eq!(
+            gaps,
+            [
+                (SchemaGapKind::Trigger, "tr".to_string()),
+                (SchemaGapKind::ConstraintOption, "id".to_string()),
+                (SchemaGapKind::ConstraintOption, "pb".to_string()),
+                (SchemaGapKind::Collation, "pb".to_string()),
+            ]
+        );
+
+        let parent = driver
+            .describe_table(session, &namespace, "parent")
+            .await
+            .unwrap();
+        assert_eq!(parent.primary_key.unwrap(), ["b", "a"]);
+        assert_eq!(parent.gaps, Some(Vec::new()));
+    }
 
     #[tokio::test]
     async fn test_empty_stream_reports_columns_before_done() {

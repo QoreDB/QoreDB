@@ -31,11 +31,13 @@ use qore_core::types::{
     MaintenanceOperationType, MaintenanceRequest, MaintenanceResult, Namespace,
     PaginatedQueryResult, PaginationCapability, QueryId, QueryResult, Routine, RoutineDefinition,
     RoutineList, RoutineListOptions, RoutineOperationResult, RoutineType, Row as QRow, RowData,
-    SessionId, SnapshotSupport, SortDirection, TableColumn, TableIndex, TableQueryOptions,
-    TableSchema, Trigger, TriggerDefinition, TriggerEvent, TriggerList, TriggerListOptions,
-    TriggerOperationResult, TriggerTiming, TruncateAllResult, Value,
+    SessionId, SnapshotSupport, SortDirection, TableQueryOptions, TableSchema, Trigger,
+    TriggerDefinition, TriggerEvent, TriggerList, TriggerListOptions, TriggerOperationResult,
+    TriggerTiming, TruncateAllResult, Value,
 };
 use qore_sql::safety;
+
+mod describe;
 
 pub struct MySqlSession {
     pub pool: MySqlPool,
@@ -1837,172 +1839,9 @@ impl DataEngine for MySqlDriver {
         table: &str,
     ) -> EngineResult<TableSchema> {
         let mysql_session = self.get_session(session).await?;
-        let pool = &mysql_session.pool;
-
-        let database = &namespace.database;
-        // CAST to CHAR — information_schema columns are BINARY by default.
-        let column_rows: Vec<(String, String, String, Option<String>, String, String)> =
-            sqlx::query_as(
-                r#"
-            SELECT
-                CAST(c.COLUMN_NAME AS CHAR) AS column_name,
-                CAST(c.COLUMN_TYPE AS CHAR) AS column_type,
-                CAST(c.IS_NULLABLE AS CHAR) AS is_nullable,
-                CAST(c.COLUMN_DEFAULT AS CHAR) AS column_default,
-                CAST(c.COLUMN_KEY AS CHAR) AS column_key,
-                CAST(c.EXTRA AS CHAR) AS extra
-            FROM information_schema.COLUMNS c
-            WHERE c.TABLE_SCHEMA = ? AND c.TABLE_NAME = ?
-            ORDER BY c.ORDINAL_POSITION
-            "#,
-            )
-            .bind(database)
-            .bind(table)
-            .fetch_all(pool)
+        describe::describe_table(&mysql_session.pool, &namespace.database, table)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let mut pk_columns: Vec<String> = Vec::new();
-        let columns: Vec<TableColumn> = column_rows
-            .into_iter()
-            .map(
-                |(name, data_type, is_nullable, default_value, column_key, extra)| {
-                    let is_primary_key = column_key == "PRI";
-                    if is_primary_key {
-                        pk_columns.push(name.clone());
-                    }
-                    TableColumn {
-                        name,
-                        data_type,
-                        nullable: is_nullable == "YES",
-                        default_value,
-                        is_primary_key,
-                        is_auto_increment: extra.to_lowercase().contains("auto_increment"),
-                    }
-                },
-            )
-            .collect();
-
-        // FK rows in KEY_COLUMN_USAGE have REFERENCED_TABLE_NAME populated.
-        let fk_rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
-            r#"
-            SELECT
-                CAST(kcu.COLUMN_NAME AS CHAR) AS column_name,
-                CAST(kcu.REFERENCED_TABLE_NAME AS CHAR) AS referenced_table,
-                CAST(kcu.REFERENCED_COLUMN_NAME AS CHAR) AS referenced_column,
-                CAST(kcu.REFERENCED_TABLE_SCHEMA AS CHAR) AS referenced_database,
-                CAST(kcu.CONSTRAINT_NAME AS CHAR) AS constraint_name
-            FROM information_schema.KEY_COLUMN_USAGE kcu
-            WHERE kcu.TABLE_SCHEMA = ?
-                AND kcu.TABLE_NAME = ?
-                AND kcu.REFERENCED_TABLE_NAME IS NOT NULL
-            "#,
-        )
-        .bind(database)
-        .bind(table)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let foreign_keys: Vec<ForeignKey> = fk_rows
-            .into_iter()
-            .map(
-                |(
-                    column,
-                    referenced_table,
-                    referenced_column,
-                    referenced_database,
-                    constraint_name,
-                )| ForeignKey {
-                    column,
-                    referenced_table,
-                    referenced_column,
-                    referenced_schema: None,
-                    referenced_database: Some(referenced_database),
-                    constraint_name: Some(constraint_name),
-                    is_virtual: false,
-                },
-            )
-            .collect();
-
-        // information_schema.TABLE_ROWS is BIGINT UNSIGNED — decode as u64.
-        let count_row: Option<(u64,)> = sqlx::query_as(
-            r#"
-            SELECT TABLE_ROWS
-            FROM information_schema.TABLES
-            WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
-            "#,
-        )
-        .bind(database)
-        .bind(table)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let row_count_estimate = count_row.map(|(c,)| c);
-
-        let index_rows: Vec<(String, String, i32, i32, Option<String>)> = sqlx::query_as(
-            r#"
-            SELECT
-                CAST(INDEX_NAME AS CHAR) AS name,
-                CAST(COLUMN_NAME AS CHAR) AS column_name,
-                CAST(NON_UNIQUE AS SIGNED) AS non_unique,
-                CAST(SEQ_IN_INDEX AS SIGNED) AS seq_in_index,
-                CAST(INDEX_TYPE AS CHAR) AS index_type
-            FROM information_schema.STATISTICS
-            WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
-            ORDER BY INDEX_NAME, SEQ_IN_INDEX
-            "#,
-        )
-        .bind(database)
-        .bind(table)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        // Group by index name and keep the index_type observed on the first row of each group.
-        let mut index_map: std::collections::HashMap<
-            String,
-            (Vec<String>, bool, bool, Option<String>),
-        > = std::collections::HashMap::new();
-        for (name, column_name, non_unique, _seq, index_type) in index_rows {
-            let is_unique = non_unique == 0;
-            let is_primary = name == "PRIMARY";
-            let entry = index_map.entry(name).or_insert_with(|| {
-                (
-                    Vec::new(),
-                    is_unique,
-                    is_primary,
-                    index_type.map(|s| s.to_lowercase()),
-                )
-            });
-            entry.0.push(column_name);
-        }
-
-        let indexes: Vec<TableIndex> = index_map
-            .into_iter()
-            .map(
-                |(name, (columns, is_unique, is_primary, index_type))| TableIndex {
-                    name,
-                    columns,
-                    is_unique,
-                    is_primary,
-                    index_type,
-                },
-            )
-            .collect();
-
-        Ok(TableSchema {
-            columns,
-            primary_key: if pk_columns.is_empty() {
-                None
-            } else {
-                Some(pk_columns)
-            },
-            foreign_keys,
-            row_count_estimate,
-            indexes,
-        })
+            .map_err(|e| EngineError::execution_error(e.to_string()))
     }
 
     async fn preview_table(

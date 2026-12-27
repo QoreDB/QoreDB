@@ -1010,8 +1010,9 @@ impl From<QueryResult> for RowInsertResult {
     }
 }
 
-/// Foreign Key definition
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// One column of a foreign key. A composite key is a run of entries whose
+/// `position` counts up from 0, in the order of the key.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ForeignKey {
     /// The column in this table
     pub column: String,
@@ -1028,10 +1029,33 @@ pub struct ForeignKey {
     /// Whether this is a virtual relation (user-defined, not in the database)
     #[serde(default)]
     pub is_virtual: bool,
+    /// Rank of this column in its key.
+    #[serde(default)]
+    pub position: u32,
+    /// Referential action, `None` when it is the default `NO ACTION`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_delete: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_update: Option<String>,
+}
+
+impl ForeignKey {
+    /// Fills `position` for keys that a catalog lists one column at a time, in
+    /// order, under the name of their constraint.
+    pub fn number_positions(keys: &mut [ForeignKey]) {
+        let mut seen: std::collections::HashMap<String, u32> = Default::default();
+        for key in keys {
+            if let Some(name) = &key.constraint_name {
+                let next = seen.entry(name.clone()).or_default();
+                key.position = *next;
+                *next += 1;
+            }
+        }
+    }
 }
 
 /// Table index definition
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TableIndex {
     pub name: String,
     pub columns: Vec<String>,
@@ -1041,10 +1065,60 @@ pub struct TableIndex {
     /// `fulltext`, `text`, `2dsphere`). `None` means unspecified/default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index_type: Option<String>,
+    /// Condition of a partial index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicate: Option<String>,
+    /// The statement that creates it, when the fields above do not say it all:
+    /// expressions, sort order, operator classes, included columns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<String>,
+    /// Whether it exists through a constraint (UNIQUE, or an exclusion when it is
+    /// not unique), which is what has to be dropped to remove it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_constraint: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckConstraint {
+    pub name: Option<String>,
+    /// Without the outer parentheses of `CHECK (...)`.
+    pub expression: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GeneratedColumn {
+    pub expression: String,
+    /// `false` for a column computed when it is read.
+    pub stored: bool,
+}
+
+/// Something a table has that its description leaves out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchemaGap {
+    pub kind: SchemaGapKind,
+    /// Name of the object, or of the column that carries it.
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SchemaGapKind {
+    Trigger,
+    RowSecurity,
+    Partitioning,
+    Inheritance,
+    /// An exclusion constraint, or one of a kind that is not modelled.
+    Constraint,
+    /// Deferrable, not validated, `MATCH FULL`: read without its options.
+    ConstraintOption,
+    Collation,
+    StorageOption,
+    /// The engine does not report this part of the schema at all.
+    Unavailable,
 }
 
 /// Table schema metadata
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TableSchema {
     /// Column definitions
     pub columns: Vec<TableColumn>,
@@ -1056,10 +1130,18 @@ pub struct TableSchema {
     pub row_count_estimate: Option<u64>,
     /// Table indexes
     pub indexes: Vec<TableIndex>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<CheckConstraint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    /// What the driver knows it did not describe. `None` when it never says:
+    /// the schema may then be incomplete without notice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gaps: Option<Vec<SchemaGap>>,
 }
 
 /// Column metadata for table schema
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TableColumn {
     /// Column name
     pub name: String,
@@ -1075,6 +1157,14 @@ pub struct TableColumn {
     /// serial / SQLite rowid). Such columns must not receive a generated value.
     #[serde(default)]
     pub is_auto_increment: bool,
+    /// How the column gets its value when it is computed from others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated: Option<GeneratedColumn>,
+    /// `ALWAYS` or `BY DEFAULT` for an SQL identity column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

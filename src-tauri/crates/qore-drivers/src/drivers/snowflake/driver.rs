@@ -398,6 +398,7 @@ impl DataEngine for SnowflakeDriver {
                 is_auto_increment: row
                     .text("default")
                     .is_some_and(|d| d.to_ascii_uppercase().contains("IDENTITY")),
+                ..Default::default()
             });
         }
         if columns.is_empty() {
@@ -420,6 +421,7 @@ impl DataEngine for SnowflakeDriver {
                             referenced_database: row.text("pk_database_name").map(str::to_string),
                             constraint_name: row.text("fk_name").map(str::to_string),
                             is_virtual: false,
+                            ..Default::default()
                         })
                     })
                     .collect()
@@ -457,6 +459,7 @@ impl DataEngine for SnowflakeDriver {
             foreign_keys,
             row_count_estimate,
             indexes: Vec::new(),
+            ..Default::default()
         })
     }
 

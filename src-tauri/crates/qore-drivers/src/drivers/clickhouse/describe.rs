@@ -192,6 +192,7 @@ pub async fn describe_table(
             default_value: default_expr,
             is_primary_key: is_pk,
             is_auto_increment: false,
+            ..Default::default()
         });
     }
 
@@ -228,6 +229,7 @@ pub async fn describe_table(
         foreign_keys: Vec::new(), // ClickHouse has no FK enforcement.
         row_count_estimate,
         indexes,
+        ..Default::default()
     })
 }
 
@@ -283,6 +285,7 @@ async fn fetch_indexes(
             is_unique: false,
             is_primary: false,
             index_type,
+            ..Default::default()
         });
     }
     Ok(out)

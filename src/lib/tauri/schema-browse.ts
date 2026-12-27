@@ -64,6 +64,7 @@ export async function dropDatabase(
   });
 }
 
+/** One column of a foreign key: a composite key is a run of `position` 0, 1… */
 export interface ForeignKey {
   column: string;
   referenced_table: string;
@@ -72,6 +73,10 @@ export interface ForeignKey {
   referenced_database?: string;
   constraint_name?: string;
   is_virtual?: boolean;
+  position?: number;
+  /** Referential actions, absent when they are the default `NO ACTION`. */
+  on_delete?: string;
+  on_update?: string;
 }
 
 export interface RelationFilter {
@@ -90,6 +95,34 @@ export interface TableIndex {
    * by the driver.
    */
   index_type?: string | null;
+  /** Condition of a partial index. */
+  predicate?: string;
+  /** The statement that creates it, when the other fields do not say it all. */
+  definition?: string;
+  /** Exists through a constraint, which is what has to be dropped. */
+  is_constraint?: boolean;
+}
+
+export interface CheckConstraint {
+  name?: string | null;
+  expression: string;
+}
+
+export type SchemaGapKind =
+  | 'trigger'
+  | 'row_security'
+  | 'partitioning'
+  | 'inheritance'
+  | 'constraint'
+  | 'constraint_option'
+  | 'collation'
+  | 'storage_option'
+  | 'unavailable';
+
+/** Something a table has that its description leaves out. */
+export interface SchemaGap {
+  kind: SchemaGapKind;
+  name: string;
 }
 
 export interface TableSchema {
@@ -98,6 +131,10 @@ export interface TableSchema {
   foreign_keys: ForeignKey[];
   row_count_estimate?: number | null;
   indexes: TableIndex[];
+  checks?: CheckConstraint[];
+  comment?: string;
+  /** Absent when the driver never says what it leaves out. */
+  gaps?: SchemaGap[];
 }
 
 export interface TableColumn {
@@ -107,6 +144,16 @@ export interface TableColumn {
   default_value?: string;
   is_primary_key: boolean;
   is_auto_increment?: boolean;
+  /** Computed by the database, which refuses any value for it. */
+  generated?: GeneratedColumn;
+  /** `ALWAYS` or `BY DEFAULT` for an SQL identity column. */
+  identity?: string;
+  comment?: string;
+}
+
+export interface GeneratedColumn {
+  expression: string;
+  stored: boolean;
 }
 
 export type CancelSupport = 'none' | 'best_effort' | 'driver';

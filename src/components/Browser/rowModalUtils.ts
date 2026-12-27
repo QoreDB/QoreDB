@@ -143,12 +143,14 @@ export function buildColumnsData({
   const data: Record<string, Value> = {};
 
   columns.forEach(col => {
+    // The database computes it and refuses any value, NULL included.
+    if (col.generated) return;
     if (nulls[col.name]) {
       data[col.name] = null;
       return;
     }
     const rawVal = formData[col.name];
-    if (rawVal === '' && col.default_value) {
+    if (rawVal === '' && (col.default_value || col.is_auto_increment)) {
       return;
     }
     data[col.name] = parseValue(rawVal, col.data_type);

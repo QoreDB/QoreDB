@@ -340,10 +340,10 @@ fn time_tz(micros: i64, seconds_west: i32) -> String {
     let offset = seconds_west.unsigned_abs();
     text.push(if seconds_west > 0 { '-' } else { '+' });
     let _ = write!(text, "{:02}", offset / 3600);
-    if offset % 3600 != 0 {
+    if !offset.is_multiple_of(3600) {
         let _ = write!(text, ":{:02}", offset / 60 % 60);
     }
-    if offset % 60 != 0 {
+    if !offset.is_multiple_of(60) {
         let _ = write!(text, ":{:02}", offset % 60);
     }
     text

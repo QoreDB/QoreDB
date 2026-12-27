@@ -1275,6 +1275,7 @@ impl DataEngine for RedisDriver {
                 default_value: None,
                 is_primary_key: false,
                 is_auto_increment: false,
+                ..Default::default()
             }],
             "hash" => vec![
                 TableColumn {
@@ -1284,6 +1285,7 @@ impl DataEngine for RedisDriver {
                     default_value: None,
                     is_primary_key: true,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "value".into(),
@@ -1292,6 +1294,7 @@ impl DataEngine for RedisDriver {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
             ],
             "list" => vec![
@@ -1302,6 +1305,7 @@ impl DataEngine for RedisDriver {
                     default_value: None,
                     is_primary_key: true,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "value".into(),
@@ -1310,6 +1314,7 @@ impl DataEngine for RedisDriver {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
             ],
             "set" => vec![TableColumn {
@@ -1319,6 +1324,7 @@ impl DataEngine for RedisDriver {
                 default_value: None,
                 is_primary_key: false,
                 is_auto_increment: false,
+                ..Default::default()
             }],
             "zset" => vec![
                 TableColumn {
@@ -1328,6 +1334,7 @@ impl DataEngine for RedisDriver {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "score".into(),
@@ -1336,6 +1343,7 @@ impl DataEngine for RedisDriver {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
             ],
             "stream" => vec![
@@ -1346,6 +1354,7 @@ impl DataEngine for RedisDriver {
                     default_value: None,
                     is_primary_key: true,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "data".into(),
@@ -1354,6 +1363,7 @@ impl DataEngine for RedisDriver {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
             ],
             _ => vec![TableColumn {
@@ -1363,6 +1373,7 @@ impl DataEngine for RedisDriver {
                 default_value: None,
                 is_primary_key: false,
                 is_auto_increment: false,
+                ..Default::default()
             }],
         };
 
@@ -1418,7 +1429,9 @@ impl DataEngine for RedisDriver {
                 is_unique: false,
                 index_type: None,
                 is_primary: false,
+                ..Default::default()
             }],
+            ..Default::default()
         })
     }
 

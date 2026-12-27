@@ -612,6 +612,7 @@ impl DataEngine for SqlServerDriver {
                     default_value: default_value.map(|s| s.to_string()),
                     is_primary_key: false,
                     is_auto_increment: is_identity == 1,
+                    ..Default::default()
                 }
             })
             .collect();
@@ -660,7 +661,8 @@ impl DataEngine for SqlServerDriver {
                  AND rc.UNIQUE_CONSTRAINT_SCHEMA = kcu2.TABLE_SCHEMA \
                  AND kcu.ORDINAL_POSITION = kcu2.ORDINAL_POSITION \
              WHERE tc.CONSTRAINT_TYPE = 'FOREIGN KEY' \
-                 AND tc.TABLE_SCHEMA = @P1 AND tc.TABLE_NAME = @P2";
+                 AND tc.TABLE_SCHEMA = @P1 AND tc.TABLE_NAME = @P2 \
+             ORDER BY tc.CONSTRAINT_NAME, kcu.ORDINAL_POSITION";
         let fk_stream = conn
             .query(fk_sql, &[&schema, &table])
             .await
@@ -670,7 +672,7 @@ impl DataEngine for SqlServerDriver {
             .await
             .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
-        let foreign_keys: Vec<ForeignKey> = fk_rows
+        let mut foreign_keys: Vec<ForeignKey> = fk_rows
             .iter()
             .filter_map(|row| {
                 let col: &str = row.get(0)?;
@@ -686,9 +688,11 @@ impl DataEngine for SqlServerDriver {
                     referenced_database: None,
                     constraint_name: constraint_name.map(|s| s.to_string()),
                     is_virtual: false,
+                    ..Default::default()
                 })
             })
             .collect();
+        ForeignKey::number_positions(&mut foreign_keys);
 
         let idx_sql = "SELECT i.name AS index_name, \
                     c.name AS column_name, \
@@ -730,6 +734,7 @@ impl DataEngine for SqlServerDriver {
                 is_unique,
                 is_primary,
                 index_type: None,
+                ..Default::default()
             })
             .collect();
 
@@ -762,6 +767,7 @@ impl DataEngine for SqlServerDriver {
             foreign_keys,
             row_count_estimate,
             indexes,
+            ..Default::default()
         })
     }
 

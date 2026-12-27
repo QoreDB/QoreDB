@@ -600,6 +600,7 @@ impl DataEngine for CassandraDriver {
                 // Cassandra has no server-assigned column; `uuid()` and `now()`
                 // are functions the client calls, not a column default.
                 is_auto_increment: false,
+                ..Default::default()
             });
         }
 
@@ -634,6 +635,7 @@ impl DataEngine for CassandraDriver {
             foreign_keys: Vec::new(),
             row_count_estimate: None,
             indexes: Vec::new(),
+            ..Default::default()
         })
     }
 

@@ -2,7 +2,12 @@
 
 import { describe, expect, it } from 'vitest';
 import type { TableSchema } from '../../lib/tauri';
-import { buildInitialRowModalState, buildRowUpdateData, computePreview } from './rowModalUtils';
+import {
+  buildColumnsData,
+  buildInitialRowModalState,
+  buildRowUpdateData,
+  computePreview,
+} from './rowModalUtils';
 
 describe('row updates with masked values', () => {
   const schema = {
@@ -115,5 +120,32 @@ describe('row values that a JavaScript number or string cannot hold', () => {
     expect(buildRowUpdateData({ columns: schema.columns, initialData, ...state }).amount).toBe(
       '12,5'
     );
+  });
+});
+
+describe('columns that the database fills', () => {
+  const column = (name: string, more: object) => ({
+    name,
+    data_type: 'integer',
+    nullable: false,
+    is_primary_key: false,
+    ...more,
+  });
+  const schema = {
+    columns: [
+      column('id', { is_auto_increment: true, identity: 'ALWAYS' }),
+      column('price', {}),
+      column('total', { nullable: true, generated: { expression: 'price * 2', stored: true } }),
+    ],
+    indexes: [],
+    foreign_keys: [],
+  } as unknown as TableSchema;
+
+  it('are left out of an insert, NULL included', () => {
+    const state = buildInitialRowModalState({ schema, mode: 'insert' });
+    state.formData.price = '3';
+    expect(buildColumnsData({ columns: schema.columns, ...state })).toEqual({ price: 3 });
+    state.formData.id = '7';
+    expect(buildColumnsData({ columns: schema.columns, ...state })).toEqual({ id: 7, price: 3 });
   });
 });

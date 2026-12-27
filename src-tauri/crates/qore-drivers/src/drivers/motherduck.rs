@@ -15,6 +15,7 @@ use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::time::Instant;
 
+use crate::create_table_sql;
 use crate::drivers::pg_compat::{self, SessionMap};
 use crate::drivers::postgres_utils::pg_error_message;
 use qore_core::error::{EngineError, EngineResult};
@@ -154,16 +155,6 @@ fn split_catalog_list(value: &str) -> Vec<String> {
         .map(|item| item.trim().trim_matches('"').to_string())
         .filter(|item| !item.is_empty())
         .collect()
-}
-
-fn extract_index_columns(sql: Option<&str>) -> Vec<String> {
-    let Some(sql) = sql else {
-        return Vec::new();
-    };
-    match (sql.rfind('('), sql.rfind(')')) {
-        (Some(start), Some(end)) if start < end => split_catalog_list(&sql[start + 1..end]),
-        _ => Vec::new(),
-    }
 }
 
 fn qualified_object_name(namespace: &Namespace, name: &str) -> String {
@@ -679,7 +670,7 @@ impl DataEngine for MotherDuckDriver {
         .await
         .unwrap_or_default();
 
-        let foreign_keys = fk_rows
+        let mut foreign_keys: Vec<ForeignKey> = fk_rows
             .into_iter()
             .map(
                 |(column, referenced_column, referenced_table, constraint_name)| ForeignKey {
@@ -690,9 +681,11 @@ impl DataEngine for MotherDuckDriver {
                     referenced_database: Some(namespace.database.clone()),
                     constraint_name,
                     is_virtual: false,
+                    ..Default::default()
                 },
             )
             .collect();
+        ForeignKey::number_positions(&mut foreign_keys);
 
         let constraint_idx_rows: Vec<(String, String, String)> = sqlx::query_as(
             r#"
@@ -718,7 +711,9 @@ impl DataEngine for MotherDuckDriver {
                 columns: split_catalog_list(&columns),
                 is_unique: true,
                 is_primary: constraint_type == "PRIMARY KEY",
+                is_constraint: constraint_type == "UNIQUE",
                 index_type: Some("ART".into()),
+                ..Default::default()
             })
             .collect();
 
@@ -737,17 +732,22 @@ impl DataEngine for MotherDuckDriver {
         .await
         .unwrap_or_default();
 
-        indexes.extend(
-            idx_rows
-                .into_iter()
-                .map(|(name, is_unique, sql)| TableIndex {
-                    name,
-                    columns: extract_index_columns(sql.as_deref()),
-                    is_unique,
-                    is_primary: false,
-                    index_type: Some("ART".into()),
-                }),
-        );
+        indexes.extend(idx_rows.into_iter().map(|(name, is_unique, sql)| {
+            TableIndex {
+                name,
+                columns: sql
+                    .as_deref()
+                    .map(create_table_sql::index_items)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(create_table_sql::IndexItem::into_text)
+                    .collect(),
+                is_unique,
+                is_primary: false,
+                index_type: Some("ART".into()),
+                ..Default::default()
+            }
+        }));
 
         let row_count_estimate: Option<u64> = sqlx::query_scalar::<_, i64>(
             r#"
@@ -778,6 +778,7 @@ impl DataEngine for MotherDuckDriver {
                         .as_deref()
                         .is_some_and(|value| value.to_ascii_lowercase().contains("nextval(")),
                     default_value,
+                    ..Default::default()
                 },
             )
             .collect();
@@ -792,6 +793,7 @@ impl DataEngine for MotherDuckDriver {
             foreign_keys,
             row_count_estimate,
             indexes,
+            ..Default::default()
         })
     }
 
@@ -1160,12 +1162,6 @@ mod tests {
     #[test]
     fn motherduck_catalog_helpers_extract_columns() {
         assert_eq!(split_catalog_list("id, customer_id"), ["id", "customer_id"]);
-        assert_eq!(
-            extract_index_columns(Some(
-                "CREATE INDEX orders_idx ON main.orders (\"customer_id\", \"status\")"
-            )),
-            ["customer_id", "status"]
-        );
     }
 
     #[cfg(feature = "driver-duckdb")]

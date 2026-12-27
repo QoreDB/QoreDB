@@ -117,6 +117,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: true,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "name".to_string(),
@@ -125,12 +126,14 @@ mod tests {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
             ],
             primary_key: Some(vec!["id".to_string()]),
             foreign_keys: vec![],
             row_count_estimate: None,
             indexes: vec![],
+            ..Default::default()
         };
 
         let namespace = Namespace {
@@ -157,6 +160,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: true,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "user_id".to_string(),
@@ -165,6 +169,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
             ],
             primary_key: Some(vec!["id".to_string()]),
@@ -176,6 +181,7 @@ mod tests {
                 referenced_database: None,
                 constraint_name: Some("fk_user".to_string()),
                 is_virtual: false,
+                ..Default::default()
             }],
             row_count_estimate: None,
             indexes: vec![TableIndex {
@@ -184,7 +190,9 @@ mod tests {
                 is_unique: false,
                 is_primary: false,
                 index_type: None,
+                ..Default::default()
             }],
+            ..Default::default()
         };
 
         let namespace = Namespace {
@@ -209,6 +217,7 @@ mod tests {
                 default_value: None,
                 is_primary_key: true,
                 is_auto_increment: false,
+                ..Default::default()
             }],
             primary_key: Some(vec!["id".to_string()]),
             foreign_keys: vec![ForeignKey {
@@ -219,9 +228,11 @@ mod tests {
                 referenced_database: None,
                 constraint_name: None,
                 is_virtual: true,
+                ..Default::default()
             }],
             row_count_estimate: None,
             indexes: vec![],
+            ..Default::default()
         };
 
         let namespace = Namespace {

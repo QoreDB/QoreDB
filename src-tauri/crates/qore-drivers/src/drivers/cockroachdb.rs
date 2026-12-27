@@ -306,7 +306,22 @@ impl DataEngine for CockroachDbDriver {
     }
 
     async fn cancel(&self, session: SessionId, query_id: Option<QueryId>) -> EngineResult<()> {
-        pg_compat::cancel(&self.sessions, session, query_id).await
+        let pg = pg_compat::get_session(&self.sessions, session).await?;
+        let backend_pids = pg_compat::active_backend_pids(&pg, query_id).await?;
+        // There is no `pg_cancel_backend`; statements are cancelled by their own id.
+        for pid in backend_pids {
+            let sql = format!(
+                "CANCEL QUERIES IF EXISTS (SELECT q.query_id \
+                 FROM crdb_internal.cluster_queries q \
+                 JOIN crdb_internal.cluster_sessions s ON s.session_id = q.session_id \
+                 WHERE s.pg_backend_pid = {pid})"
+            );
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .execute(&pg.pool)
+                .await
+                .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+        }
+        Ok(())
     }
 
     fn pagination_capability(&self) -> PaginationCapability {

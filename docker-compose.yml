@@ -26,6 +26,14 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
+  # No volume: the store lives in memory and goes with the container.
+  cockroachdb:
+    image: cockroachdb/cockroach:v24.3.5
+    container_name: qoredb-cockroachdb
+    command: start-single-node --insecure --store=type=mem,size=1GiB
+    ports:
+      - '26257:26257'
+
   mysql:
     image: mysql:8
     container_name: qoredb-mysql

@@ -38,7 +38,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       {
         title: 'Migrations run one at a time, in order',
         description:
-          'Two people, or the app and a script, can no longer apply migrations to the same database at once. Applying a version out of order is refused unless you accept it, versions recorded without a file are listed, and PostgreSQL and DuckDB migrations can target a schema.',
+          'Two people, or the app and a script, can no longer apply migrations to the same database at once. Applying a version out of order is refused unless you accept it, versions recorded without a file are listed, and PostgreSQL and DuckDB migrations can target a schema. A file Git checked out with Windows line endings no longer counts as edited.',
         type: 'feature',
       },
       {

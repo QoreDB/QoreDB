@@ -40,12 +40,19 @@ pub(crate) fn checksum_v2(file_content: &str) -> String {
 }
 
 /// Whether `stored` still matches `file_content`, in either checksum format.
+///
+/// Git checks the same file out with CRLF on Windows and LF elsewhere, so a
+/// migration applied from one system must not look edited from another.
 pub(crate) fn checksum_matches(stored: &str, file_content: &str) -> bool {
-    match stored.strip_prefix(CHECKSUM_V2_PREFIX) {
-        Some(hash) => hash == checksum(&split_up_down(file_content).0),
-        // Legacy row: hashed the whole file. Judge it on its own terms.
-        None => stored == checksum(file_content),
-    }
+    let unix = file_content.replace("\r\n", "\n");
+    let windows = unix.replace('\n', "\r\n");
+    [file_content, &unix, &windows].into_iter().any(|content| {
+        match stored.strip_prefix(CHECKSUM_V2_PREFIX) {
+            Some(hash) => hash == checksum(&split_up_down(content).0),
+            // Legacy row: hashed the whole file. Judge it on its own terms.
+            None => stored == checksum(content),
+        }
+    })
 }
 
 /// Escapes a value as a single-quoted SQL string literal.
@@ -479,6 +486,19 @@ mod tests {
     #[test]
     fn checksum_matches_accepts_v2_row() {
         assert!(checksum_matches(&checksum_v2(FILE), FILE));
+    }
+
+    #[test]
+    fn a_checkout_with_other_line_endings_is_not_an_edit() {
+        let unix =
+            "-- migrate:up\nCREATE TABLE t (id int);\nSELECT 1;\n-- migrate:down\nDROP TABLE t;\n";
+        let windows = unix.replace('\n', "\r\n");
+        for (applied, checked_out) in [(unix, windows.as_str()), (&windows, unix)] {
+            assert!(checksum_matches(&checksum_v2(applied), checked_out));
+            assert!(checksum_matches(&checksum(applied), checked_out));
+        }
+        let edited = windows.replace("SELECT 1", "SELECT 2");
+        assert!(!checksum_matches(&checksum_v2(unix), &edited));
     }
 
     #[test]

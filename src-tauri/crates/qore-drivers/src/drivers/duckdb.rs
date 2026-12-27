@@ -269,6 +269,9 @@ pub fn duckdb_owned_value_to_qoredb(value: DuckValue) -> Value {
         DuckValue::HugeInt(value) => i64::try_from(value)
             .map(Value::Int)
             .unwrap_or_else(|_| Value::Text(value.to_string())),
+        DuckValue::UHugeInt(value) => i64::try_from(value)
+            .map(Value::Int)
+            .unwrap_or_else(|_| Value::Text(value.to_string())),
         DuckValue::UTinyInt(value) => Value::Int(value as i64),
         DuckValue::USmallInt(value) => Value::Int(value as i64),
         DuckValue::UInt(value) => Value::Int(value as i64),
@@ -280,7 +283,7 @@ pub fn duckdb_owned_value_to_qoredb(value: DuckValue) -> Value {
         DuckValue::Decimal(value) => Value::Text(value.to_string()),
         DuckValue::Timestamp(unit, value) => Value::Text(format_timestamp(unit, value)),
         DuckValue::Text(value) => Value::Text(value),
-        DuckValue::Blob(value) => Value::Bytes(value),
+        DuckValue::Blob(value) | DuckValue::Geometry(value) => Value::Bytes(value),
         DuckValue::Date32(days) => Value::Text(format_date(days)),
         DuckValue::Time64(unit, value) => Value::Text(format_time(unit, value)),
         DuckValue::Interval {
@@ -319,6 +322,8 @@ pub fn duckdb_owned_value_to_qoredb(value: DuckValue) -> Value {
                 .collect(),
         ),
         DuckValue::Union(value) => duckdb_owned_value_to_qoredb(*value),
+        // A type added by a later duckdb-rs: show it rather than lose it.
+        other => Value::Text(format!("{other:?}")),
     }
 }
 
@@ -2745,14 +2750,16 @@ mod tests {
                     INTERVAL '2 months 3 days 4 microseconds' AS interval_value, \
                     [1, NULL, 3] AS list_value, \
                     {'name': 'duck', 'score': 42} AS struct_value, \
-                    MAP {'a': 1, 'b': 2} AS map_value",
+                    MAP {'a': 1, 'b': 2} AS map_value, \
+                    340282366920938463463374607431768211455::UHUGEINT AS uhuge, \
+                    -99999999999999999999999999999999999.990::DECIMAL(38, 3) AS wide_decimal",
                 QueryId::new(),
             )
             .await
             .unwrap();
 
         assert_eq!(result.rows.len(), 1);
-        assert_eq!(result.columns.len(), 11);
+        assert_eq!(result.columns.len(), 13);
         assert_eq!(result.columns[0].data_type.as_str(), "TINYINT");
         assert_eq!(result.columns[1].data_type.as_str(), "UBIGINT");
 
@@ -2767,6 +2774,12 @@ mod tests {
         assert!(matches!(&values[8], Value::Array(value) if value.len() == 3));
         assert!(matches!(&values[9], Value::Json(value) if value["name"] == "duck"));
         assert!(matches!(&values[10], Value::Array(value) if value.len() == 2));
+        assert!(
+            matches!(&values[11], Value::Text(value) if value == "340282366920938463463374607431768211455")
+        );
+        assert!(
+            matches!(&values[12], Value::Text(value) if value == "-99999999999999999999999999999999999.990")
+        );
     }
 
     #[tokio::test]
@@ -3295,8 +3308,12 @@ mod tests {
         let cancelled = tokio::time::timeout(std::time::Duration::from_secs(5), task)
             .await
             .expect("DuckDB cancellation timed out")
-            .unwrap();
-        assert!(cancelled.is_err());
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            cancelled.to_string().contains("INTERRUPT"),
+            "unexpected error: {cancelled}"
+        );
 
         let result = driver
             .execute(session, "SELECT 1", QueryId::new())

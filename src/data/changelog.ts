@@ -89,6 +89,12 @@ export const CHANGELOG: ChangelogEntry[] = [
           'Brings the end of month and end of year date modifiers and a security fix. The rows that a PRAGMA returns are now shown.',
         type: 'improvement',
       },
+      {
+        title: 'DuckDB errors no longer break the connection on Windows',
+        description:
+          'After a cancelled query, the next one failed, and some errors could close the application. The Windows build of DuckDB was compiled without support for its own exceptions. DuckDB is now 1.5.5 on every system.',
+        type: 'fix',
+      },
     ],
   },
   {

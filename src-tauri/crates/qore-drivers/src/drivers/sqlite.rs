@@ -2208,6 +2208,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pragma_results_are_returned() {
+        let driver = SqliteDriver::new();
+        let config: ConnectionConfig = serde_json::from_value(serde_json::json!({
+            "driver": "sqlite", "host": ":memory:", "port": 0,
+            "username": "", "password": "", "database": null,
+            "ssl": false, "environment": "development", "read_only": false,
+        }))
+        .unwrap();
+        let session = driver.connect(&config).await.unwrap();
+        let run = |sql: &'static str| driver.execute(session, sql, QueryId::new());
+
+        run("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
+            .await
+            .unwrap();
+        let columns = run("PRAGMA table_info(t)").await.unwrap();
+        assert_eq!(columns.rows.len(), 2);
+        assert!(
+            run("PRAGMA foreign_keys = ON")
+                .await
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+        let state = run("PRAGMA foreign_keys").await.unwrap();
+        assert!(matches!(state.rows[0].values[0], Value::Int(1)));
+
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
+        driver
+            .execute_stream(session, "PRAGMA table_info(t)", QueryId::new(), sender)
+            .await
+            .unwrap();
+        assert!(matches!(
+            receiver.recv().await,
+            Some(StreamEvent::Columns(_))
+        ));
+        driver.disconnect(session).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn test_memory_database() {
         let driver = SqliteDriver::new();
 

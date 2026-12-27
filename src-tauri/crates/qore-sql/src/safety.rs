@@ -248,6 +248,15 @@ fn returns_rows_uncached(driver_id: &str, trimmed: &str) -> Result<bool, String>
         return Ok(matches!(classify(trimmed), ClickHouseQueryClass::Read));
     }
 
+    // The parser rejects names in parentheses, as in `PRAGMA table_info(users)`.
+    if driver_id.eq_ignore_ascii_case("sqlite")
+        && strip_leading_sql_noise(trimmed)
+            .get(..6)
+            .is_some_and(|keyword| keyword.eq_ignore_ascii_case("pragma"))
+    {
+        return Ok(true);
+    }
+
     let dialect = dialect_for_driver(driver_id);
     let statements = Parser::parse_sql(&*dialect, trimmed).map_err(|err| err.to_string())?;
 
@@ -1180,6 +1189,11 @@ mod tests {
             Ok(true)
         );
         assert_eq!(returns_rows("motherduck", "PRAGMA database_size"), Ok(true));
+        assert_eq!(
+            returns_rows("sqlite", "-- columns\nPRAGMA table_info(t)"),
+            Ok(true)
+        );
+        assert_eq!(returns_rows("mysql", "CALL refresh()"), Ok(false));
         assert_eq!(
             returns_rows("motherduck", "INSERT INTO t VALUES (1); SELECT * FROM t"),
             Ok(true)

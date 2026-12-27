@@ -58,3 +58,62 @@ describe('row updates with masked values', () => {
     ).toEqual({ id: 2, city: null });
   });
 });
+
+describe('row values that a JavaScript number or string cannot hold', () => {
+  const column = (name: string, data_type: string) => ({
+    name,
+    data_type,
+    nullable: true,
+    is_primary_key: false,
+  });
+  const schema = {
+    columns: [
+      column('big', 'bigint'),
+      column('amount', 'numeric'),
+      column('wait', 'interval'),
+      column('doc', 'jsonb'),
+      column('tags', 'ARRAY'),
+    ],
+    indexes: [],
+    foreign_keys: [],
+  } as unknown as TableSchema;
+  const initialData = {
+    big: { $qoreInt: '9007199254740993' },
+    amount: '1234567890.12345678901',
+    wait: '1 day',
+    doc: { a: [1] },
+    tags: ['x', null],
+  };
+
+  it('shows them as text and leaves them out while they are unchanged', () => {
+    const state = buildInitialRowModalState({ schema, initialData, mode: 'update' });
+    expect(state.formData).toEqual({
+      big: '9007199254740993',
+      amount: '1234567890.12345678901',
+      wait: '1 day',
+      doc: '{"a":[1]}',
+      tags: '["x",null]',
+    });
+    expect(buildRowUpdateData({ columns: schema.columns, initialData, ...state })).toEqual({});
+  });
+
+  it('sends what was typed, neither rounded nor turned into a NULL', () => {
+    const state = buildInitialRowModalState({ schema, initialData, mode: 'update' });
+    Object.assign(state.formData, {
+      big: '9007199254740995',
+      amount: '0.12345678901234567890',
+      wait: '2 days',
+      doc: '{"a":[2]}',
+    });
+    expect(buildRowUpdateData({ columns: schema.columns, initialData, ...state })).toEqual({
+      big: { $qoreInt: '9007199254740995' },
+      amount: '0.12345678901234567890',
+      wait: '2 days',
+      doc: { a: [2] },
+    });
+    state.formData.amount = '12,5';
+    expect(buildRowUpdateData({ columns: schema.columns, initialData, ...state }).amount).toBe(
+      '12,5'
+    );
+  });
+});

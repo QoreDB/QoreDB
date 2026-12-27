@@ -30,8 +30,8 @@ export function parseInputValue(raw: string, dataType?: string): Value {
     if (Number.isNaN(numericValue)) return raw;
     if (isExactNumericType(normalizedType) && !survivesDouble(trimmed)) {
       // A whole number travels in its envelope and comes back typed, so the
-      // engine binds an integer. A decimal has no such envelope yet: it leaves
-      // as text and the engine refuses it, which beats writing it rounded.
+      // engine binds an integer. A decimal has no such envelope: it leaves as
+      // text, which the column converts or refuses, but never rounds.
       return isIntegerType(normalizedType) ? toExactValue(trimmed) : trimmed;
     }
     return numericValue;
@@ -49,16 +49,18 @@ export function parseInputValue(raw: string, dataType?: string): Value {
   return raw;
 }
 
+/** The text an input shows for a value, which `parseInputValue` reads back. */
+export function editableText(value: NonNullable<Value>): string {
+  if (isExactInt(value)) return exactIntText(value);
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
 export function useValueParsing(): UseValueParsingReturn {
-  const getEditableValue = useCallback((value: Value): string => {
-    if (value === null) return 'NULL';
-    if (typeof value === 'boolean') return value ? 'true' : 'false';
-    if (typeof value === 'number') return String(value);
-    if (typeof value === 'string') return value;
-    if (isExactInt(value)) return exactIntText(value);
-    if (typeof value === 'object') return JSON.stringify(value);
-    return String(value);
-  }, []);
+  const getEditableValue = useCallback(
+    (value: Value): string => (value === null ? 'NULL' : editableText(value)),
+    []
+  );
 
   const valuesEqual = useCallback((a: Value, b: Value): boolean => {
     if (a === b) return true;

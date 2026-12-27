@@ -29,6 +29,8 @@ ignore = [
   { id = "RUSTSEC-2026-0546", reason = "zip < 9 via xlsxwriter (reads one theme entry with by_name(), never extract())" },
   { id = "RUSTSEC-2026-0547", reason = "zip < 9 via duckdb build/xlsxwriter, no legacy Shrink/Reduce/Implode untrusted archives" },
   { id = "RUSTSEC-2026-0548", reason = "zip < 9 via updater/duckdb build/xlsxwriter, never uses ZipStreamReader" },
+  # zbus D-Bus denial of service: fix in 6.9, but tauri-plugin-opener (latest) requires ^5.9. See .cargo/audit.toml.
+  { id = "RUSTSEC-2026-0724", reason = "zbus via tauri-plugin-opener, no 5.x fix, local DoS limited to showing a file in the file manager" },
 ]
 
 [licenses]

@@ -326,16 +326,7 @@ pub(super) fn references_clause(
     table: &TableDefinition,
     dialect: DdlDialect,
 ) -> String {
-    let namespace = Namespace {
-        database: key
-            .ref_database
-            .clone()
-            .unwrap_or_else(|| table.namespace.database.clone()),
-        schema: key
-            .ref_schema
-            .clone()
-            .or_else(|| table.namespace.schema.clone()),
-    };
+    let namespace = key.target_namespace(table);
     let mut sql = format!("REFERENCES {}", dialect.qualify(&namespace, &key.ref_table));
     if !key.ref_columns.is_empty() {
         sql.push_str(&format!(" ({})", dialect.quote_list(&key.ref_columns)));

@@ -13,16 +13,32 @@ mod create;
 mod dialect;
 mod diff;
 mod from_schema;
+mod order;
 
 use std::collections::BTreeMap;
 
-use qore_core::types::{CheckConstraint, GeneratedColumn, Namespace, SchemaGap};
+use qore_core::types::{CheckConstraint, GeneratedColumn, Namespace, SchemaGap, SchemaGapKind};
 use serde::{Deserialize, Serialize};
 
 pub use alter::alter_table;
 pub use create::{create_table, drop_table};
 pub use dialect::DdlDialect;
 pub use diff::{AlterOp, ColumnDifferences, Renames, diff_tables};
+pub use order::{TableId, create_tables, crossing_keys, referenced_first};
+
+/// Names what a table has that its definition does not say.
+pub fn describe_gap(gap: &SchemaGap) -> String {
+    let kind = match gap.kind {
+        SchemaGapKind::Trigger => "TRIGGER",
+        SchemaGapKind::RowSecurity => "ROW LEVEL SECURITY",
+        SchemaGapKind::Partitioning => "PARTITION BY",
+        SchemaGapKind::Inheritance => "INHERITS",
+        SchemaGapKind::Constraint | SchemaGapKind::ConstraintOption => "CONSTRAINT",
+        SchemaGapKind::StorageOption => "WITH",
+        SchemaGapKind::Unavailable => "",
+    };
+    format!("{kind} {}", gap.name).trim().to_string()
+}
 
 fn is_false(value: &bool) -> bool {
     !value
@@ -149,7 +165,19 @@ pub struct ForeignKeyDef {
 }
 
 impl ForeignKeyDef {
-    pub(crate) fn label(&self) -> String {
+    /// Where the referenced table is, the key being one of `table`.
+    pub fn target_namespace(&self, table: &TableDefinition) -> Namespace {
+        let own = &table.namespace;
+        Namespace {
+            database: self
+                .ref_database
+                .clone()
+                .unwrap_or_else(|| own.database.clone()),
+            schema: self.ref_schema.clone().or_else(|| own.schema.clone()),
+        }
+    }
+
+    pub fn label(&self) -> String {
         self.name.clone().unwrap_or_else(|| self.columns.join(", "))
     }
 }

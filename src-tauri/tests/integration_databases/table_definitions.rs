@@ -4,6 +4,7 @@
 //! what the generator writes is run by the engine, and described again.
 
 use super::*;
+use qore_drivers::schema_export::generate_tables_ddl;
 use qore_sql::ddl::{
     DdlDialect, DdlScript, Renames, TableDefinition, alter_table, create_table, diff_tables,
 };
@@ -77,6 +78,33 @@ impl Place {
         let copy = self.read(table).await;
         assert_eq!(self.differences(&original, &copy), Vec::<String>::new());
         assert_eq!(copy.key_columns(), original.key_columns());
+    }
+
+    /// Exports tables, given in an order that cannot create them, and runs the
+    /// script once they are gone.
+    async fn survive_an_export(&self, tables: &[&str], drops: &[String]) {
+        let (mut described, mut originals) = (Vec::new(), Vec::new());
+        for table in tables {
+            let schema = self
+                .driver
+                .describe_table(self.session, &self.namespace, table)
+                .await
+                .unwrap();
+            described.push((table.to_string(), schema));
+            originals.push(self.read(table).await);
+        }
+        let script =
+            generate_tables_ddl(&described, &self.namespace, self.driver.driver_id()).unwrap();
+        for sql in drops {
+            self.run(sql).await;
+        }
+        for sql in script.split(";\n").filter(|sql| !sql.trim().is_empty()) {
+            self.run(sql).await;
+        }
+        for original in &originals {
+            let copy = self.read(&original.table_name).await;
+            assert_eq!(self.differences(original, &copy), Vec::<String>::new());
+        }
     }
 
     /// Turns the table into what `changes` make of it by hand, using nothing
@@ -169,6 +197,11 @@ async fn postgres_tables_survive_their_definition() -> EngineResult<()> {
         "COMMENT ON COLUMN t.price IS 'other'",
     ];
     place.follows("t", &changes, true).await;
+    place
+        .run("ALTER TABLE parent ADD COLUMN t bigint CONSTRAINT back REFERENCES t (id)")
+        .await;
+    let drops = ["DROP TABLE t, parent CASCADE".to_string()];
+    place.survive_an_export(&["t", "parent"], &drops).await;
     place
         .run(&format!("DROP SCHEMA \"{schema}\" CASCADE"))
         .await;
@@ -288,6 +321,8 @@ async fn mysql_tables_survive(place: &Place) {
     ];
     let changes: Vec<&str> = changes.iter().map(String::as_str).collect();
     place.follows(&t, &changes, true).await;
+    let drops = [&t, &parent].map(|table| format!("DROP TABLE {table}"));
+    place.survive_an_export(&[&t, &parent], &drops).await;
     place.run(&format!("DROP TABLE {t}")).await;
     place.run(&format!("DROP TABLE {parent}")).await;
 }

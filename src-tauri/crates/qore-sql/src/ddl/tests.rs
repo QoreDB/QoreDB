@@ -821,3 +821,12 @@ fn a_definition_groups_the_columns_of_a_key() {
         definition
     );
 }
+
+#[test]
+fn a_duckdb_schema_is_listed_as_a_database() {
+    let namespace = Namespace::new("app");
+    assert_eq!(
+        DdlDialect::DuckDb.qualify(&namespace, "orders"),
+        r#""app"."orders""#
+    );
+}

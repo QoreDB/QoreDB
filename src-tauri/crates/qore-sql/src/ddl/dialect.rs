@@ -68,19 +68,27 @@ impl DdlDialect {
             .join(", ")
     }
 
-    pub fn qualify(self, namespace: &Namespace, name: &str) -> String {
+    /// What a table name is relative to: a schema, or a database where there
+    /// are none.
+    pub fn container(self, namespace: &Namespace) -> Option<&str> {
         let container = match self {
             Self::Sqlite => None,
             _ if self.is_mysql() || self == Self::ClickHouse => Some(namespace.database.as_str()),
+            // Its schemas are listed as databases.
+            Self::DuckDb => namespace.schema.as_deref().or(Some(&namespace.database)),
             _ => namespace.schema.as_deref(),
         };
-        match container.filter(|container| !container.is_empty()) {
+        container.filter(|container| !container.is_empty())
+    }
+
+    pub fn qualify(self, namespace: &Namespace, name: &str) -> String {
+        match self.container(namespace) {
             Some(container) => format!("{}.{}", self.quote(container), self.quote(name)),
             None => self.quote(name),
         }
     }
 
-    pub(crate) fn is_mysql(self) -> bool {
+    pub fn is_mysql(self) -> bool {
         matches!(self, Self::MySql | Self::MariaDb | Self::SingleStore)
     }
 

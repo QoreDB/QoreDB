@@ -130,15 +130,25 @@ pub(super) async fn describe_table(
                         None
                     }
                 };
+                let nullable = is_nullable == "YES";
                 let default_value = default
                     .filter(|_| generated.is_none())
-                    .and_then(|value| default_expression(&value, &data_type, &extra, is_mariadb));
+                    .and_then(|value| default_expression(&value, &data_type, &extra, is_mariadb))
+                    .or_else(|| {
+                        let updates = on_update(&extra)?;
+                        if !nullable {
+                            // There is no default to write it after.
+                            gap(SchemaGapKind::Unavailable, &name);
+                            return None;
+                        }
+                        Some(format!("NULL{updates}"))
+                    });
                 TableColumn {
                     is_primary_key: column_key == "PRI",
                     is_auto_increment: extra.contains("auto_increment"),
                     name,
                     data_type,
-                    nullable: is_nullable == "YES",
+                    nullable,
                     default_value,
                     generated,
                     comment: comment.filter(|comment| !comment.is_empty()),
@@ -528,11 +538,13 @@ fn default_expression(
     } else {
         format!("'{}'", value.replace('\'', "''"))
     };
-    if let Some((_, update)) = extra.split_once("on update ") {
-        text.push_str(" ON UPDATE ");
-        text.push_str(&update.trim().to_ascii_uppercase());
-    }
+    text.extend(on_update(extra));
     Some(text)
+}
+
+fn on_update(extra: &str) -> Option<String> {
+    let (_, update) = extra.split_once("on update ")?;
+    Some(format!(" ON UPDATE {}", update.trim().to_ascii_uppercase()))
 }
 
 fn is_numeric(data_type: &str) -> bool {

@@ -121,7 +121,7 @@ impl Writer<'_> {
             AlterOp::AlterColumn { before, after } => self.alter_column(op, before, after),
             AlterOp::SetTableComment { before, comment } => {
                 if dialect.has_inline_comments() {
-                    self.alter(format!("COMMENT={}", quote_text(comment)));
+                    self.alter(format!("COMMENT={}", dialect.comment_literal(comment)));
                 } else if dialect.has_comment_statements() {
                     let statement =
                         comment_statement(self.table, None, Some(before), comment, dialect);
@@ -504,7 +504,7 @@ impl Writer<'_> {
                 clause.push_str(" COLLATE \"default\"");
             }
             if changes_base {
-                clause.push_str(&format!(" USING {name}::{data_type}"));
+                clause.push_str(&format!(" USING {name}::{}", lossless_cast(&data_type)));
             }
             self.alter(clause);
         }
@@ -565,5 +565,24 @@ fn label(op: &AlterOp) -> String {
         AlterOp::AlterColumn { after, .. } => after.name.clone(),
         AlterOp::RenameColumn { to, .. } | AlterOp::RenameTable { to, .. } => to.clone(),
         AlterOp::SetTableComment { .. } => "COMMENT".to_string(),
+    }
+}
+
+/// The type to convert a value to before it is assigned to `data_type`: a cast
+/// to `varchar(5)` truncates in silence, where an assignment is refused.
+fn lossless_cast(data_type: &str) -> String {
+    let name = data_type.split('(').next().unwrap_or_default();
+    let array = if data_type.ends_with("[]") { "[]" } else { "" };
+    match name
+        .trim_end_matches("[]")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "varchar" | "character varying" | "char" | "character" | "bpchar" => {
+            format!("varchar{array}")
+        }
+        "bit" | "varbit" | "bit varying" => format!("varbit{array}"),
+        _ => data_type.to_string(),
     }
 }

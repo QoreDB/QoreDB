@@ -32,7 +32,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       {
         title: 'Dates, enums, arrays and NULL can be edited on PostgreSQL',
         description:
-          'Every column that is not text refused some edits, NULL included. They are now accepted, and infinite dates, ranges, intervals, composite and enum arrays show as PostgreSQL prints them.',
+          'Every column that is not text refused some edits, NULL included. They are now accepted, and infinite dates, ranges, intervals, composite and enum arrays show as PostgreSQL prints them. Binary values are read back from the base64 they are shown and exported in.',
         type: 'fix',
       },
       {
@@ -56,7 +56,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       {
         title: 'Table dialogs write DDL that runs',
         description:
-          'Changing several properties of a MySQL column no longer undoes some of them, SQL Server types keep their length, and altering a table works on Supabase, Neon, TimescaleDB and MotherDuck.',
+          'Changing several properties of a MySQL column no longer undoes some of them, SQL Server types keep their length, and altering a table works on Supabase, Neon, TimescaleDB and MotherDuck. Shortening a PostgreSQL text column is refused when a value does not fit, instead of cutting it.',
         type: 'fix',
       },
       {

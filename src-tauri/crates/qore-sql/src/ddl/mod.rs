@@ -249,6 +249,19 @@ impl DdlScript {
     }
 }
 
+impl DdlDialect {
+    /// ClickHouse alone reads escapes in a plain literal: the MySQL family is
+    /// opened with `NO_BACKSLASH_ESCAPES`.
+    pub(crate) fn comment_literal(self, text: &str) -> String {
+        let quoted = quote_text(text);
+        if self == DdlDialect::ClickHouse {
+            quoted.replace('\\', "\\\\")
+        } else {
+            quoted
+        }
+    }
+}
+
 pub(crate) fn quote_text(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }

@@ -81,7 +81,10 @@ pub fn create_table(table: &TableDefinition, dialect: DdlDialect) -> DdlScript {
         && dialect.has_inline_comments()
     {
         let equals = if dialect.is_mysql() { "=" } else { " " };
-        statement.push_str(&format!(" COMMENT{equals}{}", quote_text(comment)));
+        statement.push_str(&format!(
+            " COMMENT{equals}{}",
+            dialect.comment_literal(comment)
+        ));
     }
     statement.push(';');
     script.push(statement);
@@ -238,7 +241,7 @@ pub(super) fn column_clause(
     if let Some(comment) = column.comment_text()
         && dialect.has_inline_comments()
     {
-        word(&format!("COMMENT {}", quote_text(comment)));
+        word(&format!("COMMENT {}", dialect.comment_literal(comment)));
     }
     sql
 }
@@ -491,7 +494,7 @@ pub(super) fn comment_statement(
     };
     let value = match comment {
         "" => "NULL".to_string(),
-        comment => quote_text(comment),
+        comment => dialect.comment_literal(comment),
     };
     format!("COMMENT ON {target} IS {value};")
 }

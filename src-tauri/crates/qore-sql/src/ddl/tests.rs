@@ -443,6 +443,47 @@ fn a_renamed_column_keeps_what_covers_it() {
 }
 
 #[test]
+fn a_name_freed_by_a_rename_can_be_used_again() {
+    let rename = |from: &str, to: &str| Renames {
+        columns: vec![(from.into(), to.into())],
+    };
+    let kinds = |before: &[&str], after: &[&str], renames: &Renames| {
+        let of = |names: &[&str]| table(names.iter().map(|name| column(name)).collect());
+        diff_tables(&of(before), &of(after), DdlDialect::Postgres, renames)
+    };
+    let reused = kinds(&["a"], &["b", "a"], &rename("a", "b"));
+    assert!(matches!(
+        &reused[..],
+        [AlterOp::RenameColumn { to, .. }, AlterOp::AddColumn { column }]
+            if to == "b" && column.name == "a"
+    ));
+    let taken = kinds(&["a", "b"], &["b"], &rename("a", "b"));
+    assert!(matches!(
+        &taken[..],
+        [AlterOp::DropColumn { column }, AlterOp::RenameColumn { from, .. }]
+            if column.name == "b" && from == "a"
+    ));
+}
+
+#[test]
+fn a_shorter_type_never_truncates() {
+    let using = |data_type: &str| {
+        let before = table(vec![typed("m", "text")]);
+        let after = table(vec![typed("m", data_type)]);
+        let script = alter(&before, &after, DdlDialect::Postgres);
+        script.statements[0]
+            .split_once(" USING ")
+            .map(|(_, cast)| cast.to_string())
+            .unwrap()
+    };
+    assert_eq!(using("character varying(5)"), r#""m"::varchar;"#);
+    assert_eq!(using("char(5)"), r#""m"::varchar;"#);
+    assert_eq!(using("varchar(5)[]"), r#""m"::varchar[];"#);
+    assert_eq!(using("bit(5)"), r#""m"::varbit;"#);
+    assert_eq!(using("numeric(5, 1)"), r#""m"::numeric(5, 1);"#);
+}
+
+#[test]
 fn a_renamed_key_column_keeps_its_rank() {
     let mut before = table(vec![key("a"), key("b")]);
     before.primary_key = vec!["b".into(), "a".into()];

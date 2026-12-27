@@ -135,6 +135,43 @@ impl Place {
     }
 }
 
+/// Shortens a column that holds more than fits, then one that does not.
+async fn a_shorter_type_never_truncates(place: &Place) {
+    place
+        .run("CREATE TABLE long (v text, c text, b text)")
+        .await;
+    place
+        .run("INSERT INTO long VALUES ('abcdef', 'abcdef', '10101')")
+        .await;
+    let before = place.read("long").await;
+    let shortened = |name: &str, data_type: &str| {
+        let mut after = before.clone();
+        for column in after
+            .columns
+            .iter_mut()
+            .filter(|column| column.name == name)
+        {
+            column.data_type = data_type.to_string();
+        }
+        let ops = diff_tables(&before, &after, place.dialect, &Renames::default());
+        alter_table(&after, &ops, place.dialect).statements
+    };
+    for (column, too_short, fits) in [
+        ("v", "varchar(3)", "varchar(6)"),
+        ("c", "char(3)", "char(6)"),
+        ("b", "bit(3)", "bit(5)"),
+    ] {
+        let sql = &shortened(column, too_short)[0];
+        let namespace = Some(place.namespace.clone());
+        let refused = place
+            .driver
+            .execute_in_namespace(place.session, namespace, sql, QueryId::new())
+            .await;
+        assert!(refused.is_err(), "{:?}: {sql}", place.dialect);
+        place.run(&shortened(column, fits)[0]).await;
+    }
+}
+
 const POSTGRES: &[&str] = &[
     "CREATE TABLE parent (a int, b varchar(20), PRIMARY KEY (b, a))",
     r#"CREATE TABLE t (
@@ -197,6 +234,7 @@ async fn postgres_tables_survive_their_definition() -> EngineResult<()> {
         "COMMENT ON COLUMN t.price IS 'other'",
     ];
     place.follows("t", &changes, true).await;
+    a_shorter_type_never_truncates(&place).await;
     place
         .run("ALTER TABLE parent ADD COLUMN t bigint CONSTRAINT back REFERENCES t (id)")
         .await;
@@ -290,7 +328,7 @@ async fn mysql_tables_survive(place: &Place) {
             price decimal(10,2) DEFAULT 1.5 CHECK (price > 0),
             g int GENERATED ALWAYS AS (price * 2) STORED, v int AS (price + 1) VIRTUAL,
             at timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            dt datetime(3) DEFAULT CURRENT_TIMESTAMP(3), day date DEFAULT '2024-01-02',
+            seen datetime ON UPDATE CURRENT_TIMESTAMP, dt datetime(3) DEFAULT CURRENT_TIMESTAMP(3), day date DEFAULT '2024-01-02',
             e enum('x','it''s') DEFAULT 'x' COMMENT 'l''e', bits bit(3) DEFAULT b'101', txt text,
             made varchar(40) DEFAULT (concat('a', 'b')), num int DEFAULT (1 + 2),
             other varchar(4) CHARACTER SET latin1, flag tinyint(1) NOT NULL DEFAULT 0,
@@ -315,6 +353,9 @@ async fn mysql_tables_survive(place: &Place) {
         format!("ALTER TABLE {t} DROP COLUMN g, ADD COLUMN g int AS (price * 3) VIRTUAL"),
         format!("ALTER TABLE {t} MODIFY COLUMN a bigint NOT NULL DEFAULT 7 COMMENT 'seven'"),
         format!("ALTER TABLE {t} MODIFY COLUMN at timestamp NULL DEFAULT CURRENT_TIMESTAMP"),
+        format!(
+            "ALTER TABLE {t} MODIFY COLUMN seen datetime COMMENT 'last' ON UPDATE CURRENT_TIMESTAMP"
+        ),
         format!("ALTER TABLE {t} ALTER COLUMN day SET DEFAULT '2025-01-02', COMMENT = ''"),
         format!("ALTER TABLE {t} DROP INDEX uniq, ADD UNIQUE KEY uniq (price, a)"),
         format!("ALTER TABLE {t} DROP COLUMN other, ADD COLUMN another json NOT NULL"),

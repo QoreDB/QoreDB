@@ -163,7 +163,10 @@ pub fn diff_tables(
     let mut replaced: HashSet<String> = HashSet::new();
 
     for column in &before.columns {
-        if find(after, &column.name).is_none() && !new_names.contains_key(column.name.as_str()) {
+        let name = column.name.as_str();
+        // A name that a rename gives to another column does not keep this one.
+        let is_kept = find(after, name).is_some() && !old_names.contains_key(name);
+        if !is_kept && !new_names.contains_key(name) {
             dropped.push(AlterOp::DropColumn {
                 column: column.clone(),
             });
@@ -171,7 +174,11 @@ pub fn diff_tables(
     }
     for column in &after.columns {
         let old_name = old_names.get(column.name.as_str()).copied();
-        let Some(previous) = find(before, old_name.unwrap_or(&column.name)) else {
+        // The column that had this name may now have another.
+        let previous = find(before, old_name.unwrap_or(&column.name)).filter(|previous| {
+            old_name.is_some() || !new_names.contains_key(previous.name.as_str())
+        });
+        let Some(previous) = previous else {
             changed.push(AlterOp::AddColumn {
                 column: column.clone(),
             });

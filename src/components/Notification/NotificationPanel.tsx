@@ -12,8 +12,8 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { CHANGELOG, type ChangelogItem } from '@/data/changelog';
-import { markVersionSeen, useUnseenChangelog } from '@/hooks/useWhatsNew';
+import type { ChangelogItem } from '@/data/changelog';
+import { markVersionSeen, useChangelog, useUnseenChangelog } from '@/hooks/useWhatsNew';
 import {
   clearAllNotifications,
   getNotificationsByCategory,
@@ -158,6 +158,7 @@ export function NotificationPanel() {
 function FullChangelogDialog() {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const changelog = useChangelog(open);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -179,7 +180,7 @@ function FullChangelogDialog() {
         </DialogHeader>
         <div className="flex-1 min-h-0 overflow-y-auto -mx-2 px-2">
           <div className="space-y-6 py-2">
-            {CHANGELOG.map(entry => (
+            {changelog?.map(entry => (
               <div key={entry.version}>
                 <div className="flex items-center gap-2 mb-2">
                   <span className="text-sm font-semibold">v{entry.version}</span>

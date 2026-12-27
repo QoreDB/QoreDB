@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useSyncExternalStore } from 'react';
-import { CHANGELOG, type ChangelogEntry } from '@/data/changelog';
+import type { ChangelogEntry } from '@/data/changelog';
 import { isOnboardingCompleted } from '@/lib/onboardingState';
 import { setWhatsNewOpen } from '@/lib/stores/modalStore';
 import { APP_VERSION } from '@/lib/version';
@@ -25,8 +25,19 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-export function getChangelogFor(version: string): ChangelogEntry | null {
-  return CHANGELOG.find(e => e.version === version) ?? null;
+/** Loaded when shown: it grows with every version, and the app starts without it. */
+let changelog: ChangelogEntry[] | null = null;
+
+async function loadChangelog(): Promise<ChangelogEntry[]> {
+  if (!changelog) {
+    changelog = (await import('@/data/changelog')).CHANGELOG;
+    notifyListeners();
+  }
+  return changelog;
+}
+
+function findEntry(entries: ChangelogEntry[] | null, version: string): ChangelogEntry | null {
+  return entries?.find(e => e.version === version) ?? null;
 }
 
 export function markVersionSeen(version: string): void {
@@ -46,18 +57,32 @@ function readLastSeen(): string | null {
   }
 }
 
-export function getUnseenChangelog(): ChangelogEntry | null {
-  if (readLastSeen() === APP_VERSION) return null;
-  return getChangelogFor(APP_VERSION);
-}
-
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
+/** Null until `wanted`, then until it is loaded. */
+export function useChangelog(wanted: boolean): ChangelogEntry[] | null {
+  const entries = useSyncExternalStore(
+    subscribe,
+    () => changelog,
+    () => changelog
+  );
+  useEffect(() => {
+    if (wanted) void loadChangelog();
+  }, [wanted]);
+  return wanted ? entries : null;
+}
+
+/** The entry of the running version, when `wanted` and once it is loaded. */
+export function useCurrentChangelog(wanted: boolean): ChangelogEntry | null {
+  return findEntry(useChangelog(wanted), APP_VERSION);
+}
+
 export function useUnseenChangelog(): ChangelogEntry | null {
-  return useSyncExternalStore(subscribe, getUnseenChangelog, getUnseenChangelog);
+  const isUnseen = () => readLastSeen() !== APP_VERSION;
+  return useCurrentChangelog(useSyncExternalStore(subscribe, isUnseen, isUnseen));
 }
 
 export function useHasUnseenChangelog(): boolean {
@@ -80,10 +105,12 @@ export function useWhatsNew(): void {
       return;
     }
     if (compareVersions(APP_VERSION, lastSeen) <= 0) return;
-    if (!getChangelogFor(APP_VERSION)) {
-      markVersionSeen(APP_VERSION);
-      return;
-    }
+    // Opened before the entry is known, so that no other prompt takes its place.
     setWhatsNewOpen(true);
+    void loadChangelog().then(entries => {
+      if (findEntry(entries, APP_VERSION)) return;
+      markVersionSeen(APP_VERSION);
+      setWhatsNewOpen(false);
+    });
   }, []);
 }

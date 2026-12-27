@@ -13,7 +13,7 @@ import {
   GlobalSearch,
   type SearchResult,
 } from '@/components/Search/GlobalSearch';
-import { getChangelogFor, markVersionSeen, useWhatsNew } from '@/hooks/useWhatsNew';
+import { markVersionSeen, useCurrentChangelog, useWhatsNew } from '@/hooks/useWhatsNew';
 import { shouldShowNewsletterPrompt } from '@/lib/newsletter';
 import { isOnboardingCompleted } from '@/lib/onboardingState';
 import {
@@ -69,6 +69,7 @@ export const AppOverlays = memo(function AppOverlays({
   const editPassword = useModalStore(s => s.editPassword);
 
   useWhatsNew();
+  const whatsNewEntry = useCurrentChangelog(whatsNewOpen);
 
   useEffect(() => {
     if (!isOnboardingCompleted()) return;
@@ -134,11 +135,7 @@ export const AppOverlays = memo(function AppOverlays({
       {showOnboarding && <OnboardingModal onComplete={() => setShowOnboarding(false)} />}
       {whatsNewOpen && !showOnboarding && (
         <Suspense fallback={null}>
-          <WhatsNewModal
-            open={true}
-            entry={getChangelogFor(APP_VERSION)}
-            onClose={handleWhatsNewClose}
-          />
+          <WhatsNewModal open={true} entry={whatsNewEntry} onClose={handleWhatsNewClose} />
         </Suspense>
       )}
       <NewsletterPromptModal

@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use ::duckdb::{
-    AccessMode, Config, Connection, InterruptHandle, Statement,
+    AccessMode, Config, Connection, InterruptHandle, OptionalExt, Statement,
     core::{LogicalTypeHandle, LogicalTypeId},
     params_from_iter,
     types::{TimeUnit, Value as DuckValue},
@@ -38,6 +38,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, SecondsFormat, Utc};
 use tokio::sync::RwLock;
 
+use crate::create_table_sql::{self, IndexItem};
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamEvent, StreamSender};
@@ -47,9 +48,10 @@ use qore_core::types::{
     MaintenanceOperationInfo, MaintenanceOperationType, MaintenanceRequest, MaintenanceResult,
     Namespace, PaginatedQueryResult, PaginationCapability, QueryId, QueryResult, Routine,
     RoutineDefinition, RoutineList, RoutineListOptions, RoutineOperationResult, RoutineType,
-    Row as QRow, RowData, SearchMode, Sequence, SequenceDefinition, SequenceList,
-    SequenceListOptions, SequenceOperationResult, SessionId, SnapshotSupport, SortDirection,
-    TableColumn, TableIndex, TableQueryOptions, TableSchema, TruncateAllResult, Value,
+    Row as QRow, RowData, SchemaGap, SchemaGapKind, SearchMode, Sequence, SequenceDefinition,
+    SequenceList, SequenceListOptions, SequenceOperationResult, SessionId, SnapshotSupport,
+    SortDirection, TableColumn, TableIndex, TableQueryOptions, TableSchema, TruncateAllResult,
+    Value,
 };
 use qore_sql::safety;
 
@@ -267,6 +269,9 @@ pub fn duckdb_owned_value_to_qoredb(value: DuckValue) -> Value {
         DuckValue::HugeInt(value) => i64::try_from(value)
             .map(Value::Int)
             .unwrap_or_else(|_| Value::Text(value.to_string())),
+        DuckValue::UHugeInt(value) => i64::try_from(value)
+            .map(Value::Int)
+            .unwrap_or_else(|_| Value::Text(value.to_string())),
         DuckValue::UTinyInt(value) => Value::Int(value as i64),
         DuckValue::USmallInt(value) => Value::Int(value as i64),
         DuckValue::UInt(value) => Value::Int(value as i64),
@@ -278,7 +283,7 @@ pub fn duckdb_owned_value_to_qoredb(value: DuckValue) -> Value {
         DuckValue::Decimal(value) => Value::Text(value.to_string()),
         DuckValue::Timestamp(unit, value) => Value::Text(format_timestamp(unit, value)),
         DuckValue::Text(value) => Value::Text(value),
-        DuckValue::Blob(value) => Value::Bytes(value),
+        DuckValue::Blob(value) | DuckValue::Geometry(value) => Value::Bytes(value),
         DuckValue::Date32(days) => Value::Text(format_date(days)),
         DuckValue::Time64(unit, value) => Value::Text(format_time(unit, value)),
         DuckValue::Interval {
@@ -317,6 +322,8 @@ pub fn duckdb_owned_value_to_qoredb(value: DuckValue) -> Value {
                 .collect(),
         ),
         DuckValue::Union(value) => duckdb_owned_value_to_qoredb(*value),
+        // A type added by a later duckdb-rs: show it rather than lose it.
+        other => Value::Text(format!("{other:?}")),
     }
 }
 
@@ -1128,12 +1135,33 @@ impl DataEngine for DuckDbDriver {
         let table = table.to_string();
 
         Self::with_conn(&duck_session, move |conn| {
+            // Checks and computed columns are only told apart in the statement.
+            let (source, comment) = conn
+                .query_row(
+                    "SELECT sql, comment::VARCHAR FROM duckdb_tables() \
+                     WHERE schema_name = ?1 AND table_name = ?2",
+                    [&schema_name, &table],
+                    |row| Ok((row.get::<_, Option<String>>(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| EngineError::execution_error(e.to_string()))?
+                .unwrap_or_default();
+            let parsed = source.as_deref().and_then(create_table_sql::parse);
+            let mut gaps = Vec::new();
+            if source.is_some() && parsed.is_none() {
+                gaps.push(SchemaGap {
+                    kind: SchemaGapKind::Unavailable,
+                    name: table.clone(),
+                });
+            }
+            let parsed = parsed.unwrap_or_default();
+
             let mut col_stmt = conn
                 .prepare(
-                    "SELECT column_name, data_type, is_nullable, column_default \
-                     FROM information_schema.columns \
-                     WHERE table_schema = ?1 AND table_name = ?2 \
-                     ORDER BY ordinal_position",
+                    "SELECT column_name, data_type, is_nullable, column_default, comment::VARCHAR \
+                     FROM duckdb_columns() \
+                     WHERE schema_name = ?1 AND table_name = ?2 \
+                     ORDER BY column_index",
                 )
                 .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
@@ -1141,25 +1169,34 @@ impl DataEngine for DuckDbDriver {
                 .query_map([&schema_name, &table], |row| {
                     let name: String = row.get(0)?;
                     let data_type: String = row.get(1)?;
-                    let is_nullable: String = row.get(2)?;
+                    let is_nullable: bool = row.get(2)?;
                     let default_value: Option<String> = row.get(3)?;
-                    Ok((name, data_type, is_nullable, default_value))
+                    let comment: Option<String> = row.get(4)?;
+                    Ok((name, data_type, is_nullable, default_value, comment))
                 })
                 .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
             let mut columns = Vec::new();
             for row in col_rows {
-                let (name, data_type, is_nullable, default_value) =
+                let (name, data_type, nullable, default_value, comment) =
                     row.map_err(|e| EngineError::execution_error(e.to_string()))?;
+                let generated = parsed
+                    .columns
+                    .iter()
+                    .find(|column| column.name == name)
+                    .and_then(|column| column.generated.clone());
+                let default_value = default_value.filter(|_| generated.is_none());
                 columns.push(TableColumn {
                     name,
                     data_type,
-                    nullable: is_nullable == "YES",
+                    nullable,
                     is_auto_increment: default_value
                         .as_deref()
                         .is_some_and(|value| value.to_ascii_lowercase().contains("nextval(")),
                     default_value,
-                    is_primary_key: false,
+                    generated,
+                    comment,
+                    ..Default::default()
                 });
             }
 
@@ -1223,11 +1260,14 @@ impl DataEngine for DuckDbDriver {
                                 referenced_database: None,
                                 constraint_name,
                                 is_virtual: false,
+                                ..Default::default()
                             });
                         }
                     }
                 }
             }
+
+            ForeignKey::number_positions(&mut foreign_keys);
 
             let mut indexes: Vec<TableIndex> = Vec::new();
             if let Ok(mut constraint_stmt) = conn.prepare(
@@ -1251,7 +1291,9 @@ impl DataEngine for DuckDbDriver {
                             columns,
                             is_unique: true,
                             is_primary: row.1 == "PRIMARY KEY",
+                            is_constraint: row.1 == "UNIQUE",
                             index_type: Some("ART".into()),
+                            ..Default::default()
                         });
                     }
                 }
@@ -1270,13 +1312,21 @@ impl DataEngine for DuckDbDriver {
                     for row in idx_rows {
                         if let Ok((name, is_unique, sql)) = row {
                             // duckdb_indexes() doesn't expose the column list directly — parse CREATE INDEX.
-                            let idx_columns = extract_index_columns(sql.as_deref());
+                            let items = sql
+                                .as_deref()
+                                .map(create_table_sql::index_items)
+                                .unwrap_or_default();
+                            let is_plain = items
+                                .iter()
+                                .all(|item| matches!(item, IndexItem::Column(_)));
                             indexes.push(TableIndex {
                                 name,
-                                columns: idx_columns,
+                                columns: items.into_iter().map(IndexItem::into_text).collect(),
                                 is_unique,
                                 is_primary: false,
                                 index_type: Some("ART".into()),
+                                definition: sql.filter(|_| !is_plain),
+                                ..Default::default()
                             });
                         }
                     }
@@ -1303,6 +1353,10 @@ impl DataEngine for DuckDbDriver {
                 foreign_keys,
                 row_count_estimate,
                 indexes,
+                checks: parsed.checks,
+                comment,
+                gaps: Some(gaps),
+                ..Default::default()
             })
         })
         .await
@@ -2446,27 +2500,6 @@ fn format_macro_arguments(parameters: &[String], parameter_types: &[String]) -> 
         .join(", ")
 }
 
-/// Extracts column names from a CREATE INDEX SQL statement.
-fn extract_index_columns(sql: Option<&str>) -> Vec<String> {
-    let Some(sql) = sql else {
-        return Vec::new();
-    };
-
-    // Match the `... ON table (col1, col2, ...)` tail of a CREATE INDEX statement.
-    if let Some(start) = sql.rfind('(') {
-        if let Some(end) = sql.rfind(')') {
-            if start < end {
-                return sql[start + 1..end]
-                    .split(',')
-                    .map(|s| s.trim().trim_matches('"').to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-            }
-        }
-    }
-    Vec::new()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2717,14 +2750,16 @@ mod tests {
                     INTERVAL '2 months 3 days 4 microseconds' AS interval_value, \
                     [1, NULL, 3] AS list_value, \
                     {'name': 'duck', 'score': 42} AS struct_value, \
-                    MAP {'a': 1, 'b': 2} AS map_value",
+                    MAP {'a': 1, 'b': 2} AS map_value, \
+                    340282366920938463463374607431768211455::UHUGEINT AS uhuge, \
+                    -99999999999999999999999999999999999.990::DECIMAL(38, 3) AS wide_decimal",
                 QueryId::new(),
             )
             .await
             .unwrap();
 
         assert_eq!(result.rows.len(), 1);
-        assert_eq!(result.columns.len(), 11);
+        assert_eq!(result.columns.len(), 13);
         assert_eq!(result.columns[0].data_type.as_str(), "TINYINT");
         assert_eq!(result.columns[1].data_type.as_str(), "UBIGINT");
 
@@ -2739,6 +2774,12 @@ mod tests {
         assert!(matches!(&values[8], Value::Array(value) if value.len() == 3));
         assert!(matches!(&values[9], Value::Json(value) if value["name"] == "duck"));
         assert!(matches!(&values[10], Value::Array(value) if value.len() == 2));
+        assert!(
+            matches!(&values[11], Value::Text(value) if value == "340282366920938463463374607431768211455")
+        );
+        assert!(
+            matches!(&values[12], Value::Text(value) if value == "-99999999999999999999999999999999999.990")
+        );
     }
 
     #[tokio::test]
@@ -3121,6 +3162,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn describe_reads_what_the_table_declares() {
+        let driver = DuckDbDriver::new();
+        let session = driver
+            .connect(&test_config(":memory:", false))
+            .await
+            .unwrap();
+        driver
+            .execute(
+                session,
+                "CREATE TABLE p(a INT, b VARCHAR, PRIMARY KEY(b, a)); \
+                 CREATE TABLE t(id INT PRIMARY KEY, x DECIMAL(10,2) DEFAULT 1.5 CHECK (x > 0), \
+                    z VARCHAR, g INT GENERATED ALWAYS AS (id * 2) VIRTUAL, pa INT, pb VARCHAR, \
+                    UNIQUE (x, z), FOREIGN KEY (pb, pa) REFERENCES p(b, a)); \
+                 CREATE INDEX plain ON t(z, \"x\"); \
+                 CREATE INDEX expr ON t(lower(z)); \
+                 COMMENT ON COLUMN t.x IS 'amount'; COMMENT ON TABLE t IS 'things'",
+                QueryId::new(),
+            )
+            .await
+            .unwrap();
+        let schema = driver
+            .describe_table(session, &Namespace::new("main"), "t")
+            .await
+            .unwrap();
+        let column = |name: &str| schema.columns.iter().find(|c| c.name == name).unwrap();
+        assert_eq!(
+            column("g").generated.as_ref().unwrap().expression,
+            "(id * 2)"
+        );
+        assert_eq!(column("g").default_value, None);
+        assert_eq!(column("x").comment.as_deref(), Some("amount"));
+        assert_eq!(schema.comment.as_deref(), Some("things"));
+        assert_eq!(schema.checks[0].expression, "(x > 0)");
+        let keys: Vec<_> = schema
+            .foreign_keys
+            .iter()
+            .map(|key| {
+                (
+                    key.position,
+                    key.column.as_str(),
+                    key.referenced_column.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(keys, [(0, "pb", "b"), (1, "pa", "a")]);
+        let index = |name: &str| schema.indexes.iter().find(|i| i.name == name).unwrap();
+        assert_eq!(index("plain").columns, ["z", "x"]);
+        assert_eq!(index("plain").definition, None);
+        assert!(index("expr").definition.is_some());
+        assert!(index("t_x_z_key").is_constraint);
+        assert_eq!(schema.gaps, Some(Vec::new()));
+    }
+
+    #[tokio::test]
     async fn test_describe_table_and_truncate_all_with_foreign_keys() {
         let driver = DuckDbDriver::new();
         let session = driver
@@ -3213,8 +3308,12 @@ mod tests {
         let cancelled = tokio::time::timeout(std::time::Duration::from_secs(5), task)
             .await
             .expect("DuckDB cancellation timed out")
-            .unwrap();
-        assert!(cancelled.is_err());
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            cancelled.to_string().contains("INTERRUPT"),
+            "unexpected error: {cancelled}"
+        );
 
         let result = driver
             .execute(session, "SELECT 1", QueryId::new())
@@ -3230,18 +3329,5 @@ mod tests {
         assert!(DuckDbDriver::validate_path("/tmp/test.db").is_ok());
         assert!(DuckDbDriver::validate_path("localhost").is_err());
         assert!(DuckDbDriver::validate_path("").is_err());
-    }
-
-    #[test]
-    fn test_extract_index_columns() {
-        assert_eq!(
-            extract_index_columns(Some("CREATE INDEX idx ON t (\"a\", \"b\")")),
-            vec!["a", "b"]
-        );
-        assert_eq!(
-            extract_index_columns(Some("CREATE INDEX idx ON t (col1)")),
-            vec!["col1"]
-        );
-        assert!(extract_index_columns(None).is_empty());
     }
 }

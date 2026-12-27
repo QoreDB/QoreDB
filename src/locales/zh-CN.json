@@ -1146,6 +1146,11 @@
         "rateLimit": "每个会话的速率限制:{{state}}",
         "idle": "空闲 10 分钟的会话将被关闭。",
         "audit": "每次调用都会以来源“mcp”写入审计日志。"
+      },
+      "migrations": {
+        "title": "命令行迁移",
+        "description": "开启“qore migrate apply”可以写入的连接。此设置与 AI 代理无关，代理永远不会获得写入权限。只读连接仍会被拒绝。",
+        "toggle": "允许命令行迁移"
       }
     },
     "localData": {
@@ -1886,7 +1891,7 @@
     "reset": "重置"
   },
   "dbtree": {
-    "emptyNamespaces": "æªæ¾å°æ°æ®åºææ¶æ",
+    "emptyNamespaces": "未找到数据库或架构",
     "schemasHeader": "架构",
     "databasesHeader": "数据库",
     "schema": "架构",
@@ -1907,6 +1912,13 @@
     "keys": "键",
     "open": "打开",
     "refresh": "刷新",
+    "favorite": "收藏",
+    "setFavorite": "设为收藏",
+    "unsetFavorite": "取消收藏",
+    "hide": "隐藏",
+    "unhide": "重新显示",
+    "showHidden": "显示隐藏项（{{count}}）",
+    "allHidden": "所有项目均已隐藏",
     "tools": "数据库工具",
     "noCollections": "没有表",
     "noDocuments": "没有文档",
@@ -1993,7 +2005,9 @@
     "previewPlaceholder": "输入表名和至少一列以查看 SQL 预览。",
     "noColumns": "请至少添加一列。",
     "warningsCount": "{{count}} 个警告",
-    "warningsCount_other": "{{count}} 个警告"
+    "warningsCount_other": "{{count}} 个警告",
+    "indexDefinition": "定义",
+    "generatedAs": "计算列：{{expression}}"
   },
   "dropTable": {
     "title": "删除表",
@@ -3366,6 +3380,12 @@
     "statusFailed": "失败",
     "partiallyApplied": "迁移部分应用",
     "partiallyAppliedWarning": "此驱动会隐式提交 DDL，因此已执行的语句无法撤销。强制执行前请检查架构。",
+    "targetSchema": "目标架构",
+    "selectSchema": "选择架构",
+    "outOfOrder": "迁移顺序不符",
+    "outOfOrderConfirm": "“{{name}}”不是版本顺序中的下一个迁移。",
+    "outOfOrderWarning": "迁移按版本顺序测试。现在执行可能使此数据库的架构与其他数据库不同。",
+    "orphans_other": "{{count}} 个迁移已记录在此数据库中，但找不到对应文件：",
     "blastRadius": {
       "title": "影响范围与预检",
       "analyzing": "正在分析影响…",
@@ -3404,7 +3424,12 @@
         "replay_set": "回放集",
         "instant_api": "Instant API"
       }
-    }
+    },
+    "checkLabel": "CHECK",
+    "commentLabel": "注释",
+    "expressionLabel": "表达式",
+    "notCompared": "未比较，因为 QoreDB 不读取其定义：",
+    "legacyBaseline": "此基线来自旧版 QoreDB：无法检测长度、CHECK 和注释的变更。请重新捕获以进行完整比较。"
   },
   "snapshots": {
     "title": "快照",
@@ -3778,7 +3803,6 @@
   },
   "ddlWarnings": {
     "indexes": {
-      "unsupported": "此驱动程序不支持索引：{{name}}",
       "uniqueDowngraded": "此驱动程序中 UNIQUE 索引已降级为普通索引：{{name}}",
       "methodIgnored": "此驱动程序忽略索引方法 \"{{method}}\"：{{name}}",
       "partialUnsupported": "此驱动程序不支持部分索引 WHERE 子句：{{name}}"
@@ -3800,22 +3824,29 @@
       "checkInPlaceUnsupported": "SQLite 无法就地 ADD/DROP CHECK — 需要重建表。"
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB 对就地外键更改的支持有限 — 操作可能失败。"
-    },
-    "sqlserver": {
-      "defaultsManual": "SQL Server 默认值通过命名的 DEFAULT 约束管理 — 需要手动处理。",
-      "commentsManual": "SQL Server 注释使用 sp_addextendedproperty — 不会自动发出。"
-    },
-    "internal": {
-      "columnNotFound": "在表快照中找不到列 \"{{name}}\" — 操作已跳过。"
+      "constraintInPlaceUnsupported": "DuckDB 无法就地添加或删除约束：需要重建表。",
+      "generatedInPlaceUnsupported": "DuckDB 无法向现有表添加计算列：“{{name}}”。"
     },
     "alter": {
       "driverUnsupported": "驱动程序不支持 ALTER TABLE：{{driver}}"
     },
     "pk": {
       "alterUnsupported": "此驱动（{{driver}}）无法通过 ALTER TABLE 更改主键 — 需要重建表。",
-      "dropRequiresName": "无法删除“{{table}}”的主键：约束名称未知。",
-      "uniqueNotDiffed": "不比较列唯一性：内省将其报告为索引。"
+      "dropRequiresName": "无法删除“{{table}}”的主键：约束名称未知。"
+    },
+    "constraint": {
+      "nameUnknown": "此约束名称未知，因此无法删除：{{name}}",
+      "uniqueInPlaceUnsupported": "此驱动无法就地添加或删除 UNIQUE 约束：{{name}}。唯一索引具有相同效果。",
+      "generatedName": "此约束的名称由服务器生成，在每个数据库中都不同：{{name}}"
+    },
+    "column": {
+      "identityUnsupported": "现有列无法变为标识列，也无法取消标识：“{{name}}”。需要重新创建该列。"
+    },
+    "sequence": {
+      "referenced": "“{{name}}”的默认值使用了序列，该序列必须事先存在。"
+    },
+    "schema": {
+      "notWritten": "“{{table}}”还包含以下内容，但脚本中没有：{{objects}}"
     }
   },
   "backup": {

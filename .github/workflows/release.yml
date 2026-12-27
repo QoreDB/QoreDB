@@ -178,6 +178,15 @@ jobs:
             tar czf "qore-tools-$triple.tar.gz" "qore-tools-$triple"
           fi
 
+      # Windows shares the same target-cpu, checked by src-tauri/tests/cpu_baseline.rs,
+      # but its binaries cannot be started under qemu-user.
+      - name: Start the Linux binaries on an emulated CPU without AVX
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y qemu-user xvfb
+          bash scripts/check-cpu-baseline.sh src-tauri/target/release
+
       - name: Upload the headless binaries to the release
         uses: softprops/action-gh-release@v2
         env:

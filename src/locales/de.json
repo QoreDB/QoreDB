@@ -1157,6 +1157,11 @@
         "rateLimit": "Ratenbegrenzung pro Sitzung: {{state}}",
         "idle": "Sitzungen, die 10 Minuten inaktiv sind, werden geschlossen.",
         "audit": "Jeder Aufruf wird mit der Quelle „mcp“ im Audit-Log festgehalten."
+      },
+      "migrations": {
+        "title": "Migrationen über die Befehlszeile",
+        "description": "Schalten Sie die Verbindungen frei, auf die „qore migrate apply“ schreiben darf. Dies ist unabhängig von KI-Agenten, die nie Schreibzugriff erhalten. Schreibgeschützte Verbindungen werden weiterhin abgelehnt.",
+        "toggle": "Migrationen über die Befehlszeile erlauben"
       }
     },
     "localData": {
@@ -1920,6 +1925,13 @@
     "keys": "Schlüssel",
     "open": "Öffnen",
     "refresh": "Aktualisieren",
+    "favorite": "Favorit",
+    "setFavorite": "Als Favorit festlegen",
+    "unsetFavorite": "Aus Favoriten entfernen",
+    "hide": "Ausblenden",
+    "unhide": "Wieder einblenden",
+    "showHidden": "Ausgeblendete anzeigen ({{count}})",
+    "allHidden": "Alles ist ausgeblendet",
     "tools": "Datenbank-Tools",
     "noCollections": "Keine Tabellen",
     "noDocuments": "Keine Dokumente",
@@ -2006,7 +2018,9 @@
     "previewPlaceholder": "Geben Sie einen Tabellennamen und mindestens eine Spalte ein, um die SQL-Vorschau anzuzeigen.",
     "noColumns": "Fügen Sie mindestens eine Spalte hinzu.",
     "warningsCount": "{{count}} Warnung",
-    "warningsCount_other": "{{count}} Warnungen"
+    "warningsCount_other": "{{count}} Warnungen",
+    "indexDefinition": "Definition",
+    "generatedAs": "Berechnet: {{expression}}"
   },
   "dropTable": {
     "title": "Tabelle löschen",
@@ -3380,6 +3394,13 @@
     "statusFailed": "Fehlgeschlagen",
     "partiallyApplied": "Migration teilweise angewendet",
     "partiallyAppliedWarning": "Dieser Treiber committet DDL implizit, daher konnten die bereits ausgeführten Anweisungen nicht rückgängig gemacht werden. Prüfen Sie das Schema, bevor Sie erzwingen.",
+    "targetSchema": "Zielschema",
+    "selectSchema": "Schema auswählen",
+    "outOfOrder": "Migration außerhalb der Reihenfolge",
+    "outOfOrderConfirm": "„{{name}}“ ist nicht die nächste Migration in der Versionsreihenfolge.",
+    "outOfOrderWarning": "Migrationen werden in Versionsreihenfolge getestet. Diese jetzt auszuführen kann zu einem Schema führen, das von den anderen Datenbanken abweicht.",
+    "orphans_one": "{{count}} Migration ist in dieser Datenbank verzeichnet, aber ihre Datei fehlt:",
+    "orphans_other": "{{count}} Migrationen sind in dieser Datenbank verzeichnet, aber ihre Dateien fehlen:",
     "blastRadius": {
       "title": "Auswirkungsradius & Preflight",
       "analyzing": "Auswirkungen werden analysiert…",
@@ -3419,7 +3440,12 @@
         "replay_set": "Replay",
         "instant_api": "Instant API"
       }
-    }
+    },
+    "checkLabel": "CHECK",
+    "commentLabel": "Kommentar",
+    "expressionLabel": "Ausdruck",
+    "notCompared": "Nicht verglichen, da QoreDB ihre Definition nicht liest:",
+    "legacyBaseline": "Diese Baseline stammt aus einer älteren QoreDB-Version: Änderungen an Längen, CHECKs und Kommentaren werden nicht erkannt. Für einen vollständigen Vergleich neu erfassen."
   },
   "snapshots": {
     "title": "Snapshots",
@@ -3794,7 +3820,6 @@
   },
   "ddlWarnings": {
     "indexes": {
-      "unsupported": "Indizes werden von diesem Treiber nicht unterstützt: {{name}}",
       "uniqueDowngraded": "UNIQUE-Index auf einfachen Index zurückgestuft auf diesem Treiber: {{name}}",
       "methodIgnored": "Indexmethode „{{method}}\" auf diesem Treiber ignoriert: {{name}}",
       "partialUnsupported": "WHERE-Klausel für partiellen Index auf diesem Treiber nicht unterstützt: {{name}}"
@@ -3816,22 +3841,29 @@
       "checkInPlaceUnsupported": "SQLite kann CHECK nicht direkt ADD/DROP — Tabelle muss neu erstellt werden."
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB unterstützt In-Place-Änderungen an Fremdschlüsseln nur eingeschränkt — der Vorgang kann fehlschlagen."
-    },
-    "sqlserver": {
-      "defaultsManual": "SQL Server-Standardwerte werden über benannte DEFAULT-Einschränkungen verwaltet — manuelle Behandlung erforderlich.",
-      "commentsManual": "SQL Server-Kommentare verwenden sp_addextendedproperty — nicht automatisch ausgegeben."
-    },
-    "internal": {
-      "columnNotFound": "Spalte „{{name}}\" nicht im Tabellen-Snapshot gefunden — Vorgang übersprungen."
+      "constraintInPlaceUnsupported": "DuckDB kann einen Constraint nicht direkt hinzufügen oder entfernen: Die Tabelle muss neu erstellt werden.",
+      "generatedInPlaceUnsupported": "DuckDB kann einer bestehenden Tabelle keine berechnete Spalte hinzufügen: „{{name}}“."
     },
     "alter": {
       "driverUnsupported": "ALTER TABLE wird vom Treiber nicht unterstützt: {{driver}}"
     },
     "pk": {
       "alterUnsupported": "Dieser Treiber ({{driver}}) kann den Primärschlüssel nicht per ALTER TABLE ändern — die Tabelle muss neu erstellt werden.",
-      "dropRequiresName": "Primärschlüssel von „{{table}}“ kann nicht entfernt werden: Der Constraint-Name ist unbekannt.",
-      "uniqueNotDiffed": "Spalten-Eindeutigkeit wird nicht verglichen: Die Introspektion meldet sie als Index."
+      "dropRequiresName": "Primärschlüssel von „{{table}}“ kann nicht entfernt werden: Der Constraint-Name ist unbekannt."
+    },
+    "constraint": {
+      "nameUnknown": "Dieser Constraint hat keinen bekannten Namen und kann daher nicht entfernt werden: {{name}}",
+      "uniqueInPlaceUnsupported": "Dieser Treiber kann einen UNIQUE-Constraint nicht direkt hinzufügen oder entfernen: {{name}}. Ein eindeutiger Index hat dieselbe Wirkung.",
+      "generatedName": "Der Server hat den Namen dieses Constraints vergeben; er ist in jeder Datenbank anders: {{name}}"
+    },
+    "column": {
+      "identityUnsupported": "Eine bestehende Spalte kann nicht zur Identitätsspalte werden oder diese Eigenschaft verlieren: „{{name}}“. Sie muss neu erstellt werden."
+    },
+    "sequence": {
+      "referenced": "Der Standardwert von „{{name}}“ nutzt eine Sequenz, die bereits existieren muss."
+    },
+    "schema": {
+      "notWritten": "„{{table}}“ hat außerdem Folgendes, das im Skript fehlt: {{objects}}"
     }
   },
   "backup": {

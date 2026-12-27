@@ -2070,6 +2070,7 @@ impl DataEngine for MongoDriver {
                     data_type,
                     nullable: true,
                     default_value: None,
+                    ..Default::default()
                 })
                 .collect();
 
@@ -2122,6 +2123,7 @@ impl DataEngine for MongoDriver {
                     is_unique,
                     is_primary,
                     index_type,
+                    ..Default::default()
                 });
             }
 
@@ -2131,6 +2133,7 @@ impl DataEngine for MongoDriver {
                 foreign_keys: Vec::new(),
                 row_count_estimate: count,
                 indexes,
+                ..Default::default()
             });
         }
 
@@ -2183,6 +2186,7 @@ impl DataEngine for MongoDriver {
                 data_type,
                 nullable: true,
                 default_value: None,
+                ..Default::default()
             })
             .collect();
 
@@ -2232,6 +2236,7 @@ impl DataEngine for MongoDriver {
                 is_unique,
                 is_primary,
                 index_type,
+                ..Default::default()
             });
         }
 
@@ -2241,6 +2246,7 @@ impl DataEngine for MongoDriver {
             foreign_keys: Vec::new(),
             row_count_estimate: count,
             indexes,
+            ..Default::default()
         })
     }
 

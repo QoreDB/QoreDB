@@ -344,7 +344,7 @@ impl DataEngine for MariaDbDriver {
 
         // SHOW CREATE SEQUENCE resolves the name against the current database, so USE it first.
         let use_sql = format!("USE `{}`", namespace.database.replace('`', "``"));
-        sqlx::query(&use_sql)
+        sqlx::query(sqlx::AssertSqlSafe(use_sql.as_str()))
             .execute(pool)
             .await
             .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -354,7 +354,7 @@ impl DataEngine for MariaDbDriver {
             sequence_name.replace('`', "``")
         );
 
-        let row = sqlx::query(&query)
+        let row = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
             .fetch_one(pool)
             .await
             .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -385,7 +385,7 @@ impl DataEngine for MariaDbDriver {
         );
 
         let start = Instant::now();
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .execute(pool)
             .await
             .map_err(|e| EngineError::execution_error(e.to_string()))?;

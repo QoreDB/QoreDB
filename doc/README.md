@@ -102,6 +102,8 @@ that every check passes on the current checkout.
 - [v0.1.40 packaging, matrice et clavier, 2026-10-11](tests/V0_1_40_PACKAGING_MATRIX_UX_2026-10-11.md):
   AppImage et AUR, fidélité de la fédération, moteurs réels supplémentaires,
   conflit Échap et mesures natives ; limites de qualification explicites.
+- [Prototype PostgreSQL local, 2026-12-26](tests/V0_2_0_POSTGRES_PROTOTYPE_2026-12-26.md):
+  binaires redistribuables, cycle de vie, extraction cohérente et masquage, sous Linux seulement.
 
 ## Proposals and ongoing plans
 
@@ -118,7 +120,8 @@ completed spec to `archive/` when delivery is established and update its links.
 | [Local Qore AI](todo/QORE_AI_LOCAL.md) | Local runtime work |
 | [Pagination and rendering](todo/PAGINATION_DATA_RENDERING.md) | Data browsing performance |
 | [Enterprise readiness](todo/ENTERPRISE_READINESS.md) | Enterprise requirements |
-| [v0.1.42 plan](todo/V0_1_42_PLAN.md) | Next update scope and implementation lots |
+| [v0.2.0 plan](todo/V0_2_0_PLAN.md) | Next major update: local database branches, in four releases |
+| [v0.1.42 plan](todo/V0_1_42_PLAN.md) | Scope of the shipped v0.1.42 release |
 
 ## Historical and local material
 

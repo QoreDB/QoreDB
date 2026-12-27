@@ -19,3 +19,11 @@ export async function setConnectionExposed(
 ): Promise<VaultResponse> {
   return invoke('set_connection_exposed', { projectId, connectionId, exposed });
 }
+
+export async function setConnectionCliMigrations(
+  projectId: string,
+  connectionId: string,
+  allowed: boolean
+): Promise<VaultResponse> {
+  return invoke('set_connection_cli_migrations', { projectId, connectionId, allowed });
+}

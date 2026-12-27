@@ -270,19 +270,22 @@ mod tests {
         Arc::new(ActiveBackups::new())
     }
 
+    fn shell(script: &str) -> (PathBuf, Vec<String>) {
+        let (program, flag) = if cfg!(windows) {
+            ("cmd", "/C")
+        } else {
+            ("/bin/sh", "-c")
+        };
+        (PathBuf::from(program), vec![flag.into(), script.into()])
+    }
+
     #[tokio::test]
     async fn nonzero_exit_reported() {
+        let (program, args) = shell("exit 7");
         let sink: Arc<dyn EventSink> = Arc::new(VecSink(Mutex::new(Vec::new())));
-        let outcome = spawn_and_stream(
-            PathBuf::from("/bin/sh"),
-            vec!["-c".into(), "exit 7".into()],
-            Vec::new(),
-            None,
-            sink,
-            new_active(),
-        )
-        .await
-        .unwrap();
+        let outcome = spawn_and_stream(program, args, Vec::new(), None, sink, new_active())
+            .await
+            .unwrap();
 
         assert!(!outcome.success);
         assert_eq!(outcome.exit_code, Some(7));
@@ -306,18 +309,16 @@ mod tests {
 
     #[tokio::test]
     async fn echo_stdout_emits_lines() {
+        let (program, args) = shell(if cfg!(windows) {
+            "echo hello&echo world"
+        } else {
+            "echo hello; echo world"
+        });
         let inner = Arc::new(VecSink(Mutex::new(Vec::new())));
         let sink: Arc<dyn EventSink> = inner.clone();
-        let outcome = spawn_and_stream(
-            PathBuf::from("/bin/sh"),
-            vec!["-c".into(), "printf 'hello\\nworld\\n'".into()],
-            Vec::new(),
-            None,
-            sink,
-            new_active(),
-        )
-        .await
-        .unwrap();
+        let outcome = spawn_and_stream(program, args, Vec::new(), None, sink, new_active())
+            .await
+            .unwrap();
 
         assert!(outcome.success);
         let events = inner.0.lock().unwrap();
@@ -339,17 +340,17 @@ mod tests {
         let active = new_active();
 
         // Long-running command we'll kill mid-flight.
+        // Not through a shell: killing it would leave its child holding the pipes.
+        let (program, args) = if cfg!(windows) {
+            ("ping", &["-n", "30", "127.0.0.1"][..])
+        } else {
+            ("sleep", &["30"][..])
+        };
+        let program = PathBuf::from(program);
+        let args = args.iter().map(|arg| arg.to_string()).collect();
         let active_for_cancel = Arc::clone(&active);
         let job = tokio::spawn(async move {
-            spawn_and_stream(
-                PathBuf::from("/bin/sh"),
-                vec!["-c".into(), "sleep 30".into()],
-                Vec::new(),
-                None,
-                sink,
-                active_for_cancel,
-            )
-            .await
+            spawn_and_stream(program, args, Vec::new(), None, sink, active_for_cancel).await
         });
 
         // Wait for the job to register itself.
@@ -371,7 +372,11 @@ mod tests {
             }
         }
 
-        let outcome = job.await.unwrap().unwrap();
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), job)
+            .await
+            .expect("the job outlived its cancellation")
+            .unwrap()
+            .unwrap();
         assert!(!outcome.success);
     }
 }

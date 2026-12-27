@@ -134,7 +134,7 @@ fn value_to_preview(value: &Value, max_len: usize) -> String {
     };
 
     if s.len() > max_len {
-        format!("{}...", &s[..max_len.saturating_sub(3)])
+        format!("{}...", &s[..s.floor_char_boundary(max_len.saturating_sub(3))])
     } else {
         s
     }
@@ -504,7 +504,9 @@ pub async fn fulltext_search(
 
             table_result
         })
-        .buffer_unordered(max_parallel)
+        // Ordered on purpose: callers list the namespaces that matter most first,
+        // and the total limit below drops whatever comes last.
+        .buffered(max_parallel)
         .collect()
         .await;
 
@@ -641,5 +643,16 @@ fn error_response(error: &str, time_ms: f64) -> FulltextSearchResponse {
             timeout_count: 0,
             error_count: 0,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn previews_cut_multibyte_text_on_a_character_boundary() {
+        let preview = value_to_preview(&Value::Text("é".repeat(80)), 100);
+        assert_eq!(preview, format!("{}...", "é".repeat(48)));
     }
 }

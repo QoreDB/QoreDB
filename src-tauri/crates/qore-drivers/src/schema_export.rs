@@ -1,16 +1,79 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Schema DDL Generator
-//!
-//! Generates CREATE TABLE statements from TableSchema metadata,
-//! using SqlDialect for driver-specific formatting.
+//! Writes the tables of a schema as a script that creates them again.
 
 use qore_core::types::{Namespace, TableSchema};
+use qore_sql::ddl::{
+    DdlDialect, DdlScript, TableDefinition, create_tables, describe_gap, referenced_first,
+};
 use qore_sql::generator::SqlDialect;
 
-/// Generates a complete CREATE TABLE DDL statement from a TableSchema,
-/// followed by CREATE INDEX statements for non-primary indexes.
-pub fn generate_create_table_ddl(
+/// The tables, in an order in which the script can be run: each comes after
+/// those that it references, and the foreign keys of a cycle come last. What
+/// the statements leave out is said in comments. Null when the driver does not
+/// speak SQL.
+pub fn generate_tables_ddl(
+    tables: &[(String, TableSchema)],
+    namespace: &Namespace,
+    driver_id: &str,
+) -> Option<String> {
+    let Some(dialect) = DdlDialect::from_driver_id(driver_id) else {
+        let dialect = SqlDialect::from_driver_id(driver_id)?;
+        let tables = tables
+            .iter()
+            .map(|(name, schema)| generate_create_table_ddl(schema, name, namespace, dialect));
+        return Some(tables.map(|table| table + "\n").collect());
+    };
+
+    let definitions: Vec<TableDefinition> = tables
+        .iter()
+        .map(|(name, schema)| TableDefinition::from_schema(schema, namespace, name))
+        .collect();
+    let ordered = referenced_first(definitions.iter().collect(), dialect);
+    let (created, added) = create_tables(&ordered, dialect);
+
+    let mut output = String::new();
+    for (table, script) in &created {
+        let name = dialect.qualify(&table.namespace, &table.table_name);
+        output.push_str(&format!("-- Table: {}\n", in_comment(&name)));
+        for gap in &table.gaps {
+            let gap = in_comment(&describe_gap(gap));
+            output.push_str(&format!("-- WARNING: not exported: {gap}\n"));
+        }
+        write_script(&mut output, script);
+        output.push('\n');
+    }
+    if !added.is_empty() {
+        output.push_str("-- Foreign keys between tables that reference each other\n");
+        for (_, script) in &added {
+            write_script(&mut output, script);
+        }
+        output.push('\n');
+    }
+    Some(output)
+}
+
+fn write_script(output: &mut String, script: &DdlScript) {
+    for warning in &script.warnings {
+        let mut line = warning.code.to_string();
+        for (name, value) in &warning.params {
+            line.push_str(&format!(" {name}={value}"));
+        }
+        output.push_str(&format!("-- WARNING: {}\n", in_comment(&line)));
+    }
+    for statement in &script.statements {
+        output.push_str(statement);
+        output.push('\n');
+    }
+}
+
+/// A name holding a line break must not end the comment that shows it.
+pub fn in_comment(text: &str) -> String {
+    text.replace(['\r', '\n'], " ")
+}
+
+/// For the warehouses whose DDL is not covered: columns, keys and indexes only.
+fn generate_create_table_ddl(
     schema: &TableSchema,
     table_name: &str,
     namespace: &Namespace,
@@ -19,7 +82,7 @@ pub fn generate_create_table_ddl(
     let mut output = String::new();
     let qualified = dialect.qualified_table(namespace, table_name);
 
-    output.push_str(&format!("-- Table: {}\n", qualified));
+    output.push_str(&format!("-- Table: {}\n", in_comment(&qualified)));
     output.push_str(&format!("CREATE TABLE {} (\n", qualified));
 
     let mut parts: Vec<String> = Vec::new();
@@ -104,133 +167,92 @@ pub fn generate_create_table_ddl(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use qore_core::types::{ForeignKey, TableColumn, TableIndex};
+    use qore_core::types::{ForeignKey, SchemaGap, SchemaGapKind, TableColumn, TableIndex};
 
-    #[test]
-    fn test_basic_create_table() {
+    fn table(name: &str, references: &[&str]) -> (String, TableSchema) {
+        let column = |name: &str| TableColumn {
+            name: name.to_string(),
+            data_type: "integer".to_string(),
+            is_primary_key: name == "id",
+            nullable: name != "id",
+            ..Default::default()
+        };
+        let mut columns = vec![column("id")];
+        columns.extend(references.iter().map(|target| column(target)));
         let schema = TableSchema {
-            columns: vec![
-                TableColumn {
-                    name: "id".to_string(),
-                    data_type: "integer".to_string(),
-                    nullable: false,
-                    default_value: None,
-                    is_primary_key: true,
-                    is_auto_increment: false,
-                },
-                TableColumn {
-                    name: "name".to_string(),
-                    data_type: "varchar(255)".to_string(),
-                    nullable: true,
-                    default_value: None,
-                    is_primary_key: false,
-                    is_auto_increment: false,
-                },
-            ],
+            columns,
             primary_key: Some(vec!["id".to_string()]),
-            foreign_keys: vec![],
-            row_count_estimate: None,
-            indexes: vec![],
+            foreign_keys: references
+                .iter()
+                .map(|target| ForeignKey {
+                    column: target.to_string(),
+                    referenced_table: target.to_string(),
+                    referenced_column: "id".to_string(),
+                    referenced_schema: Some("public".to_string()),
+                    constraint_name: Some(format!("{name}_{target}")),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
         };
+        (name.to_string(), schema)
+    }
 
-        let namespace = Namespace {
-            database: "testdb".to_string(),
-            schema: Some("public".to_string()),
-        };
-
-        let ddl = generate_create_table_ddl(&schema, "users", &namespace, SqlDialect::Postgres);
-
-        assert!(ddl.contains("CREATE TABLE"));
-        assert!(ddl.contains("\"id\" integer NOT NULL"));
-        assert!(ddl.contains("\"name\" varchar(255)"));
-        assert!(ddl.contains("PRIMARY KEY (\"id\")"));
+    fn position(script: &str, part: &str) -> usize {
+        script
+            .find(part)
+            .unwrap_or_else(|| panic!("{part} is not in {script}"))
     }
 
     #[test]
-    fn test_with_fk_and_index() {
-        let schema = TableSchema {
-            columns: vec![
-                TableColumn {
-                    name: "id".to_string(),
-                    data_type: "integer".to_string(),
-                    nullable: false,
-                    default_value: None,
-                    is_primary_key: true,
-                    is_auto_increment: false,
-                },
-                TableColumn {
-                    name: "user_id".to_string(),
-                    data_type: "integer".to_string(),
-                    nullable: false,
-                    default_value: None,
-                    is_primary_key: false,
-                    is_auto_increment: false,
-                },
-            ],
-            primary_key: Some(vec!["id".to_string()]),
-            foreign_keys: vec![ForeignKey {
-                column: "user_id".to_string(),
-                referenced_table: "users".to_string(),
-                referenced_column: "id".to_string(),
-                referenced_schema: Some("public".to_string()),
-                referenced_database: None,
-                constraint_name: Some("fk_user".to_string()),
-                is_virtual: false,
-            }],
-            row_count_estimate: None,
-            indexes: vec![TableIndex {
-                name: "idx_user_id".to_string(),
-                columns: vec!["user_id".to_string()],
-                is_unique: false,
-                is_primary: false,
-                index_type: None,
-            }],
-        };
-
-        let namespace = Namespace {
-            database: "testdb".to_string(),
-            schema: Some("public".to_string()),
-        };
-
-        let ddl = generate_create_table_ddl(&schema, "orders", &namespace, SqlDialect::Postgres);
-
-        assert!(ddl.contains("CONSTRAINT \"fk_user\" FOREIGN KEY"));
-        assert!(ddl.contains("REFERENCES \"public\".\"users\" (\"id\")"));
-        assert!(ddl.contains("CREATE INDEX \"idx_user_id\""));
+    fn a_table_comes_after_those_it_references() {
+        let namespace = Namespace::with_schema("testdb", "public");
+        let tables = [table("a", &["b"]), table("b", &[])];
+        let script = generate_tables_ddl(&tables, &namespace, "postgres").unwrap();
+        assert!(position(&script, "-- Table: \"public\".\"b\"") < position(&script, "\"a\""));
+        assert!(!script.contains("ALTER TABLE"));
     }
 
     #[test]
-    fn test_virtual_fk_excluded() {
-        let schema = TableSchema {
-            columns: vec![TableColumn {
-                name: "id".to_string(),
-                data_type: "integer".to_string(),
-                nullable: false,
-                default_value: None,
-                is_primary_key: true,
-                is_auto_increment: false,
-            }],
-            primary_key: Some(vec!["id".to_string()]),
-            foreign_keys: vec![ForeignKey {
-                column: "id".to_string(),
-                referenced_table: "other".to_string(),
-                referenced_column: "id".to_string(),
-                referenced_schema: None,
-                referenced_database: None,
-                constraint_name: None,
-                is_virtual: true,
-            }],
-            row_count_estimate: None,
-            indexes: vec![],
-        };
+    fn the_keys_of_a_cycle_come_last() {
+        let namespace = Namespace::with_schema("testdb", "public");
+        let tables = [table("a", &["b"]), table("b", &["a"])];
+        let script = generate_tables_ddl(&tables, &namespace, "postgres").unwrap();
+        let added = position(
+            &script,
+            "ALTER TABLE \"public\".\"a\" ADD CONSTRAINT \"a_b\"",
+        );
+        assert!(added > position(&script, "CREATE TABLE \"public\".\"b\""));
+        assert_eq!(script.matches("FOREIGN KEY").count(), 2);
+    }
 
-        let namespace = Namespace {
-            database: "testdb".to_string(),
-            schema: Some("public".to_string()),
-        };
+    #[test]
+    fn what_is_left_out_is_said() {
+        let namespace = Namespace::with_schema("testdb", "public");
+        let mut events = table("events", &[]);
+        events.1.gaps = Some(vec![SchemaGap {
+            kind: SchemaGapKind::Trigger,
+            name: "audit\nDROP TABLE x;".to_string(),
+        }]);
+        let script = generate_tables_ddl(&[events], &namespace, "postgres").unwrap();
+        assert!(script.contains("-- WARNING: not exported: TRIGGER audit DROP TABLE x;\n"));
+    }
 
-        let ddl = generate_create_table_ddl(&schema, "test", &namespace, SqlDialect::Postgres);
-
-        assert!(!ddl.contains("FOREIGN KEY"));
+    #[test]
+    fn warehouses_keep_columns_keys_and_indexes() {
+        let namespace = Namespace::with_schema("testdb", "public");
+        let mut orders = table("orders", &["users"]);
+        orders.1.foreign_keys[0].is_virtual = true;
+        orders.1.indexes = vec![TableIndex {
+            name: "by_user".to_string(),
+            columns: vec!["users".to_string()],
+            ..Default::default()
+        }];
+        let script = generate_tables_ddl(&[orders], &namespace, "snowflake").unwrap();
+        assert!(script.contains("\"id\" integer NOT NULL"));
+        assert!(script.contains("PRIMARY KEY (\"id\")"));
+        assert!(script.contains("CREATE INDEX \"by_user\""));
+        assert!(!script.contains("FOREIGN KEY"));
+        assert!(generate_tables_ddl(&[], &namespace, "mongodb").is_none());
     }
 }

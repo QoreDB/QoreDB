@@ -292,6 +292,7 @@ mod tests {
             environment: Environment::Development,
             read_only: false,
             expose_to_agents: false,
+            allow_cli_migrations: false,
             host: "localhost".to_string(),
             port: 5432,
             username: "qoredb".to_string(),

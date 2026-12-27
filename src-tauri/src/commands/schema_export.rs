@@ -9,7 +9,7 @@ use tauri::State;
 use tracing::instrument;
 
 use super::{SharedStateExt, parse_session_id};
-use crate::engine::schema_export::generate_create_table_ddl;
+use crate::engine::schema_export::{generate_tables_ddl, in_comment};
 use crate::engine::sql_generator::SqlDialect;
 use crate::engine::types::{
     CollectionListOptions, CollectionType, Namespace, RoutineListOptions, SequenceListOptions,
@@ -59,10 +59,9 @@ pub async fn export_schema(
         .map_err(|e| e.sanitized_message())?;
 
     let driver_id = driver.driver_id();
-    let dialect = SqlDialect::from_driver_id(driver_id);
 
     // NoSQL drivers have no DDL dialect.
-    if dialect.is_none() {
+    if SqlDialect::from_driver_id(driver_id).is_none() {
         return Ok(ExportSchemaResponse {
             success: false,
             table_count: 0,
@@ -74,7 +73,6 @@ pub async fn export_schema(
             error: Some("Schema export is not supported for this driver".to_string()),
         });
     }
-    let dialect = dialect.unwrap();
 
     let namespace = Namespace {
         database: database.clone(),
@@ -105,6 +103,51 @@ pub async fn export_schema(
     output.push_str(&format!("-- Date: {}\n", now));
     output.push_str("-- ================================================\n\n");
 
+    // Before the tables, whose defaults may use them.
+    if include_sequences && driver.supports_sequences() {
+        let sequences = driver
+            .list_sequences(
+                session,
+                &namespace,
+                SequenceListOptions {
+                    search: None,
+                    page: None,
+                    page_size: Some(10000),
+                },
+            )
+            .await
+            .map_err(|e| e.sanitized_message())?;
+
+        if !sequences.sequences.is_empty() {
+            output.push_str("-- ================================================\n");
+            output.push_str("-- SEQUENCES\n");
+            output.push_str("-- ================================================\n\n");
+
+            for seq in &sequences.sequences {
+                match driver
+                    .get_sequence_definition(session, &namespace, &seq.name)
+                    .await
+                {
+                    Ok(def) => {
+                        output.push_str(&format!("-- Sequence: {}\n", seq.name));
+                        output.push_str(&def.definition);
+                        if !def.definition.ends_with(';') {
+                            output.push(';');
+                        }
+                        output.push_str("\n\n");
+                        sequence_count += 1;
+                    }
+                    Err(e) => {
+                        output.push_str(&format!(
+                            "-- ERROR: Failed to get definition for sequence {}: {}\n\n",
+                            seq.name, e
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     if include_tables {
         let collections = driver
             .list_collections(
@@ -119,7 +162,7 @@ pub async fn export_schema(
             .await
             .map_err(|e| e.sanitized_message())?;
 
-        let tables: Vec<_> = collections
+        let (tables, views): (Vec<_>, Vec<_>) = collections
             .collections
             .iter()
             .filter(|c| {
@@ -128,37 +171,43 @@ pub async fn export_schema(
                     CollectionType::Table | CollectionType::View | CollectionType::MaterializedView
                 )
             })
-            .collect();
+            .partition(|c| matches!(c.collection_type, CollectionType::Table));
 
         if !tables.is_empty() {
             output.push_str("-- ================================================\n");
             output.push_str("-- TABLES\n");
             output.push_str("-- ================================================\n\n");
 
-            for collection in &tables {
+            let mut described = Vec::with_capacity(tables.len());
+            for table in &tables {
                 match driver
-                    .describe_table(session, &namespace, &collection.name)
+                    .describe_table(session, &namespace, &table.name)
                     .await
                 {
-                    Ok(table_schema) => {
-                        let ddl = generate_create_table_ddl(
-                            &table_schema,
-                            &collection.name,
-                            &namespace,
-                            dialect,
-                        );
-                        output.push_str(&ddl);
-                        output.push('\n');
-                        table_count += 1;
-                    }
+                    Ok(schema) => described.push((table.name.clone(), schema)),
                     Err(e) => {
                         output.push_str(&format!(
                             "-- ERROR: Failed to describe table {}: {}\n\n",
-                            collection.name, e
+                            in_comment(&table.name),
+                            in_comment(&e.sanitized_message())
                         ));
                     }
                 }
             }
+            table_count = described.len() as u32;
+            if let Some(ddl) = generate_tables_ddl(&described, &namespace, driver_id) {
+                output.push_str(&ddl);
+            }
+        }
+
+        if !views.is_empty() {
+            output.push_str("-- ================================================\n");
+            output.push_str("-- VIEWS (not exported: QoreDB does not read their definition)\n");
+            output.push_str("-- ================================================\n\n");
+            for view in &views {
+                output.push_str(&format!("-- View: {}\n", in_comment(&view.name)));
+            }
+            output.push('\n');
         }
     }
 
@@ -304,50 +353,6 @@ pub async fn export_schema(
                         output.push_str(&format!(
                             "-- ERROR: Failed to get definition for event {}: {}\n\n",
                             event.name, e
-                        ));
-                    }
-                }
-            }
-        }
-    }
-
-    if include_sequences && driver.supports_sequences() {
-        let sequences = driver
-            .list_sequences(
-                session,
-                &namespace,
-                SequenceListOptions {
-                    search: None,
-                    page: None,
-                    page_size: Some(10000),
-                },
-            )
-            .await
-            .map_err(|e| e.sanitized_message())?;
-
-        if !sequences.sequences.is_empty() {
-            output.push_str("-- ================================================\n");
-            output.push_str("-- SEQUENCES\n");
-            output.push_str("-- ================================================\n\n");
-
-            for seq in &sequences.sequences {
-                match driver
-                    .get_sequence_definition(session, &namespace, &seq.name)
-                    .await
-                {
-                    Ok(def) => {
-                        output.push_str(&format!("-- Sequence: {}\n", seq.name));
-                        output.push_str(&def.definition);
-                        if !def.definition.ends_with(';') {
-                            output.push(';');
-                        }
-                        output.push_str("\n\n");
-                        sequence_count += 1;
-                    }
-                    Err(e) => {
-                        output.push_str(&format!(
-                            "-- ERROR: Failed to get definition for sequence {}: {}\n\n",
-                            seq.name, e
                         ));
                     }
                 }

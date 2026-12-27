@@ -142,6 +142,7 @@ driver-timescaledb = ["sqlx-postgres"]
 driver-valkey = ["dep:futures", "dep:redis"]
 driver-yugabytedb = ["sqlx-postgres"]
 duckdb-bundled = ["driver-duckdb", "duckdb/bundled"]
-sqlx-mysql = ["dep:futures", "dep:sqlx", "sqlx/mysql"]
+# `mysql-rsa`: MySQL 8 accounts log in over a connection without TLS.
+sqlx-mysql = ["dep:futures", "dep:sqlx", "sqlx/mysql", "sqlx/mysql-rsa"]
 sqlx-postgres = ["dep:futures", "dep:sqlx", "sqlx/postgres"]
 tauri = ["dep:tauri"]

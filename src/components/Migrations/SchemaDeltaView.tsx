@@ -5,9 +5,10 @@ import type {
   ColumnChange,
   ObjectChange,
   SchemaDelta,
+  SchemaGapKind,
   TableChange,
   TableStatus,
-} from '@/lib/migrations/schemaCompare';
+} from '@/lib/tauri';
 import { cn } from '@/lib/utils';
 
 const STATUS_STYLES: Record<TableStatus, string> = {
@@ -16,30 +17,29 @@ const STATUS_STYLES: Record<TableStatus, string> = {
   modified: 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
 };
 
-// Column change kinds grouped by the visual treatment they get.
-const ADD_KINDS = new Set<ColumnChange['kind']>(['added']);
-const REMOVE_KINDS = new Set<ColumnChange['kind']>(['removed']);
+type ChangeKind = ColumnChange['kind'] | ObjectChange['kind'];
 
-function changeTone(kind: ColumnChange['kind']): string {
-  if (ADD_KINDS.has(kind)) return 'text-emerald-600 dark:text-emerald-400';
-  if (REMOVE_KINDS.has(kind)) return 'text-red-600 dark:text-red-400';
+const GAP_LABELS: Record<SchemaGapKind, string> = {
+  trigger: 'TRIGGER',
+  row_security: 'ROW LEVEL SECURITY',
+  partitioning: 'PARTITION BY',
+  inheritance: 'INHERITS',
+  constraint: 'CONSTRAINT',
+  constraint_option: 'CONSTRAINT',
+  storage_option: 'WITH',
+  unavailable: '',
+};
+
+function changeTone(kind: ChangeKind): string {
+  if (kind === 'added') return 'text-emerald-600 dark:text-emerald-400';
+  if (kind === 'removed') return 'text-red-600 dark:text-red-400';
   return 'text-amber-600 dark:text-amber-400';
 }
 
-function changeSymbol(kind: ColumnChange['kind']): string {
-  if (ADD_KINDS.has(kind)) return '+';
-  if (REMOVE_KINDS.has(kind)) return '−';
+function changeSymbol(kind: ChangeKind): string {
+  if (kind === 'added') return '+';
+  if (kind === 'removed') return '−';
   return '~';
-}
-
-function objectSymbol(kind: ObjectChange['kind']): string {
-  return kind === 'added' ? '+' : '−';
-}
-
-function objectTone(kind: ObjectChange['kind']): string {
-  return kind === 'added'
-    ? 'text-emerald-600 dark:text-emerald-400'
-    : 'text-red-600 dark:text-red-400';
 }
 
 export function SchemaDeltaView({
@@ -53,8 +53,9 @@ export function SchemaDeltaView({
 
   if (!delta.hasChanges) {
     return (
-      <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
+      <div className="h-full flex flex-col items-center justify-center gap-4 text-sm text-muted-foreground">
         {emptyMessage ?? t('migrations.driftNone')}
+        <UncomparedList delta={delta} />
       </div>
     );
   }
@@ -92,6 +93,27 @@ export function SchemaDeltaView({
           />
         ))}
       </div>
+      <UncomparedList delta={delta} />
+    </div>
+  );
+}
+
+/** What may differ without anyone being told, so that it is not taken for equal. */
+function UncomparedList({ delta }: { delta: SchemaDelta }) {
+  const { t } = useTranslation();
+  if (delta.uncompared.length === 0) return null;
+
+  return (
+    <div className="max-w-full rounded-md border border-border/60 px-3 py-2 text-xs text-muted-foreground">
+      <p>{t('migrations.notCompared')}</p>
+      <ul className="mt-1 max-h-40 overflow-y-auto font-mono">
+        {delta.uncompared.map(table => (
+          <li key={table.key} className="truncate">
+            {table.key}:{' '}
+            {table.gaps.map(gap => `${GAP_LABELS[gap.kind]} ${gap.name}`.trim()).join(', ')}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -124,36 +146,43 @@ function TableChangeRow({
       </div>
       {change.status === 'modified' && (
         <div className="px-3 py-2 flex flex-col gap-1 text-xs font-mono">
-          {change.columns.map(col => (
-            <div key={`col-${col.kind}-${col.column}`} className={changeTone(col.kind)}>
-              <span className="mr-1">{changeSymbol(col.kind)}</span>
-              {col.column}
-              {col.detail && <span className="text-muted-foreground"> — {col.detail}</span>}
+          {change.isCommentChanged && (
+            <div className={changeTone('comment_changed')}>
+              <span className="mr-1">~</span>
+              <span className="text-muted-foreground">{t('migrations.commentLabel')}</span>
             </div>
-          ))}
-          {change.indexes.map(idx => (
-            <div key={`idx-${idx.kind}-${idx.name}`} className={objectTone(idx.kind)}>
-              <span className="mr-1">{objectSymbol(idx.kind)}</span>
-              <span className="text-muted-foreground mr-1">{t('migrations.indexLabel')}</span>
-              {idx.name}
-            </div>
-          ))}
-          {change.foreignKeys.map(fk => (
-            <div key={`fk-${fk.kind}-${fk.name}`} className={objectTone(fk.kind)}>
-              <span className="mr-1">{objectSymbol(fk.kind)}</span>
-              <span className="text-muted-foreground mr-1">{t('migrations.fkLabel')}</span>
-              {fk.name}
-            </div>
-          ))}
-          {change.primaryKey.map(pk => (
-            <div key={`pk-${pk.kind}-${pk.name}`} className={objectTone(pk.kind)}>
-              <span className="mr-1">{objectSymbol(pk.kind)}</span>
-              <span className="text-muted-foreground mr-1">{t('migrations.pkLabel')}</span>
-              {pk.name}
-            </div>
-          ))}
+          )}
+          {change.columns.map(col => {
+            const detail =
+              col.kind === 'comment_changed'
+                ? t('migrations.commentLabel')
+                : col.kind === 'expression_changed'
+                  ? t('migrations.expressionLabel')
+                  : col.detail;
+            return (
+              <div key={`${col.kind}-${col.column}`} className={changeTone(col.kind)}>
+                <span className="mr-1">{changeSymbol(col.kind)}</span>
+                {col.column}
+                {detail && <span className="text-muted-foreground"> — {detail}</span>}
+              </div>
+            );
+          })}
+          <ObjectChanges label={t('migrations.pkLabel')} changes={change.primaryKey} />
+          <ObjectChanges label={t('migrations.fkLabel')} changes={change.foreignKeys} />
+          <ObjectChanges label={t('migrations.indexLabel')} changes={change.indexes} />
+          <ObjectChanges label={t('migrations.checkLabel')} changes={change.checks} />
         </div>
       )}
     </div>
   );
+}
+
+function ObjectChanges({ label, changes }: { label: string; changes: ObjectChange[] }) {
+  return changes.map(change => (
+    <div key={`${change.kind}-${change.name}`} className={changeTone(change.kind)}>
+      <span className="mr-1">{changeSymbol(change.kind)}</span>
+      <span className="text-muted-foreground mr-1">{label}</span>
+      {change.name}
+    </div>
+  ));
 }

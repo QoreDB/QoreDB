@@ -9,6 +9,7 @@
 use async_trait::async_trait;
 
 use crate::drivers::pg_compat::{self, SessionMap};
+use crate::drivers::postgres_utils::pg_error_message;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamSender};
 use qore_core::types::{
@@ -78,7 +79,7 @@ impl DataEngine for CockroachDbDriver {
         let current_db: (String,) = sqlx::query_as("SELECT current_database()")
             .fetch_one(pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let rows: Vec<(String,)> = sqlx::query_as(
             r#"
@@ -92,7 +93,7 @@ impl DataEngine for CockroachDbDriver {
         )
         .fetch_all(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         Ok(rows
             .into_iter()
@@ -127,7 +128,7 @@ impl DataEngine for CockroachDbDriver {
         .bind(&search_pattern)
         .fetch_one(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let mut query_str = r#"
             SELECT table_name AS name,
@@ -146,13 +147,13 @@ impl DataEngine for CockroachDbDriver {
             }
         }
 
-        let rows: Vec<(String, String)> = sqlx::query_as(&query_str)
+        let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
             .bind(schema)
             .bind(&search_pattern)
             .bind(&search_pattern)
             .fetch_all(pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let collections = rows
             .into_iter()
@@ -305,7 +306,22 @@ impl DataEngine for CockroachDbDriver {
     }
 
     async fn cancel(&self, session: SessionId, query_id: Option<QueryId>) -> EngineResult<()> {
-        pg_compat::cancel(&self.sessions, session, query_id).await
+        let pg = pg_compat::get_session(&self.sessions, session).await?;
+        let backend_pids = pg_compat::active_backend_pids(&pg, query_id).await?;
+        // There is no `pg_cancel_backend`; statements are cancelled by their own id.
+        for pid in backend_pids {
+            let sql = format!(
+                "CANCEL QUERIES IF EXISTS (SELECT q.query_id \
+                 FROM crdb_internal.cluster_queries q \
+                 JOIN crdb_internal.cluster_sessions s ON s.session_id = q.session_id \
+                 WHERE s.pg_backend_pid = {pid})"
+            );
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .execute(&pg.pool)
+                .await
+                .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+        }
+        Ok(())
     }
 
     fn pagination_capability(&self) -> PaginationCapability {
@@ -531,10 +547,10 @@ impl DataEngine for CockroachDbDriver {
         let sql = format!("ANALYZE {qualified}");
         let start = std::time::Instant::now();
 
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .execute(&pg.pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         Ok(MaintenanceResult {
             executed_command: sql,

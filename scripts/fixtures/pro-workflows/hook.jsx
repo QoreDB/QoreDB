@@ -4,6 +4,9 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '/src/i18n';
 import { useDiffSources } from '/src/components/Diff/hooks/useDiffSources';
+import { setActiveWorkspace } from '/src/lib/stores/workspaceStore';
+
+setActiveWorkspace(null, 'fixture');
 
 const connection = { id: 'fixture', database: 'fixture', driver: 'sqlite' };
 const namespace = { database: 'fixture', schema: 'public' };

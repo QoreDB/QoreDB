@@ -1175,6 +1175,7 @@ export function AppLayout() {
         paletteCommands={paletteCommands}
         paletteFeatures={paletteFeatures}
         sessionId={sessionId}
+        connectionId={activeConnection?.id}
       />
       <Toaster
         theme={resolvedTheme}

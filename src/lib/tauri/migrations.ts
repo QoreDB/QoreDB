@@ -20,6 +20,28 @@ export interface MigrationStatusEntry {
   malformed: boolean;
 }
 
+/** A version still recorded in the database whose file is gone. */
+export interface OrphanedMigration {
+  version: string;
+  name: string;
+  status: 'applied' | 'failed';
+  applied_at: string | null;
+}
+
+export interface MigrationStatusReport {
+  /** Schema unqualified names resolve to, when the engine has one. */
+  schema: string | null;
+  migrations: MigrationStatusEntry[];
+  orphans: OrphanedMigration[];
+}
+
+export interface MigrationOverrides {
+  /** Runs despite a drifted file or a partially applied migration. */
+  force: boolean;
+  /** Runs despite a gap in the version order. Never implied by `force`. */
+  allowOutOfOrder: boolean;
+}
+
 /** Machine-readable refusal, so the reason can be translated rather than parsed. */
 export type MigrationBlockReason =
   | 'already_applied'
@@ -30,9 +52,12 @@ export type MigrationBlockReason =
   | 'duplicate_version'
   | 'malformed_version'
   | 'unsplittable_script'
+  | 'empty_script'
   | 'safety_blocked'
   | 'unsupported_driver'
-  | 'partially_applied';
+  | 'partially_applied'
+  /** A later version is already applied, or an earlier one would be skipped. */
+  | 'out_of_order';
 
 export interface ApplyMigrationResponse {
   success: boolean;
@@ -40,7 +65,7 @@ export interface ApplyMigrationResponse {
   error: string | null;
   failed_statement: number | null;
   blocked_reason: MigrationBlockReason | null;
-  /** True when re-calling with `force` would get past this refusal. */
+  /** True when re-calling with the matching override gets past this refusal. */
   overridable: boolean;
 }
 
@@ -58,30 +83,38 @@ export async function requestMigrationConfirmationToken(): Promise<string> {
   return token;
 }
 
-export async function applyMigration(
-  sessionId: string,
-  filename: string,
-  direction: MigrationDirection,
-  database: string,
-  confirmationToken?: string,
-  force = false
-): Promise<ApplyMigrationResponse> {
+export async function applyMigration(params: {
+  sessionId: string;
+  filename: string;
+  direction: MigrationDirection;
+  database: string;
+  schema?: string;
+  confirmationToken?: string;
+  overrides?: MigrationOverrides;
+}): Promise<ApplyMigrationResponse> {
   return invoke('apply_migration', {
-    sessionId,
-    filename,
-    direction,
-    database,
-    confirmationToken: confirmationToken ?? null,
-    force,
+    sessionId: params.sessionId,
+    filename: params.filename,
+    direction: params.direction,
+    database: params.database,
+    schema: params.schema ?? null,
+    confirmationToken: params.confirmationToken ?? null,
+    force: params.overrides?.force ?? false,
+    allowOutOfOrder: params.overrides?.allowOutOfOrder ?? false,
   });
 }
 
-/** Per-connection applied/pending status. Null if the workspace is the default. */
+/** Applied/pending status of the target. Null if the workspace is the default. */
 export async function getMigrationStatus(
   sessionId: string,
-  database?: string
-): Promise<MigrationStatusEntry[] | null> {
-  return invoke('get_migration_status', { sessionId, database });
+  database?: string,
+  schema?: string
+): Promise<MigrationStatusReport | null> {
+  return invoke('get_migration_status', {
+    sessionId,
+    database: database ?? null,
+    schema: schema ?? null,
+  });
 }
 
 export interface BlastRadiusHazardItem {

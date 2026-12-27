@@ -47,7 +47,7 @@ has not loaded it automatically. `CLAUDE.md` files only import their sibling
   relevant subtree (`rg -n 'symbol' src/lib/connection`). Read bounded excerpts.
 - Start with source and its nearby tests. Expand to callers and other surfaces
   when the change crosses a boundary; do not ingest the entire repository.
-- Exclude generated output, lockfiles, vendored code, and archives from initial
+- Exclude generated output, lockfiles, and archives from initial
   exploration. Open them when the task specifically concerns them.
 - Treat `doc/todo/` as proposals and `doc/archive/` as historical material.
   `doc/private/` is ignored local material, unavailable in a clean checkout.

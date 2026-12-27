@@ -2,224 +2,49 @@
 
 //! PostgreSQL driver helpers
 
-use std::collections::HashMap;
-
 use bigdecimal::BigDecimal;
 use rust_decimal::Decimal;
-use sqlx::postgres::{PgColumn, PgRow, PgTypeKind, PgValueFormat, Postgres};
+use sqlx::postgres::{PgColumn, PgRow, PgTypeInfo, PgValueFormat, Postgres};
 use sqlx::{Column, Executor, Row, TypeInfo, ValueRef};
 use uuid::Uuid;
 
-use qore_core::error::{EngineError, EngineResult};
+use crate::drivers::pg_binary::{self, DecodeContext};
 use qore_core::types::{ColumnInfo, Row as QRow, Value};
 
-/// Map from enum value OID to its label string
-pub(crate) type EnumLabelMap = HashMap<u32, String>;
-
-pub(crate) fn read_i32(buf: &mut &[u8]) -> Option<i32> {
-    if buf.len() < 4 {
-        return None;
+/// sqlx appends the `L` field of a server error, a line of the PostgreSQL
+/// source code, which reads as a line of the user's query. Keep the message.
+pub(crate) fn pg_error_message(error: &sqlx::Error) -> String {
+    match error {
+        sqlx::Error::Database(db) => format!("error returned from database: {}", db.message()),
+        other => other.to_string(),
     }
-    let (bytes, rest) = buf.split_at(4);
-    *buf = rest;
-    Some(i32::from_be_bytes(bytes.try_into().ok()?))
 }
 
-pub(crate) fn read_u32(buf: &mut &[u8]) -> Option<u32> {
-    if buf.len() < 4 {
-        return None;
-    }
-    let (bytes, rest) = buf.split_at(4);
-    *buf = rest;
-    Some(u32::from_be_bytes(bytes.try_into().ok()?))
-}
-
-/// Collect all enum type OIDs from column metadata (both scalar enums and enum arrays)
-pub(crate) fn collect_enum_type_oids(columns: &[PgColumn]) -> Vec<u32> {
-    let mut oids = Vec::new();
-    for col in columns {
-        let type_info = col.type_info();
-        match type_info.kind() {
-            PgTypeKind::Enum(_) => {
-                if let Some(oid) = type_info.oid() {
-                    oids.push(oid.0);
-                }
-            }
-            PgTypeKind::Array(elem_type) => {
-                if matches!(elem_type.kind(), PgTypeKind::Enum(_)) {
-                    if let Some(oid) = elem_type.oid() {
-                        oids.push(oid.0);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    oids.sort();
-    oids.dedup();
-    oids
-}
-
-/// Load enum labels from pg_enum for the given type OIDs
-pub(crate) async fn load_enum_labels<'e, E>(
-    executor: E,
-    enum_type_oids: &[u32],
-) -> EngineResult<EnumLabelMap>
+/// What the values of a result do not carry themselves.
+pub(crate) async fn load_decode_context<'e, E>(executor: E, columns: &[PgColumn]) -> DecodeContext
 where
     E: Executor<'e, Database = Postgres>,
 {
-    if enum_type_oids.is_empty() {
-        return Ok(HashMap::new());
+    let has_money = columns.iter().any(|column| {
+        let name = column.type_info().name();
+        matches!(name, "MONEY" | "MONEY[]" | "_MONEY")
+    });
+    if !has_money {
+        return DecodeContext::default();
     }
-
-    let rows: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT oid::bigint, enumlabel::text FROM pg_enum WHERE enumtypid = ANY($1::oid[])",
-    )
-    .bind(enum_type_oids.iter().map(|&o| o as i32).collect::<Vec<_>>())
-    .fetch_all(executor)
-    .await
-    .map_err(|e| EngineError::execution_error(format!("Failed to load enum labels: {}", e)))?;
-
-    let map: EnumLabelMap = rows
-        .into_iter()
-        .map(|(oid, label)| (oid as u32, label))
-        .collect();
-
-    Ok(map)
-}
-
-/// Decode a scalar enum value from raw bytes
-pub(crate) fn decode_enum_value(
-    raw: &sqlx::postgres::PgValueRef<'_>,
-    labels: &EnumLabelMap,
-) -> Option<Value> {
-    if raw.is_null() {
-        return Some(Value::Null);
-    }
-
-    match raw.format() {
-        PgValueFormat::Text => raw.as_str().ok().map(|s| Value::Text(s.to_string())),
-        PgValueFormat::Binary => {
-            let bytes = raw.as_bytes().ok()?;
-            if bytes.len() < 4 {
-                return None;
-            }
-            let oid = u32::from_be_bytes(bytes[0..4].try_into().ok()?);
-            labels.get(&oid).map(|label| Value::Text(label.clone()))
-        }
-    }
-}
-
-/// Decode an enum array from binary format
-pub(crate) fn decode_enum_array_binary(
-    raw: &sqlx::postgres::PgValueRef<'_>,
-    labels: &EnumLabelMap,
-) -> Option<Value> {
-    if raw.is_null() {
-        return Some(Value::Null);
-    }
-
-    match raw.format() {
-        PgValueFormat::Text => {
-            let text = raw.as_str().ok()?;
-            let text = text.trim();
-            if !text.starts_with('{') || !text.ends_with('}') {
-                return None;
-            }
-            let inner = &text[1..text.len() - 1];
-            if inner.is_empty() {
-                return Some(Value::Array(vec![]));
-            }
-            let values: Vec<Value> = inner
-                .split(',')
-                .map(|s| {
-                    let s = s.trim();
-                    if s.eq_ignore_ascii_case("null") {
-                        Value::Null
-                    } else {
-                        let label = if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
-                            &s[1..s.len() - 1]
-                        } else {
-                            s
-                        };
-                        Value::Text(label.to_string())
-                    }
-                })
-                .collect();
-            Some(Value::Array(values))
-        }
-        PgValueFormat::Binary => {
-            let bytes = raw.as_bytes().ok()?;
-            let mut buf = bytes;
-
-            let ndim = read_i32(&mut buf)?;
-            let _flags = read_i32(&mut buf)?;
-            let _elem_oid = read_u32(&mut buf)?;
-
-            if ndim == 0 {
-                return Some(Value::Array(vec![]));
-            }
-
-            let ndim = ndim as usize;
-            let mut dims = Vec::with_capacity(ndim);
-            for _ in 0..ndim {
-                let len = read_i32(&mut buf)?;
-                let _lower_bound = read_i32(&mut buf)?;
-                if len < 0 {
-                    return None;
-                }
-                dims.push(len as usize);
-            }
-
-            let total_elems = dims
-                .iter()
-                .try_fold(1usize, |acc, &len| acc.checked_mul(len))?;
-
-            let mut values = Vec::with_capacity(total_elems);
-            for _ in 0..total_elems {
-                let elem_len = read_i32(&mut buf)?;
-                if elem_len == -1 {
-                    values.push(Value::Null);
-                } else {
-                    let elem_len = elem_len as usize;
-                    if buf.len() < elem_len {
-                        return None;
-                    }
-                    if elem_len == 4 {
-                        let oid = u32::from_be_bytes(buf[0..4].try_into().ok()?);
-                        if let Some(label) = labels.get(&oid) {
-                            values.push(Value::Text(label.clone()));
-                        } else {
-                            values.push(Value::Text(format!("enum_oid:{}", oid)));
-                        }
-                    } else {
-                        values.push(Value::Null);
-                    }
-                    buf = &buf[elem_len..];
-                }
-            }
-
-            fn build_array(iter: &mut std::vec::IntoIter<Value>, dims: &[usize]) -> Option<Value> {
-                if dims.is_empty() {
-                    return None;
-                }
-                let len = dims[0];
-                if dims.len() == 1 {
-                    let mut vals = Vec::with_capacity(len);
-                    for _ in 0..len {
-                        vals.push(iter.next()?);
-                    }
-                    return Some(Value::Array(vals));
-                }
-                let mut vals = Vec::with_capacity(len);
-                for _ in 0..len {
-                    vals.push(build_array(iter, &dims[1..])?);
-                }
-                Some(Value::Array(vals))
-            }
-
-            let mut iter = values.into_iter();
-            build_array(&mut iter, &dims)
+    let scale = sqlx::query_scalar::<_, i32>("SELECT scale(0::money::numeric)")
+        .fetch_one(executor)
+        .await;
+    match scale {
+        Ok(scale) => DecodeContext {
+            money_scale: usize::try_from(scale).ok(),
+        },
+        Err(error) => {
+            tracing::warn!(
+                "Failed to read the scale of money: {}",
+                pg_error_message(&error)
+            );
+            DecodeContext::default()
         }
     }
 }
@@ -342,53 +167,51 @@ pub(crate) fn bind_param<'q>(
     }
 }
 
-/// Hot-path conversion using a precomputed per-column decoder.
-pub(crate) fn convert_row_with_decoders(
-    pg_row: &PgRow,
-    decoders: &[PgDecoder],
-    enum_labels: &EnumLabelMap,
-) -> QRow {
-    let mut values = Vec::with_capacity(decoders.len());
-    for (idx, decoder) in decoders.iter().enumerate() {
-        values.push(decoder.decode(pg_row, idx, enum_labels));
-    }
+/// Column types are read once per result: `PgColumn::type_info` allocates.
+pub(crate) fn column_types(columns: &[PgColumn]) -> Vec<PgTypeInfo> {
+    columns
+        .iter()
+        .map(|column| column.type_info().clone())
+        .collect()
+}
+
+pub(crate) fn convert_row(pg_row: &PgRow, types: &[PgTypeInfo], ctx: &DecodeContext) -> QRow {
+    let values = types
+        .iter()
+        .enumerate()
+        .map(|(idx, info)| {
+            let Ok(raw) = pg_row.try_get_raw(idx) else {
+                return Value::Null;
+            };
+            if raw.is_null() {
+                return Value::Null;
+            }
+            match (raw.format(), raw.as_bytes()) {
+                (PgValueFormat::Binary, Ok(bytes)) => pg_binary::decode(info, bytes, ctx),
+                _ => extract_text_value(pg_row, idx),
+            }
+        })
+        .collect();
     QRow { values }
 }
 
 pub(crate) fn columns_and_rows(
     pg_rows: &[PgRow],
-    enum_labels: &EnumLabelMap,
+    ctx: &DecodeContext,
 ) -> (Vec<ColumnInfo>, Vec<QRow>) {
-    if pg_rows.is_empty() {
+    let Some(first) = pg_rows.first() else {
         return (Vec::new(), Vec::new());
-    }
-    let columns = get_column_info(&pg_rows[0]);
-    let decoders = build_decoders(pg_rows[0].columns());
+    };
+    let types = column_types(first.columns());
     let rows = pg_rows
         .iter()
-        .map(|r| convert_row_with_decoders(r, &decoders, enum_labels))
+        .map(|row| convert_row(row, &types, ctx))
         .collect();
-    (columns, rows)
+    (get_column_info(first), rows)
 }
 
-/// Inspect column type info once per result to pick a fast decoder per column.
-pub(crate) fn build_decoders(columns: &[PgColumn]) -> Vec<PgDecoder> {
-    columns
-        .iter()
-        .map(|col| {
-            let type_info = col.type_info();
-            match type_info.kind() {
-                PgTypeKind::Enum(_) => PgDecoder::Fallback,
-                PgTypeKind::Array(elem) if matches!(elem.kind(), PgTypeKind::Enum(_)) => {
-                    PgDecoder::Fallback
-                }
-                _ => PgDecoder::for_type(type_info.name()),
-            }
-        })
-        .collect()
-}
-
-pub(crate) fn extract_value(row: &PgRow, idx: usize, enum_labels: &EnumLabelMap) -> Value {
+/// Servers behind the PostgreSQL protocol may answer in the text format.
+fn extract_text_value(row: &PgRow, idx: usize) -> Value {
     if let Ok(v) = row.try_get::<Option<i64>, _>(idx) {
         return v.map(Value::Int).unwrap_or(Value::Null);
     }
@@ -551,39 +374,10 @@ pub(crate) fn extract_value(row: &PgRow, idx: usize, enum_labels: &EnumLabelMap)
             .unwrap_or(Value::Null);
     }
 
-    if let Ok(raw) = row.try_get_raw(idx) {
-        let col = row.columns().get(idx);
-        if let Some(col) = col {
-            let type_info = col.type_info();
-            match type_info.kind() {
-                PgTypeKind::Enum(_) => {
-                    if let Some(value) = decode_enum_value(&raw, enum_labels) {
-                        return value;
-                    }
-                }
-                PgTypeKind::Array(elem_type) => {
-                    if matches!(elem_type.kind(), PgTypeKind::Enum(_)) {
-                        if let Some(value) = decode_enum_array_binary(&raw, enum_labels) {
-                            return value;
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        if !raw.is_null() {
-            if let Ok(text) = raw.as_str() {
-                return Value::Text(text.to_string());
-            }
-            if let Ok(bytes) = raw.as_bytes() {
-                if !bytes.is_empty() {
-                    return Value::Text(String::from_utf8_lossy(bytes).to_string());
-                }
-            }
-        }
-    }
-    Value::Null
+    row.try_get_raw(idx)
+        .ok()
+        .and_then(|raw| raw.as_str().ok().map(|text| Value::Text(text.to_string())))
+        .unwrap_or(Value::Null)
 }
 
 pub(crate) fn get_column_info(row: &PgRow) -> Vec<ColumnInfo> {
@@ -596,229 +390,4 @@ pub(crate) fn get_column_info(row: &PgRow) -> Vec<ColumnInfo> {
             masked: false,
         })
         .collect()
-}
-
-/// Per-column typed decoder. Built once per result from `type_info().name()`;
-#[derive(Clone, Copy)]
-pub(crate) enum PgDecoder {
-    Int8,
-    Int4,
-    Int2,
-    Bool,
-    Float8,
-    Float4,
-    Numeric,
-    Uuid,
-    Text,
-    Bytea,
-    Json,
-    TimestampTz,
-    Timestamp,
-    Date,
-    Time,
-    ArrayInt8,
-    ArrayInt4,
-    ArrayFloat8,
-    ArrayFloat4,
-    ArrayBool,
-    ArrayText,
-    ArrayUuid,
-    ArrayJson,
-    Fallback,
-}
-
-impl PgDecoder {
-    fn for_type(name: &str) -> Self {
-        // sqlx's Postgres type_info().name() returns names like "INT4", "BOOL",
-        // "VARCHAR", "_INT4" for arrays. Unknown names → Fallback.
-        match name {
-            "INT8" | "BIGSERIAL" => Self::Int8,
-            "INT4" | "SERIAL" | "OID" => Self::Int4,
-            "INT2" | "SMALLSERIAL" => Self::Int2,
-            "BOOL" => Self::Bool,
-            "FLOAT8" => Self::Float8,
-            "FLOAT4" => Self::Float4,
-            "NUMERIC" | "MONEY" => Self::Numeric,
-            "UUID" => Self::Uuid,
-            "TEXT" | "VARCHAR" | "CHAR" | "BPCHAR" | "NAME" | "CITEXT" => Self::Text,
-            "BYTEA" => Self::Bytea,
-            "JSON" | "JSONB" => Self::Json,
-            "TIMESTAMPTZ" => Self::TimestampTz,
-            "TIMESTAMP" => Self::Timestamp,
-            "DATE" => Self::Date,
-            "TIME" | "TIMETZ" => Self::Time,
-            // Arrays are named with a "_" prefix in Postgres catalog; sqlx
-            // surfaces them either as "_INT4" / "_TEXT" / ... or (depending
-            // on version) "INT4[]" / "TEXT[]".
-            "INT8[]" | "_INT8" => Self::ArrayInt8,
-            "INT4[]" | "_INT4" | "OID[]" | "_OID" => Self::ArrayInt4,
-            "FLOAT8[]" | "_FLOAT8" => Self::ArrayFloat8,
-            "FLOAT4[]" | "_FLOAT4" => Self::ArrayFloat4,
-            "BOOL[]" | "_BOOL" => Self::ArrayBool,
-            "TEXT[]" | "_TEXT" | "VARCHAR[]" | "_VARCHAR" => Self::ArrayText,
-            "UUID[]" | "_UUID" => Self::ArrayUuid,
-            "JSON[]" | "_JSON" | "JSONB[]" | "_JSONB" => Self::ArrayJson,
-            _ => Self::Fallback,
-        }
-    }
-
-    fn decode(self, row: &PgRow, idx: usize, enum_labels: &EnumLabelMap) -> Value {
-        match self {
-            Self::Int8 => match row.try_get::<Option<i64>, _>(idx) {
-                Ok(Some(v)) => Value::Int(v),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::Int4 => match row.try_get::<Option<i32>, _>(idx) {
-                Ok(Some(v)) => Value::Int(v as i64),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::Int2 => match row.try_get::<Option<i16>, _>(idx) {
-                Ok(Some(v)) => Value::Int(v as i64),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::Bool => match row.try_get::<Option<bool>, _>(idx) {
-                Ok(Some(v)) => Value::Bool(v),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::Float8 => match row.try_get::<Option<f64>, _>(idx) {
-                Ok(Some(f)) => {
-                    if f.is_finite() {
-                        Value::Float(f)
-                    } else {
-                        Value::Text(f.to_string())
-                    }
-                }
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::Float4 => match row.try_get::<Option<f32>, _>(idx) {
-                Ok(Some(f)) => {
-                    let f64_val = f as f64;
-                    if f64_val.is_finite() {
-                        Value::Float(f64_val)
-                    } else {
-                        Value::Text(f.to_string())
-                    }
-                }
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::Numeric => {
-                // NUMERIC decodes to BigDecimal; try it first, then Decimal as
-                // a secondary path (some sqlx versions accept either).
-                match row.try_get::<Option<BigDecimal>, _>(idx) {
-                    Ok(Some(d)) => Value::from_decimal_text(d.to_string()),
-                    Ok(None) => Value::Null,
-                    Err(_) => match row.try_get::<Option<Decimal>, _>(idx) {
-                        Ok(Some(d)) => Value::from_decimal_text(d.to_string()),
-                        Ok(None) => Value::Null,
-                        Err(_) => extract_value(row, idx, enum_labels),
-                    },
-                }
-            }
-            Self::Uuid => match row.try_get::<Option<Uuid>, _>(idx) {
-                Ok(Some(v)) => Value::Text(v.to_string()),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::Text => match row.try_get::<Option<String>, _>(idx) {
-                Ok(Some(v)) => Value::Text(v),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::Bytea => match row.try_get::<Option<Vec<u8>>, _>(idx) {
-                Ok(Some(v)) => Value::Bytes(v),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::Json => match row.try_get::<Option<serde_json::Value>, _>(idx) {
-                Ok(Some(v)) => Value::Json(v),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::TimestampTz => {
-                if let Ok(opt) = row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>(idx) {
-                    return opt
-                        .map(|dt| Value::Text(dt.to_rfc3339()))
-                        .unwrap_or(Value::Null);
-                }
-                if let Ok(opt) =
-                    row.try_get::<Option<chrono::DateTime<chrono::FixedOffset>>, _>(idx)
-                {
-                    return opt
-                        .map(|dt| Value::Text(dt.to_rfc3339()))
-                        .unwrap_or(Value::Null);
-                }
-                extract_value(row, idx, enum_labels)
-            }
-            Self::Timestamp => match row.try_get::<Option<chrono::NaiveDateTime>, _>(idx) {
-                Ok(Some(v)) => Value::Text(v.format("%Y-%m-%d %H:%M:%S%.f").to_string()),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::Date => match row.try_get::<Option<chrono::NaiveDate>, _>(idx) {
-                Ok(Some(v)) => Value::Text(v.format("%Y-%m-%d").to_string()),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::Time => match row.try_get::<Option<chrono::NaiveTime>, _>(idx) {
-                Ok(Some(v)) => Value::Text(v.format("%H:%M:%S%.f").to_string()),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::ArrayInt8 => match row.try_get::<Option<Vec<i64>>, _>(idx) {
-                Ok(Some(vals)) => Value::Array(vals.into_iter().map(Value::Int).collect()),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::ArrayInt4 => match row.try_get::<Option<Vec<i32>>, _>(idx) {
-                Ok(Some(vals)) => {
-                    Value::Array(vals.into_iter().map(|i| Value::Int(i as i64)).collect())
-                }
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::ArrayFloat8 => match row.try_get::<Option<Vec<f64>>, _>(idx) {
-                Ok(Some(vals)) => Value::Array(vals.into_iter().map(Value::Float).collect()),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::ArrayFloat4 => match row.try_get::<Option<Vec<f32>>, _>(idx) {
-                Ok(Some(vals)) => {
-                    Value::Array(vals.into_iter().map(|f| Value::Float(f as f64)).collect())
-                }
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::ArrayBool => match row.try_get::<Option<Vec<bool>>, _>(idx) {
-                Ok(Some(vals)) => Value::Array(vals.into_iter().map(Value::Bool).collect()),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::ArrayText => match row.try_get::<Option<Vec<String>>, _>(idx) {
-                Ok(Some(vals)) => Value::Array(vals.into_iter().map(Value::Text).collect()),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::ArrayUuid => match row.try_get::<Option<Vec<Uuid>>, _>(idx) {
-                Ok(Some(vals)) => Value::Array(
-                    vals.into_iter()
-                        .map(|u| Value::Text(u.to_string()))
-                        .collect(),
-                ),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::ArrayJson => match row.try_get::<Option<Vec<serde_json::Value>>, _>(idx) {
-                Ok(Some(vals)) => Value::Array(vals.into_iter().map(Value::Json).collect()),
-                Ok(None) => Value::Null,
-                Err(_) => extract_value(row, idx, enum_labels),
-            },
-            Self::Fallback => extract_value(row, idx, enum_labels),
-        }
-    }
 }

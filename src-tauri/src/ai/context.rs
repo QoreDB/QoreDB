@@ -706,6 +706,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: true,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "name".to_string(),
@@ -714,6 +715,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "email".to_string(),
@@ -722,6 +724,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
             ],
             primary_key: Some(vec!["id".to_string()]),
@@ -733,7 +736,9 @@ mod tests {
                 is_unique: true,
                 is_primary: false,
                 index_type: None,
+                ..Default::default()
             }],
+            ..Default::default()
         };
 
         let result = format_table_schema("users", &schema, "postgres", true);
@@ -762,6 +767,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: true,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "email".into(),
@@ -770,6 +776,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "password_hash".into(),
@@ -778,6 +785,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "api_key".into(),
@@ -786,6 +794,7 @@ mod tests {
                     default_value: Some("'sk-default'".into()),
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
             ],
             primary_key: Some(vec!["id".into()]),
@@ -797,7 +806,9 @@ mod tests {
                 is_unique: true,
                 is_primary: false,
                 index_type: None,
+                ..Default::default()
             }],
+            ..Default::default()
         };
         let out = format_table_schema("users", &schema, "postgres", true);
         // Non-sensitive name kept
@@ -823,6 +834,7 @@ mod tests {
                 default_value: None,
                 is_primary_key: false,
                 is_auto_increment: false,
+                ..Default::default()
             }],
             primary_key: None,
             foreign_keys: vec![ForeignKey {
@@ -833,9 +845,11 @@ mod tests {
                 referenced_database: None,
                 constraint_name: None,
                 is_virtual: false,
+                ..Default::default()
             }],
             row_count_estimate: None,
             indexes: vec![],
+            ..Default::default()
         };
 
         let result = format_table_schema("orders", &schema, "postgres", true);

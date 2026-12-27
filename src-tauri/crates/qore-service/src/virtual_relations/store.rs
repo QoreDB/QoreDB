@@ -88,6 +88,7 @@ impl VirtualRelationStore {
                     .clone()
                     .or_else(|| Some(format!("virtual_{}", r.id))),
                 is_virtual: true,
+                ..Default::default()
             })
             .collect()
     }

@@ -829,7 +829,8 @@ export function DataGrid({
     return () => scrollEl.removeEventListener('scroll', handleScroll);
   }, [isInfiniteScrollMode, onFetchMore, infiniteScrollIsFetchingMore, infiniteScrollIsComplete]);
 
-  // Scroll to top when data resets (sort/search change)
+  // Scroll to top when data resets (sort/search change). The horizontal position
+  // stays: the user is still looking at the column they just sorted or filtered.
   const prevLoadedRows = useRef(infiniteScrollLoadedRows);
   useEffect(() => {
     if (
@@ -838,7 +839,7 @@ export function DataGrid({
       prevLoadedRows.current > 0 &&
       (infiniteScrollLoadedRows === 0 || infiniteScrollLoadedRows === undefined)
     ) {
-      parentRef.current?.scrollTo(0, 0);
+      parentRef.current?.scrollTo({ top: 0 });
     }
     prevLoadedRows.current = infiniteScrollLoadedRows;
   }, [isInfiniteScrollMode, infiniteScrollLoadedRows]);

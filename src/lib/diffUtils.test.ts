@@ -240,4 +240,70 @@ describe('compareResults', () => {
     const diff = compareResults(result([]), result([[1, 'a\rb']]));
     expect(exportDiffAsCSV(diff)).toContain('"a\rb"');
   });
+
+  describe('row metadata and result columns that share a name', () => {
+    const names = ['id', '_status', '_key'];
+    const diff = compareResults(
+      result(
+        [
+          [1, 'paid', 'customer-A'],
+          [2, 'open', 'customer-B'],
+          [3, 'gone', 'customer-C'],
+        ],
+        names
+      ),
+      result(
+        [
+          [1, 'unpaid', 'customer-A'],
+          [2, 'open', 'customer-B'],
+          [4, 'new', 'customer-D'],
+        ],
+        names
+      ),
+      ['id']
+    );
+
+    it('keeps both addressable in JSON', () => {
+      const { formatVersion, rows } = JSON.parse(exportDiffAsJSON(diff));
+      const byId = (id: number) =>
+        rows.find((row: { values: { id: number } }) => row.values.id === id);
+
+      expect(formatVersion).toBe(2);
+      expect(byId(1)).toEqual({
+        status: 'modified',
+        key: diff.rows.find(row => row.status === 'modified')?.rowKey,
+        values: { id: 1, _status: 'unpaid', _key: 'customer-A' },
+        previous: { _status: 'paid' },
+      });
+      expect(byId(2)).toMatchObject({ status: 'unchanged', values: { _status: 'open' } });
+      expect(byId(2)).not.toHaveProperty('previous');
+      expect(byId(3)).toMatchObject({ status: 'removed', values: { _status: 'gone' } });
+      expect(byId(4)).toMatchObject({ status: 'added', values: { _status: 'new' } });
+    });
+
+    it('keeps CSV headers unique', () => {
+      expect(exportDiffAsCSV(diff).split('\n')[0]).toBe(
+        '__status,_comparison_incomplete,id,_status,_key'
+      );
+    });
+  });
+
+  it('exports a column named __proto__ as a plain value', () => {
+    const rows = result([[1, 'x']], ['id', '__proto__']);
+    const json = exportDiffAsJSON(compareResults(rows, rows, ['id']));
+    expect(json).toMatch(/"values": \{\s+"id": 1,\s+"__proto__": "x"\s+\}/);
+  });
+
+  it('distinguishes a changed cell from a JSON value shaped like a change', () => {
+    const shaped = { old: 1, new: 2 };
+    const diff = compareResults(
+      result([[1, shaped, 'a']], ['id', 'payload', 'name']),
+      result([[1, shaped, 'b']], ['id', 'payload', 'name']),
+      ['id']
+    );
+    expect(JSON.parse(exportDiffAsJSON(diff)).rows[0]).toMatchObject({
+      values: { payload: shaped, name: 'b' },
+      previous: { name: 'a' },
+    });
+  });
 });

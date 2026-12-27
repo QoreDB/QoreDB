@@ -14,14 +14,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use futures::StreamExt;
-use sqlx::Row;
 use sqlx::pool::PoolConnection;
-use sqlx::postgres::{PgPool, PgPoolOptions, PgRow, Postgres};
+use sqlx::postgres::{PgPool, PgPoolOptions, PgRow, PgTypeInfo, Postgres};
+use sqlx::{Executor, PgConnection, Row, SqlSafeStr, Statement};
 use tokio::sync::{Mutex, RwLock};
 
+use crate::drivers::pg_binary::{self, DecodeContext};
 use crate::drivers::postgres_utils::{
-    EnumLabelMap, PgDecoder, bind_param, build_decoders, collect_enum_type_oids, columns_and_rows,
-    convert_row_with_decoders, get_column_info, load_enum_labels,
+    column_types, columns_and_rows, convert_row, get_column_info, load_decode_context,
+    pg_error_message,
 };
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
@@ -39,7 +40,13 @@ use qore_core::types::{
 use qore_sql::safety;
 
 pub(super) mod capture_read;
+mod describe;
 pub(super) mod hypertables;
+mod params;
+
+pub use describe::describe_table_core;
+
+use params::{ColumnTypes, Params};
 
 // Session
 
@@ -79,6 +86,51 @@ impl PgCompatSession {
         self.ensure_transaction_usable()?;
         Ok(transaction)
     }
+
+    /// The connection of the open transaction, or one of the pool's.
+    async fn connection(&self) -> EngineResult<SessionConnection<'_>> {
+        let transaction = self.lock_transaction().await?;
+        let pooled = match *transaction {
+            Some(_) => None,
+            None => Some(
+                self.pool
+                    .acquire()
+                    .await
+                    .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?,
+            ),
+        };
+        Ok(SessionConnection {
+            transaction,
+            pooled,
+        })
+    }
+}
+
+/// Holds the transaction lock in both cases, so that no transaction opens
+/// between the statements that share this connection.
+struct SessionConnection<'a> {
+    transaction: tokio::sync::MutexGuard<'a, Option<PoolConnection<Postgres>>>,
+    pooled: Option<PoolConnection<Postgres>>,
+}
+
+impl std::ops::Deref for SessionConnection<'_> {
+    type Target = PgConnection;
+
+    fn deref(&self) -> &PgConnection {
+        self.transaction
+            .as_ref()
+            .or(self.pooled.as_ref())
+            .expect("a session connection is one or the other")
+    }
+}
+
+impl std::ops::DerefMut for SessionConnection<'_> {
+    fn deref_mut(&mut self) -> &mut PgConnection {
+        self.transaction
+            .as_mut()
+            .or(self.pooled.as_mut())
+            .expect("a session connection is one or the other")
+    }
 }
 
 /// Convenience alias — drivers keep a map of these.
@@ -105,7 +157,7 @@ pub async fn create_pg_pool(
         .connect(conn_str)
         .await
         .map_err(|e| {
-            let msg = e.to_string();
+            let msg = pg_error_message(&e);
             if classify_auth_error && msg.contains("password authentication failed") {
                 EngineError::auth_failed(msg)
             } else {
@@ -117,7 +169,7 @@ pub async fn create_pg_pool(
         sqlx::query("SELECT 1")
             .execute(&pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     }
 
     Ok(pool)
@@ -231,10 +283,10 @@ pub async fn run_maintenance(
 
     let start = Instant::now();
     // VACUUM cannot run inside a transaction, so always run on the pool directly.
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .execute(&pg.pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
@@ -281,7 +333,7 @@ pub async fn truncate_all(
         .fetch_all(&pg.pool)
         .await
     }
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     if tables.is_empty() {
         return Ok(TruncateAllResult {
@@ -310,10 +362,13 @@ pub async fn truncate_all(
     );
 
     let start = Instant::now();
-    sqlx::query(&sql).execute(&pg.pool).await.map_err(|e| {
-        tracing::error!("{}: Failed to truncate all tables: {}", driver_label, e);
-        EngineError::execution_error(e.to_string())
-    })?;
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .execute(&pg.pool)
+        .await
+        .map_err(|e| {
+            tracing::error!("{}: Failed to truncate all tables: {}", driver_label, e);
+            EngineError::execution_error(pg_error_message(&e))
+        })?;
     let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
     let count = truncated_tables.len();
@@ -342,10 +397,10 @@ pub async fn apply_namespace_on_conn(
     }
 
     if let Some(statement) = namespace_statement(driver_id, namespace.as_ref(), in_transaction) {
-        sqlx::query(&statement)
+        sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
             .execute(&mut **conn)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     }
 
     Ok(())
@@ -395,10 +450,11 @@ async fn untrack_query(pg: &PgCompatSession, query_id: Option<QueryId>) {
 }
 
 pub async fn fetch_backend_pid(conn: &mut PoolConnection<Postgres>) -> EngineResult<i32> {
-    sqlx::query_scalar("SELECT pg_backend_pid()")
+    // CockroachDB returns the same 32 bits as a `bigint`.
+    sqlx::query_scalar("SELECT pg_backend_pid()::int4")
         .fetch_one(&mut **conn)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))
 }
 
 // Connection lifecycle
@@ -458,7 +514,9 @@ pub async fn ping(sessions: &SessionMap, session: SessionId) -> EngineResult<()>
     sqlx::query("SELECT 1")
         .execute(&pg.pool)
         .await
-        .map_err(|e| EngineError::connection_failed(format!("Ping failed: {e}")))?;
+        .map_err(|e| {
+            EngineError::connection_failed(format!("Ping failed: {}", pg_error_message(&e)))
+        })?;
     Ok(())
 }
 
@@ -479,86 +537,58 @@ pub async fn execute_in_namespace(
         safety::returns_rows(driver_id, query).unwrap_or_else(|_| safety::is_select_prefix(query));
 
     let mut tx_guard = pg.lock_transaction().await?;
-
-    let result = if let Some(ref mut conn) = *tx_guard {
-        let backend_pid = fetch_backend_pid(conn).await?;
-        {
-            let mut active = pg.active_queries.lock().await;
-            active.insert(query_id, backend_pid);
-        }
-
-        apply_namespace_on_conn(conn, driver_id, &namespace, query, true).await?;
-
-        let result = if returns_rows {
-            exec_rows_on_conn(conn, &pg.pool, query, start).await?
-        } else {
-            let r = sqlx::query(query)
-                .execute(&mut **conn)
+    let in_transaction = tx_guard.is_some();
+    let mut pooled;
+    let conn = match tx_guard.as_mut() {
+        Some(conn) => conn,
+        None => {
+            drop(tx_guard);
+            pooled = pg
+                .pool
+                .acquire()
                 .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
-            QueryResult::with_affected_rows(
-                r.rows_affected(),
-                start.elapsed().as_micros() as f64 / 1000.0,
-            )
-        };
-
-        {
-            let mut active = pg.active_queries.lock().await;
-            active.remove(&query_id);
+                .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
+            &mut pooled
         }
-        result
-    } else {
-        drop(tx_guard);
-
-        let mut conn = pg
-            .pool
-            .acquire()
-            .await
-            .map_err(|e| EngineError::connection_failed(e.to_string()))?;
-
-        let backend_pid = fetch_backend_pid(&mut conn).await?;
-        {
-            let mut active = pg.active_queries.lock().await;
-            active.insert(query_id, backend_pid);
-        }
-
-        apply_namespace_on_conn(&mut conn, driver_id, &namespace, query, false).await?;
-
-        let result = if returns_rows {
-            exec_rows_on_conn(&mut conn, &pg.pool, query, start).await?
-        } else {
-            let r = sqlx::query(query)
-                .execute(&mut *conn)
-                .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
-            QueryResult::with_affected_rows(
-                r.rows_affected(),
-                start.elapsed().as_micros() as f64 / 1000.0,
-            )
-        };
-
-        {
-            let mut active = pg.active_queries.lock().await;
-            active.remove(&query_id);
-        }
-        result
     };
 
-    Ok(result)
+    let backend_pid = fetch_backend_pid(conn).await?;
+    pg.active_queries.lock().await.insert(query_id, backend_pid);
+
+    let result = async {
+        apply_namespace_on_conn(conn, driver_id, &namespace, query, in_transaction).await?;
+        if returns_rows {
+            exec_rows_on_conn(conn, query, start).await
+        } else {
+            let result = sqlx::query(sqlx::AssertSqlSafe(query))
+                .execute(&mut **conn)
+                .await
+                .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+            Ok(QueryResult::with_affected_rows(
+                result.rows_affected(),
+                start.elapsed().as_micros() as f64 / 1000.0,
+            ))
+        }
+    }
+    .await;
+
+    // A failed query must go too: its backend soon serves another one, which a
+    // later cancellation would hit.
+    pg.active_queries.lock().await.remove(&query_id);
+    result
 }
 
-/// Execute a SELECT on a transaction-owned connection
+/// Execute a SELECT on the given connection
 async fn exec_rows_on_conn(
-    conn: &mut PoolConnection<Postgres>,
-    pool: &PgPool,
+    conn: &mut PgConnection,
     query: &str,
     start: Instant,
 ) -> EngineResult<QueryResult> {
-    let pg_rows: Vec<PgRow> = sqlx::query(query)
-        .fetch_all(&mut **conn)
+    let pg_rows: Vec<PgRow> = sqlx::query(sqlx::AssertSqlSafe(query))
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| {
-            let msg = e.to_string();
+            let msg = pg_error_message(&e);
             if msg.contains("syntax") {
                 EngineError::syntax_error(msg)
             } else {
@@ -566,12 +596,12 @@ async fn exec_rows_on_conn(
             }
         })?;
 
-    rows_to_result(pg_rows, pool, start).await
+    rows_to_result(pg_rows, conn, start).await
 }
 
 async fn rows_to_result(
     pg_rows: Vec<PgRow>,
-    pool: &PgPool,
+    conn: &mut PgConnection,
     start: Instant,
 ) -> EngineResult<QueryResult> {
     let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
@@ -583,13 +613,8 @@ async fn rows_to_result(
             execution_time_ms,
         });
     }
-    let enum_oids = collect_enum_type_oids(pg_rows[0].columns());
-    let enum_labels = if !enum_oids.is_empty() {
-        load_enum_labels(pool, &enum_oids).await.unwrap_or_default()
-    } else {
-        HashMap::new()
-    };
-    let (columns, rows) = columns_and_rows(&pg_rows, &enum_labels);
+    let ctx = load_decode_context(conn, pg_rows[0].columns()).await;
+    let (columns, rows) = columns_and_rows(&pg_rows, &ctx);
     Ok(QueryResult {
         columns,
         rows,
@@ -615,7 +640,7 @@ pub async fn execute_stream_in_namespace(
         .pool
         .acquire()
         .await
-        .map_err(|e| EngineError::connection_failed(e.to_string()))?;
+        .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
 
     apply_namespace_on_conn(&mut conn, driver_id, &namespace, query, false).await?;
 
@@ -637,12 +662,21 @@ pub async fn execute_stream_in_namespace(
         active.insert(query_id, backend_pid);
     }
 
-    let mut stream = sqlx::query(query).fetch(&mut *conn);
+    // While the rows stream, the connection is busy, and it may be the only one.
+    // A query that cannot be prepared reports it below, when it runs.
+    let ctx = match (&mut *conn)
+        .prepare(sqlx::AssertSqlSafe(query).into_sql_str())
+        .await
+    {
+        Ok(statement) => load_decode_context(&mut *conn, statement.columns()).await,
+        Err(_) => DecodeContext::default(),
+    };
+
+    let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(&mut *conn);
     let mut columns_sent = false;
     let mut row_count = 0;
     let mut stream_error: Option<String> = None;
-    let mut enum_labels: EnumLabelMap = HashMap::new();
-    let mut decoders: Vec<PgDecoder> = Vec::new();
+    let mut types: Vec<PgTypeInfo> = Vec::new();
     let mut batch = Vec::with_capacity(500);
 
     while let Some(item) = stream.next().await {
@@ -650,7 +684,7 @@ pub async fn execute_stream_in_namespace(
             Ok(pg_row) => {
                 if !columns_sent {
                     let columns = get_column_info(&pg_row);
-                    decoders = build_decoders(pg_row.columns());
+                    types = column_types(pg_row.columns());
                     if sender
                         .send(StreamEvent::Columns(columns.clone()))
                         .await
@@ -659,19 +693,9 @@ pub async fn execute_stream_in_namespace(
                         break;
                     }
                     columns_sent = true;
-
-                    let enum_oids = collect_enum_type_oids(pg_row.columns());
-                    if !enum_oids.is_empty() {
-                        match load_enum_labels(&pg.pool, &enum_oids).await {
-                            Ok(labels) => enum_labels = labels,
-                            Err(e) => {
-                                tracing::warn!("Failed to load enum labels: {}", e);
-                            }
-                        }
-                    }
                 }
 
-                let row = convert_row_with_decoders(&pg_row, &decoders, &enum_labels);
+                let row = convert_row(&pg_row, &types, &ctx);
                 batch.push(row);
                 row_count += 1;
 
@@ -689,7 +713,7 @@ pub async fn execute_stream_in_namespace(
                 }
             }
             Err(e) => {
-                let error_msg = e.to_string();
+                let error_msg = pg_error_message(&e);
                 let _ = sender.send(StreamEvent::Error(error_msg.clone())).await;
                 stream_error = Some(error_msg);
                 break;
@@ -719,34 +743,37 @@ pub async fn execute_stream_in_namespace(
 
 // Cancel
 
+pub(super) async fn active_backend_pids(
+    pg: &PgCompatSession,
+    query_id: Option<QueryId>,
+) -> EngineResult<Vec<i32>> {
+    let active = pg.active_queries.lock().await;
+    let backend_pids: Vec<i32> = match query_id {
+        Some(query_id) => match active.get(&query_id) {
+            Some(pid) => vec![*pid],
+            None => return Err(EngineError::execution_error("Query not found")),
+        },
+        None => active.values().copied().collect(),
+    };
+    if backend_pids.is_empty() {
+        return Err(EngineError::execution_error("No active queries to cancel"));
+    }
+    Ok(backend_pids)
+}
+
 pub async fn cancel(
     sessions: &SessionMap,
     session: SessionId,
     query_id: Option<QueryId>,
 ) -> EngineResult<()> {
     let pg = get_session(sessions, session).await?;
-
-    let backend_pids: Vec<i32> = {
-        let active = pg.active_queries.lock().await;
-        if let Some(qid) = query_id {
-            match active.get(&qid) {
-                Some(pid) => vec![*pid],
-                None => return Err(EngineError::execution_error("Query not found")),
-            }
-        } else {
-            active.values().copied().collect()
-        }
-    };
-
-    if backend_pids.is_empty() {
-        return Err(EngineError::execution_error("No active queries to cancel"));
-    }
+    let backend_pids = active_backend_pids(&pg, query_id).await?;
 
     let mut conn = pg
         .pool
         .acquire()
         .await
-        .map_err(|e| EngineError::connection_failed(e.to_string()))?;
+        .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
 
     // `pg_cancel_backend` returns `false` when the PID is unknown or already
     // gone. The original code threw the return value away, so the frontend
@@ -761,7 +788,7 @@ pub async fn cancel(
             .bind(*pid)
             .fetch_one(&mut *conn)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         if !cancelled {
             tracing::warn!(
                 pid = pid,
@@ -771,7 +798,7 @@ pub async fn cancel(
                 .bind(*pid)
                 .fetch_one(&mut *conn)
                 .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
             if !terminated {
                 failures.push(*pid);
             }
@@ -815,7 +842,12 @@ pub async fn begin_transaction(sessions: &SessionMap, session: SessionId) -> Eng
     sqlx::query("BEGIN")
         .execute(&mut *conn)
         .await
-        .map_err(|e| EngineError::execution_error(format!("Failed to begin transaction: {}", e)))?;
+        .map_err(|e| {
+            EngineError::execution_error(format!(
+                "Failed to begin transaction: {}",
+                pg_error_message(&e)
+            ))
+        })?;
 
     *tx = Some(conn);
     Ok(())
@@ -855,7 +887,8 @@ pub async fn commit(sessions: &SessionMap, session: SessionId) -> EngineResult<(
     if let Err(error) = sqlx::query("COMMIT").execute(&mut *conn).await {
         conn.close_on_drop();
         return Err(EngineError::execution_error(format!(
-            "Failed to commit transaction: {error}"
+            "Failed to commit transaction: {}",
+            pg_error_message(&error)
         )));
     }
 
@@ -880,7 +913,10 @@ pub async fn rollback(sessions: &SessionMap, session: SessionId) -> EngineResult
         .execute(&mut *conn)
         .await
         .map_err(|e| {
-            EngineError::execution_error(format!("Failed to rollback transaction: {}", e))
+            EngineError::execution_error(format!(
+                "Failed to rollback transaction: {}",
+                pg_error_message(&e)
+            ))
         })?;
 
     Ok(())
@@ -946,7 +982,7 @@ async fn insert_row_with_qualification(
     let table_name = qualified_table_name(namespace, table, include_database);
 
     let start = Instant::now();
-    let mut tx_guard = pg.lock_transaction().await?;
+    let mut conn = pg.connection().await?;
     // RETURNING adds SELECT privileges/policies to INSERT. Keep optional capture
     // from rejecting writes allowed to an insert-only or row-restricted role.
     // The following image read needs every column, not just the returned key.
@@ -960,16 +996,18 @@ async fn insert_row_with_qualification(
              AND NOT has_column_privilege($1::text, attname, 'SELECT'))",
         )
         .bind(&table_name);
-        if let Some(ref mut conn) = *tx_guard {
-            check.fetch_one(&mut **conn).await
-        } else {
-            check.fetch_one(&pg.pool).await
-        }
-        .map_err(|error| EngineError::execution_error(error.to_string()))?
+        check
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(|error| EngineError::execution_error(pg_error_message(&error)))?
     };
     let mut keys: Vec<&String> = data.columns.keys().collect();
     keys.sort();
 
+    let mut params = Params::default();
+    if !include_database && !keys.is_empty() {
+        params.set_types(load_types(&mut conn, namespace, table).await?);
+    }
     let mut sql = if keys.is_empty() {
         format!("INSERT INTO {} DEFAULT VALUES", table_name)
     } else {
@@ -978,8 +1016,9 @@ async fn insert_row_with_qualification(
             .map(|k| quote_ident(k))
             .collect::<Vec<_>>()
             .join(", ");
-        let params_str = (1..=keys.len())
-            .map(|i| format!("${}", i))
+        let params_str = keys
+            .iter()
+            .map(|k| params.push(k, &data.columns[*k]))
             .collect::<Vec<_>>()
             .join(", ");
         format!(
@@ -998,23 +1037,17 @@ async fn insert_row_with_qualification(
                 .join(", "),
         );
     }
-    let mut query = sqlx::query(&sql);
-    for k in &keys {
-        let val = data.columns.get(*k).unwrap();
-        query = bind_param(query, val);
-    }
+    let query = params.bind(sqlx::query(sqlx::AssertSqlSafe(sql.as_str())));
 
     if can_return {
-        let rows = if let Some(ref mut conn) = *tx_guard {
-            query.fetch_all(&mut **conn).await
-        } else {
-            query.fetch_all(&pg.pool).await
-        }
-        .map_err(|error| EngineError::execution_error(error.to_string()))?;
+        let rows = query
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|error| EngineError::execution_error(pg_error_message(&error)))?;
         let count = rows.len();
         // The INSERT has succeeded. A decoding failure must not report a failed
         // write that a caller could retry; omit optional evidence instead.
-        let returned = rows_to_result(rows, &pg.pool, start).await.ok();
+        let returned = rows_to_result(rows, &mut conn, start).await.ok();
         let returned_values = if let Some(returned) = returned.filter(|_| count == 1) {
             Some(RowData {
                 columns: returned
@@ -1035,13 +1068,9 @@ async fn insert_row_with_qualification(
             returned_values,
         });
     }
-    let result = if let Some(ref mut conn) = *tx_guard {
-        query.execute(&mut **conn).await
-    } else {
-        query.execute(&pg.pool).await
-    };
+    let result = query.execute(&mut *conn).await;
 
-    let result = result.map_err(|e| EngineError::execution_error(e.to_string()))?;
+    let result = result.map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     Ok(QueryResult::with_affected_rows(
         result.rows_affected(),
         start.elapsed().as_micros() as f64 / 1000.0,
@@ -1108,17 +1137,17 @@ async fn update_row_with_qualification(
     let mut pk_keys: Vec<&String> = primary_key.columns.keys().collect();
     pk_keys.sort();
 
-    let mut set_clauses = Vec::new();
-    let mut i = 1;
-    for k in &data_keys {
-        set_clauses.push(format!("{}=${}", quote_ident(k), i));
-        i += 1;
+    let start = Instant::now();
+    let mut conn = pg.connection().await?;
+    let mut params = Params::default();
+    if !include_database {
+        params.set_types(load_types(&mut conn, namespace, table).await?);
     }
-    let mut where_clauses = Vec::new();
-    for k in &pk_keys {
-        where_clauses.push(format!("{}=${}", quote_ident(k), i));
-        i += 1;
-    }
+    let set_clauses: Vec<String> = data_keys
+        .iter()
+        .map(|k| format!("{}={}", quote_ident(k), params.push(k, &data.columns[*k])))
+        .collect();
+    let where_clauses = key_predicates(&mut params, &pk_keys, primary_key);
 
     let sql = format!(
         "UPDATE {} SET {} WHERE {}",
@@ -1127,23 +1156,10 @@ async fn update_row_with_qualification(
         where_clauses.join(" AND ")
     );
 
-    let mut query = sqlx::query(&sql);
-    for k in &data_keys {
-        query = bind_param(query, data.columns.get(*k).unwrap());
-    }
-    for k in &pk_keys {
-        query = bind_param(query, primary_key.columns.get(*k).unwrap());
-    }
+    let query = params.bind(sqlx::query(sqlx::AssertSqlSafe(sql.as_str())));
+    let result = query.execute(&mut *conn).await;
 
-    let start = Instant::now();
-    let mut tx_guard = pg.lock_transaction().await?;
-    let result = if let Some(ref mut conn) = *tx_guard {
-        query.execute(&mut **conn).await
-    } else {
-        query.execute(&pg.pool).await
-    };
-
-    let result = result.map_err(|e| EngineError::execution_error(e.to_string()))?;
+    let result = result.map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     Ok(QueryResult::with_affected_rows(
         result.rows_affected(),
         start.elapsed().as_micros() as f64 / 1000.0,
@@ -1191,12 +1207,13 @@ async fn delete_row_with_qualification(
     let mut pk_keys: Vec<&String> = primary_key.columns.keys().collect();
     pk_keys.sort();
 
-    let mut where_clauses = Vec::new();
-    let mut i = 1;
-    for k in &pk_keys {
-        where_clauses.push(format!("{}=${}", quote_ident(k), i));
-        i += 1;
+    let start = Instant::now();
+    let mut conn = pg.connection().await?;
+    let mut params = Params::default();
+    if !include_database {
+        params.set_types(load_types(&mut conn, namespace, table).await?);
     }
+    let where_clauses = key_predicates(&mut params, &pk_keys, primary_key);
 
     let sql = format!(
         "DELETE FROM {} WHERE {}",
@@ -1204,20 +1221,10 @@ async fn delete_row_with_qualification(
         where_clauses.join(" AND ")
     );
 
-    let mut query = sqlx::query(&sql);
-    for k in &pk_keys {
-        query = bind_param(query, primary_key.columns.get(*k).unwrap());
-    }
+    let query = params.bind(sqlx::query(sqlx::AssertSqlSafe(sql.as_str())));
+    let result = query.execute(&mut *conn).await;
 
-    let start = Instant::now();
-    let mut tx_guard = pg.lock_transaction().await?;
-    let result = if let Some(ref mut conn) = *tx_guard {
-        query.execute(&mut **conn).await
-    } else {
-        query.execute(&pg.pool).await
-    };
-
-    let result = result.map_err(|e| EngineError::execution_error(e.to_string()))?;
+    let result = result.map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     Ok(QueryResult::with_affected_rows(
         result.rows_affected(),
         start.elapsed().as_micros() as f64 / 1000.0,
@@ -1301,25 +1308,29 @@ async fn peek_foreign_key_with_qualification(
             quote_ident(&foreign_key.referenced_table)
         )
     };
-    let column_ref = quote_ident(&foreign_key.referenced_column);
-    let sql = format!(
-        "SELECT * FROM {} WHERE {} = $1 LIMIT {}",
-        table_ref, column_ref, limit
-    );
-
-    let mut query = sqlx::query(&sql);
-    query = bind_param(query, value);
-
     let start = Instant::now();
-    let mut tx_guard = pg.lock_transaction().await?;
-    let pg_rows: Vec<PgRow> = if let Some(ref mut conn) = *tx_guard {
-        query.fetch_all(&mut **conn).await
-    } else {
-        query.fetch_all(&pg.pool).await
+    let mut conn = pg.connection().await?;
+    let mut params = Params::default();
+    if !include_database {
+        let referenced = Namespace::with_schema(namespace.database.clone(), schema);
+        let table = &foreign_key.referenced_table;
+        params.set_types(load_types(&mut conn, &referenced, table).await?);
     }
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    let sql = format!(
+        "SELECT * FROM {} WHERE {} = {} LIMIT {}",
+        table_ref,
+        quote_ident(&foreign_key.referenced_column),
+        params.push(&foreign_key.referenced_column, value),
+        limit
+    );
+    let query = params.bind(sqlx::query(sqlx::AssertSqlSafe(sql.as_str())));
 
-    rows_to_result(pg_rows, &pg.pool, start).await
+    let pg_rows: Vec<PgRow> = query
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+
+    rows_to_result(pg_rows, &mut conn, start).await
 }
 
 // Query Table (paginated)
@@ -1371,67 +1382,102 @@ async fn query_table_with_dialect(
     let offset = options.offset();
 
     let mut where_clauses: Vec<String> = Vec::new();
-    let mut bind_values: Vec<Value> = Vec::new();
+    let mut params = Params::default();
+
+    // Keyset needs a total order. The caller supplies the unique key — it holds
+    // the schema already — so the driver reads no catalog, not even on the
+    // first page. Without a unique key there is no total order and `OFFSET`
+    // stays the honest answer.
+    let keyset = options
+        .keyset_applies()
+        .then(|| {
+            KeysetPlan::new(
+                options.sort_column.as_deref(),
+                matches!(options.sort_direction, Some(SortDirection::Desc)),
+                options.effective_keyset_columns(),
+            )
+        })
+        .flatten();
+    let cursor = match (keyset.as_ref(), options.cursor.as_deref()) {
+        (Some(plan), Some(encoded)) => Some(plan.decode(encoded)?),
+        _ => None,
+    };
+
+    // Integers compare with every numeric column as they are, which spares the
+    // lookup to the ordinary walk over an integer key.
+    let needs_types = options.filters.iter().flatten().any(|filter| {
+        matches!(
+            filter.operator,
+            FilterOperator::Eq
+                | FilterOperator::Neq
+                | FilterOperator::Gt
+                | FilterOperator::Gte
+                | FilterOperator::Lt
+                | FilterOperator::Lte
+        )
+    }) || cursor
+        .iter()
+        .flat_map(|cursor| &cursor.values)
+        .any(|value| !matches!(value, Value::Int(_)));
+    if needs_types && !duckdb_dialect {
+        let mut conn = pg.connection().await?;
+        params.set_types(load_types(&mut conn, namespace, table).await?);
+    }
 
     if let Some(filters) = &options.filters {
         for filter in filters {
             let col_ident = quote_ident(&filter.column);
-            let param_idx = bind_values.len() + 1;
-
             let clause = match filter.operator {
                 FilterOperator::Eq => {
-                    bind_values.push(filter.value.clone());
-                    format!("{} = ${}", col_ident, param_idx)
+                    let value = params.push(&filter.column, &filter.value);
+                    format!("{col_ident} = {value}")
                 }
                 FilterOperator::Neq => {
-                    bind_values.push(filter.value.clone());
-                    format!("{} != ${}", col_ident, param_idx)
+                    let value = params.push(&filter.column, &filter.value);
+                    format!("{col_ident} != {value}")
                 }
                 FilterOperator::Gt => {
-                    bind_values.push(filter.value.clone());
-                    format!("{} > ${}", col_ident, param_idx)
+                    let value = params.push(&filter.column, &filter.value);
+                    format!("{col_ident} > {value}")
                 }
                 FilterOperator::Gte => {
-                    bind_values.push(filter.value.clone());
-                    format!("{} >= ${}", col_ident, param_idx)
+                    let value = params.push(&filter.column, &filter.value);
+                    format!("{col_ident} >= {value}")
                 }
                 FilterOperator::Lt => {
-                    bind_values.push(filter.value.clone());
-                    format!("{} < ${}", col_ident, param_idx)
+                    let value = params.push(&filter.column, &filter.value);
+                    format!("{col_ident} < {value}")
                 }
                 FilterOperator::Lte => {
-                    bind_values.push(filter.value.clone());
-                    format!("{} <= ${}", col_ident, param_idx)
+                    let value = params.push(&filter.column, &filter.value);
+                    format!("{col_ident} <= {value}")
                 }
                 FilterOperator::Like => {
                     // Cast to text so substring search works on every column type
                     // (numbers, booleans, dates…), not just text columns. Mirrors
                     // the global-search behavior below.
-                    bind_values.push(filter.value.clone());
-                    format!("{}::text ILIKE ${}", col_ident, param_idx)
+                    let pattern = params.push_text(pg_binary::member_text(&filter.value));
+                    format!("{col_ident}::text ILIKE {pattern}")
                 }
                 FilterOperator::IsNull => format!("{} IS NULL", col_ident),
                 FilterOperator::IsNotNull => format!("{} IS NOT NULL", col_ident),
                 FilterOperator::Regex => {
-                    filter.value.as_text().ok_or_else(|| {
+                    let pattern = filter.value.as_text().ok_or_else(|| {
                         EngineError::syntax_error(
                             "regex operator requires a string value in 'value'",
                         )
                     })?;
-                    bind_values.push(filter.value.clone());
+                    let pattern = params.push_text(pattern.to_string());
                     let flags = filter.options.sanitized_regex_flags();
                     if duckdb_dialect {
                         if flags.is_empty() {
-                            format!("regexp_matches({}::VARCHAR, ${})", col_ident, param_idx)
+                            format!("regexp_matches({col_ident}::VARCHAR, {pattern})")
                         } else {
-                            format!(
-                                "regexp_matches({}::VARCHAR, ${}, '{}')",
-                                col_ident, param_idx, flags
-                            )
+                            format!("regexp_matches({col_ident}::VARCHAR, {pattern}, '{flags}')")
                         }
                     } else {
                         let op = if flags.contains('i') { "~*" } else { "~" };
-                        format!("{} {} ${}", col_ident, op, param_idx)
+                        format!("{col_ident} {op} {pattern}")
                     }
                 }
                 FilterOperator::Text => {
@@ -1441,16 +1487,15 @@ async fn query_table_with_dialect(
                         )
                     })?;
                     if duckdb_dialect {
-                        bind_values.push(Value::Text(format!("%{term}%")));
-                        format!("{}::VARCHAR ILIKE ${}", col_ident, param_idx)
+                        let pattern = params.push_text(format!("%{term}%"));
+                        format!("{col_ident}::VARCHAR ILIKE {pattern}")
                     } else {
-                        bind_values.push(filter.value.clone());
+                        let term = params.push_text(term.to_string());
                         let lang = filter.options.sanitized_text_language("english");
                         // `lang` is guaranteed to be `[a-z_]{1,32}`, safe to
                         // interpolate into the SQL function call.
                         format!(
-                            "to_tsvector('{}', {}::text) @@ plainto_tsquery('{}', ${})",
-                            lang, col_ident, lang, param_idx
+                            "to_tsvector('{lang}', {col_ident}::text) @@ plainto_tsquery('{lang}', {term})"
                         )
                     }
                 }
@@ -1468,17 +1513,13 @@ async fn query_table_with_dialect(
             let anchored = options.effective_search_mode() == SearchMode::StartsWith;
             let mut search_clauses: Vec<String> = Vec::new();
             for col_name in scope {
-                bind_values.push(Value::Text(options.search_pattern(search_term)));
+                let pattern = params.push_text(options.search_pattern(search_term));
                 // Anchored mode drops both the cast and the case folding: either
                 // one makes the expression stop matching an index on the column.
                 search_clauses.push(if anchored {
-                    format!("{} LIKE ${}", quote_ident(col_name), bind_values.len())
+                    format!("{} LIKE {pattern}", quote_ident(col_name))
                 } else {
-                    format!(
-                        "{}::text ILIKE ${}",
-                        quote_ident(col_name),
-                        bind_values.len()
-                    )
+                    format!("{}::text ILIKE {pattern}", quote_ident(col_name))
                 });
             }
             if !search_clauses.is_empty() {
@@ -1504,16 +1545,16 @@ async fn query_table_with_dialect(
                         .await
                 }
             }
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
             let mut search_clauses: Vec<String> = Vec::new();
             for col_row in &columns_rows {
                 let col_name: String = col_row
                     .try_get("column_name")
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
                 let data_type: String = col_row
                     .try_get("data_type")
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
                 let normalized_type = data_type.to_ascii_uppercase();
                 let is_unsearchable = if duckdb_dialect {
@@ -1526,8 +1567,7 @@ async fn query_table_with_dialect(
                 }
 
                 let col_ident = quote_ident(&col_name);
-                let param_idx = bind_values.len() + 1;
-                bind_values.push(Value::Text(format!("%{}%", search_term)));
+                let pattern = params.push_text(format!("%{}%", search_term));
 
                 let is_text = matches!(
                     data_type.as_str(),
@@ -1540,9 +1580,9 @@ async fn query_table_with_dialect(
                         | "citext"
                 );
                 if is_text {
-                    search_clauses.push(format!("{} ILIKE ${}", col_ident, param_idx));
+                    search_clauses.push(format!("{col_ident} ILIKE {pattern}"));
                 } else {
-                    search_clauses.push(format!("{}::text ILIKE ${}", col_ident, param_idx));
+                    search_clauses.push(format!("{col_ident}::text ILIKE {pattern}"));
                 }
             }
 
@@ -1558,32 +1598,18 @@ async fn query_table_with_dialect(
         format!(" WHERE {}", where_clauses.join(" AND "))
     };
 
-    // Keyset needs a total order. The caller supplies the unique key — it holds
-    // the schema already — so the driver reads no catalog, not even on the
-    // first page. Without a unique key there is no total order and `OFFSET`
-    // stays the honest answer.
-    let keyset = options
-        .keyset_applies()
-        .then(|| {
-            KeysetPlan::new(
-                options.sort_column.as_deref(),
-                matches!(options.sort_direction, Some(SortDirection::Desc)),
-                options.effective_keyset_columns(),
-            )
-        })
-        .flatten();
-
-    // Cursor binds live apart from `bind_values`: the count must stay a count of
-    // the filtered set, not of what is left after the boundary.
-    let mut cursor_values: Vec<Value> = Vec::new();
+    // The count must stay a count of the filtered set, not of what is left after
+    // the boundary: it binds the values collected up to here only.
+    let filter_count = params.len();
     let mut cursor_sql = String::new();
-    if let (Some(plan), Some(encoded)) = (keyset.as_ref(), options.cursor.as_deref()) {
-        let base = bind_values.len();
-        cursor_sql = plan.predicate(
-            |col| quote_ident(col),
-            |index| format!("${}", base + index + 1),
-        );
-        cursor_values = plan.decode(encoded)?.values;
+    if let (Some(plan), Some(cursor)) = (keyset.as_ref(), cursor.as_ref()) {
+        let boundary: Vec<String> = cursor
+            .keys
+            .iter()
+            .zip(&cursor.values)
+            .map(|(key, value)| params.push(&key.column, value))
+            .collect();
+        cursor_sql = plan.predicate(|col| quote_ident(col), |index| boundary[index].clone());
     }
 
     let order_sql = if let Some(sort_col) = &options.sort_column {
@@ -1606,10 +1632,10 @@ async fn query_table_with_dialect(
             "SELECT COUNT(*)::bigint AS cnt FROM {}{}",
             table_ref, where_sql
         );
-        let mut count_query = sqlx::query(&count_sql);
-        for val in &bind_values {
-            count_query = bind_param(count_query, val);
-        }
+        let count_query = params.bind_first(
+            filter_count,
+            sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str())),
+        );
 
         // Pinned to a single connection, whose backend PID is registered under
         // the caller's query id: without it `cancel` has nothing to target and
@@ -1628,7 +1654,7 @@ async fn query_table_with_dialect(
                     .pool
                     .acquire()
                     .await
-                    .map_err(|e| EngineError::connection_failed(e.to_string()))?;
+                    .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
                 let pid = fetch_backend_pid(&mut conn).await?;
                 track_query(&pg, options.query_id, pid).await;
                 let outcome = count_query.fetch_one(&mut *conn).await;
@@ -1636,11 +1662,11 @@ async fn query_table_with_dialect(
                 outcome
             }
         }
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let total_rows: i64 = count_row
             .try_get("cnt")
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         Some(total_rows.max(0) as u64)
     } else {
         None
@@ -1666,23 +1692,32 @@ async fn query_table_with_dialect(
         )
     };
 
-    let mut data_query = sqlx::query(&data_sql);
-    for val in &bind_values {
-        data_query = bind_param(data_query, val);
-    }
-    for val in &cursor_values {
-        data_query = bind_param(data_query, val);
-    }
+    let data_query = params.bind(sqlx::query(sqlx::AssertSqlSafe(data_sql.as_str())));
 
-    let pg_rows: Vec<PgRow> = {
+    let (pg_rows, ctx) = {
         let mut tx_guard = pg.lock_transaction().await?;
-        if let Some(ref mut conn) = *tx_guard {
-            data_query.fetch_all(&mut **conn).await
-        } else {
-            data_query.fetch_all(&pg.pool).await
-        }
-    }
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        let mut pooled;
+        let conn = match *tx_guard {
+            Some(ref mut conn) => conn,
+            None => {
+                pooled = pg
+                    .pool
+                    .acquire()
+                    .await
+                    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+                &mut pooled
+            }
+        };
+        let rows: Vec<PgRow> = data_query
+            .fetch_all(&mut **conn)
+            .await
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+        let ctx = match rows.first() {
+            Some(row) => load_decode_context(&mut **conn, row.columns()).await,
+            None => DecodeContext::default(),
+        };
+        (rows, ctx)
+    };
 
     let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
@@ -1730,15 +1765,7 @@ async fn query_table_with_dialect(
             execution_time_ms,
         }
     } else {
-        let enum_oids = collect_enum_type_oids(pg_rows[0].columns());
-        let enum_labels = if !enum_oids.is_empty() {
-            load_enum_labels(&pg.pool, &enum_oids)
-                .await
-                .unwrap_or_default()
-        } else {
-            HashMap::new()
-        };
-        let (columns, rows) = columns_and_rows(&pg_rows, &enum_labels);
+        let (columns, rows) = columns_and_rows(&pg_rows, &ctx);
         QueryResult {
             columns,
             rows,
@@ -1812,249 +1839,6 @@ async fn pg_row_estimate(pool: &PgPool, schema: &str, table: &str) -> (Option<u6
 
 // Describe Table
 
-pub async fn describe_table_core(
-    sessions: &SessionMap,
-    session: SessionId,
-    namespace: &Namespace,
-    table: &str,
-    use_pg_stat: bool,
-) -> EngineResult<TableSchema> {
-    let pg = get_session(sessions, session).await?;
-    let pool = &pg.pool;
-    let schema = namespace.schema.as_deref().unwrap_or("public");
-
-    // Columns
-    let column_rows: Vec<(String, String, String, Option<String>, String)> = sqlx::query_as(
-        r#"
-        SELECT column_name::text, data_type::text, is_nullable::text, column_default::text,
-               is_identity::text
-        FROM information_schema.columns
-        WHERE table_schema = $1 AND table_name = $2
-        ORDER BY ordinal_position
-        "#,
-    )
-    .bind(schema)
-    .bind(table)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-    // Primary keys
-    let pk_rows: Vec<(String,)> = sqlx::query_as(
-        r#"
-        SELECT a.attname::text
-        FROM pg_index i
-        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-        JOIN pg_class c ON c.oid = i.indrelid
-        JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE i.indisprimary AND n.nspname = $1 AND c.relname = $2
-        ORDER BY array_position(i.indkey, a.attnum)
-        "#,
-    )
-    .bind(schema)
-    .bind(table)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-    let pk_columns: Vec<String> = pk_rows.into_iter().map(|(n,)| n).collect();
-
-    // Foreign keys
-    let fk_rows: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
-        r#"
-        SELECT
-            kcu.column_name::text,
-            ccu.table_name::text AS foreign_table_name,
-            ccu.column_name::text AS foreign_column_name,
-            ccu.table_schema::text AS foreign_table_schema,
-            tc.constraint_name::text
-        FROM information_schema.table_constraints AS tc
-        JOIN information_schema.key_column_usage AS kcu
-            ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
-        JOIN information_schema.constraint_column_usage AS ccu
-            ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
-        WHERE tc.constraint_type = 'FOREIGN KEY'
-            AND tc.table_schema = $1 AND tc.table_name = $2
-        "#,
-    )
-    .bind(schema)
-    .bind(table)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-    let foreign_keys: Vec<ForeignKey> = fk_rows
-        .into_iter()
-        .map(
-            |(col, ref_table, ref_col, ref_schema, constraint_name)| ForeignKey {
-                column: col,
-                referenced_table: ref_table,
-                referenced_column: ref_col,
-                referenced_schema: Some(ref_schema),
-                referenced_database: None,
-                constraint_name,
-                is_virtual: false,
-            },
-        )
-        .collect();
-
-    let columns: Vec<TableColumn> = column_rows
-        .into_iter()
-        .map(
-            |(name, data_type, is_nullable, default_value, is_identity)| {
-                let is_auto_increment = is_identity == "YES"
-                    || default_value
-                        .as_deref()
-                        .is_some_and(|d| d.contains("nextval("));
-                TableColumn {
-                    is_primary_key: pk_columns.contains(&name),
-                    name,
-                    data_type,
-                    nullable: is_nullable == "YES",
-                    default_value,
-                    is_auto_increment,
-                }
-            },
-        )
-        .collect();
-
-    // Row count estimation
-    const SMALL_TABLE_MAX_ROWS: i64 = 100_000;
-    const SMALL_TABLE_MAX_BYTES: i64 = 64 * 1024 * 1024;
-
-    let (estimate_rows, total_bytes) = if use_pg_stat {
-        // PostgreSQL: use pg_stat_user_tables + pg_class
-        let stats: Option<(Option<i64>, Option<f64>, i64)> = sqlx::query_as(
-            r#"
-            SELECT s.n_live_tup::bigint, c.reltuples::double precision,
-                   pg_total_relation_size(c.oid)::bigint
-            FROM pg_class c
-            JOIN pg_namespace n ON n.oid = c.relnamespace
-            LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
-            WHERE n.nspname = $1 AND c.relname = $2
-            "#,
-        )
-        .bind(schema)
-        .bind(table)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let (n_live_tup, reltuples, total_bytes) = stats.unwrap_or((None, None, 0));
-        let est = n_live_tup.or_else(|| {
-            reltuples.and_then(|r| {
-                if r >= 0.0 {
-                    Some(r.floor() as i64)
-                } else {
-                    None
-                }
-            })
-        });
-        (est, total_bytes)
-    } else {
-        // CockroachDB: pg_stat_user_tables may not be populated reliably
-        let stats: Option<(Option<f64>, i64)> = sqlx::query_as(
-            r#"
-            SELECT c.reltuples::double precision,
-                   pg_total_relation_size(c.oid)::bigint
-            FROM pg_class c
-            JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = $1 AND c.relname = $2
-            "#,
-        )
-        .bind(schema)
-        .bind(table)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let (reltuples, total_bytes) = stats.unwrap_or((None, 0));
-        let est = reltuples.and_then(|r| {
-            if r >= 0.0 {
-                Some(r.floor() as i64)
-            } else {
-                None
-            }
-        });
-        (est, total_bytes)
-    };
-
-    let small_by_rows = estimate_rows
-        .map(|v| v <= SMALL_TABLE_MAX_ROWS)
-        .unwrap_or(false);
-    let small_by_bytes = total_bytes <= SMALL_TABLE_MAX_BYTES;
-    let should_count_exact = small_by_rows || small_by_bytes;
-
-    let row_count_estimate = if should_count_exact {
-        let count_sql = format!(
-            "SELECT COUNT(*)::bigint FROM {}.{}",
-            quote_ident(schema),
-            quote_ident(table)
-        );
-        let exact_count: i64 = sqlx::query_scalar(&count_sql)
-            .fetch_one(pool)
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-        if exact_count < 0 {
-            None
-        } else {
-            Some(exact_count as u64)
-        }
-    } else {
-        estimate_rows.and_then(|c| if c < 0 { None } else { Some(c as u64) })
-    };
-
-    // Indexes
-    let index_rows: Vec<(String, Vec<String>, bool, bool, Option<String>)> = sqlx::query_as(
-        r#"
-        SELECT i.relname AS index_name,
-               array_agg(a.attname ORDER BY x.ordinality)::text[] AS columns,
-               ix.indisunique AS is_unique,
-               ix.indisprimary AS is_primary,
-               am.amname AS index_type
-        FROM pg_index ix
-        JOIN pg_class i ON i.oid = ix.indexrelid
-        JOIN pg_class t ON t.oid = ix.indrelid
-        JOIN pg_namespace n ON n.oid = t.relnamespace
-        JOIN pg_am am ON am.oid = i.relam
-        CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS x(attnum, ordinality)
-        JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = x.attnum
-        WHERE n.nspname = $1 AND t.relname = $2
-        GROUP BY i.relname, ix.indisunique, ix.indisprimary, am.amname
-        "#,
-    )
-    .bind(schema)
-    .bind(table)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-    let indexes: Vec<TableIndex> = index_rows
-        .into_iter()
-        .map(
-            |(name, columns, is_unique, is_primary, index_type)| TableIndex {
-                name,
-                columns,
-                is_unique,
-                is_primary,
-                index_type,
-            },
-        )
-        .collect();
-
-    Ok(TableSchema {
-        columns,
-        primary_key: if pk_columns.is_empty() {
-            None
-        } else {
-            Some(pk_columns)
-        },
-        foreign_keys,
-        row_count_estimate,
-        indexes,
-    })
-}
-
 // Namespaces & collections (default PG-compat implementation, matviews included)
 
 /// Default `list_namespaces` implementation: lists every non-system schema in
@@ -2070,7 +1854,7 @@ pub async fn list_namespaces_default(
     let current_db: (String,) = sqlx::query_as("SELECT current_database()")
         .fetch_one(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let rows: Vec<(String,)> = sqlx::query_as(
         r#"
@@ -2083,7 +1867,7 @@ pub async fn list_namespaces_default(
     )
     .fetch_all(pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     Ok(rows
         .into_iter()
@@ -2125,7 +1909,7 @@ pub async fn list_collections_default(
     .bind(&search_pattern)
     .fetch_one(pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let mut query_str = r#"
         SELECT name, ctype FROM (
@@ -2151,13 +1935,13 @@ pub async fn list_collections_default(
         }
     }
 
-    let rows: Vec<(String, String)> = sqlx::query_as(&query_str)
+    let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
         .bind(schema)
         .bind(&search_pattern)
         .bind(&search_pattern)
         .fetch_all(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let collections = rows
         .into_iter()
@@ -2215,7 +1999,7 @@ pub async fn list_routines(
     .bind(&type_filter)
     .fetch_one(pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let mut query_str = r#"
         SELECT p.proname::text, p.prokind::text,
@@ -2239,14 +2023,14 @@ pub async fn list_routines(
     }
 
     let rows: Vec<(String, String, String, Option<String>, Option<String>)> =
-        sqlx::query_as(&query_str)
+        sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
             .bind(schema)
             .bind(&search_pattern)
             .bind(&search_pattern)
             .bind(&type_filter)
             .fetch_all(pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let routines = rows
         .into_iter()
@@ -2324,7 +2108,7 @@ pub async fn get_routine_definition(
         .bind(args_bind)
         .fetch_optional(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?
         .ok_or_else(|| {
             EngineError::execution_error(format!(
                 "Routine '{}' not found in schema '{}'",
@@ -2370,10 +2154,10 @@ pub async fn drop_routine(
     );
 
     let start = Instant::now();
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .execute(&pg.pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     Ok(RoutineOperationResult {
         success: true,
@@ -2410,7 +2194,7 @@ pub async fn list_triggers(
     .bind(&search_pattern)
     .fetch_one(pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let mut query_str = r#"
         SELECT t.tgname::text, c.relname::text, t.tgtype::int,
@@ -2432,12 +2216,13 @@ pub async fn list_triggers(
         }
     }
 
-    let rows: Vec<(String, String, i32, String, String)> = sqlx::query_as(&query_str)
-        .bind(schema)
-        .bind(&search_pattern)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+    let rows: Vec<(String, String, i32, String, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
+            .bind(schema)
+            .bind(&search_pattern)
+            .fetch_all(pool)
+            .await
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     let triggers = rows
         .into_iter()
@@ -2485,7 +2270,7 @@ pub async fn get_trigger_definition(
     .bind(trigger_name)
     .fetch_optional(&pg.pool)
     .await
-    .map_err(|e| EngineError::execution_error(e.to_string()))?
+    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?
     .ok_or_else(|| EngineError::execution_error("Trigger not found"))?;
 
     let (name, table_name, tg_type, enabled_char, function_name, definition) = row;
@@ -2520,10 +2305,10 @@ pub async fn drop_trigger(
     );
 
     let start = Instant::now();
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .execute(&pg.pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     Ok(TriggerOperationResult {
         success: true,
@@ -2554,10 +2339,10 @@ pub async fn toggle_trigger(
     );
 
     let start = Instant::now();
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .execute(&pg.pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
     Ok(TriggerOperationResult {
         success: true,
@@ -2584,17 +2369,20 @@ pub async fn create_schema(
     }
 
     let query = format!("CREATE SCHEMA {}", quote_ident(name));
-    sqlx::query(&query).execute(&pg.pool).await.map_err(|e| {
-        tracing::error!("{}: Failed to create schema: {}", driver_label, e);
-        let msg = e.to_string();
-        if msg.contains("permission denied") {
-            EngineError::auth_failed(format!("Permission denied: {}", msg))
-        } else if msg.contains("exists") {
-            EngineError::validation(format!("Schema '{}' already exists", name))
-        } else {
-            EngineError::execution_error(msg)
-        }
-    })?;
+    sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
+        .execute(&pg.pool)
+        .await
+        .map_err(|e| {
+            tracing::error!("{}: Failed to create schema: {}", driver_label, e);
+            let msg = pg_error_message(&e);
+            if msg.contains("permission denied") {
+                EngineError::auth_failed(format!("Permission denied: {}", msg))
+            } else if msg.contains("exists") {
+                EngineError::validation(format!("Schema '{}' already exists", name))
+            } else {
+                EngineError::execution_error(msg)
+            }
+        })?;
 
     Ok(())
 }
@@ -2614,23 +2402,43 @@ pub async fn drop_schema(
     }
 
     let query = format!("DROP SCHEMA {} CASCADE", quote_ident(name));
-    sqlx::query(&query).execute(&pg.pool).await.map_err(|e| {
-        tracing::error!("{}: Failed to drop schema: {}", driver_label, e);
-        let msg = e.to_string();
-        if msg.contains("permission denied") {
-            EngineError::auth_failed(format!("Permission denied: {}", msg))
-        } else if msg.contains("does not exist") {
-            EngineError::validation(format!("Schema '{}' does not exist", name))
-        } else {
-            EngineError::execution_error(msg)
-        }
-    })?;
+    sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
+        .execute(&pg.pool)
+        .await
+        .map_err(|e| {
+            tracing::error!("{}: Failed to drop schema: {}", driver_label, e);
+            let msg = pg_error_message(&e);
+            if msg.contains("permission denied") {
+                EngineError::auth_failed(format!("Permission denied: {}", msg))
+            } else if msg.contains("does not exist") {
+                EngineError::validation(format!("Schema '{}' does not exist", name))
+            } else {
+                EngineError::execution_error(msg)
+            }
+        })?;
 
     tracing::info!("{}: Successfully dropped schema '{}'", driver_label, name);
     Ok(())
 }
 
 // Internal helpers
+
+async fn load_types(
+    conn: &mut PgConnection,
+    namespace: &Namespace,
+    table: &str,
+) -> EngineResult<ColumnTypes> {
+    let schema = namespace.schema.as_deref().unwrap_or("public");
+    ColumnTypes::load(conn, schema, table)
+        .await
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))
+}
+
+fn key_predicates(params: &mut Params, keys: &[&String], row: &RowData) -> Vec<String> {
+    keys.iter()
+        .map(|k| format!("{}={}", quote_ident(k), params.push(k, &row.columns[*k])))
+        .collect()
+}
 
 fn qualified_table_name(namespace: &Namespace, table: &str, include_database: bool) -> String {
     if include_database {
@@ -2792,7 +2600,14 @@ mod tests {
         let params: HashMap<&str, String> = query
             .split('&')
             .filter_map(|pair| pair.split_once('='))
-            .map(|(k, v)| (k, percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned()))
+            .map(|(k, v)| {
+                (
+                    k,
+                    percent_encoding::percent_decode_str(v)
+                        .decode_utf8_lossy()
+                        .into_owned(),
+                )
+            })
             .collect();
         assert_eq!(params["sslrootcert"], "/certs/ca.crt");
         assert_eq!(params["sslcert"], r"C:\Users\me\My Certs\client&1.crt");

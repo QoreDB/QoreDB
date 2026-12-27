@@ -9,6 +9,12 @@
 #[cfg(any(feature = "driver-cassandra", feature = "driver-scylladb"))]
 pub mod cassandra_safety;
 pub mod clickhouse_safety;
+#[cfg(any(
+    feature = "driver-sqlite",
+    feature = "driver-duckdb",
+    feature = "driver-motherduck"
+))]
+mod create_table_sql;
 pub mod drivers;
 pub mod fulltext_strategy;
 pub mod mongo_pipeline;

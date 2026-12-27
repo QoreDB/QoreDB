@@ -23,6 +23,16 @@ export default defineConfig(async () => ({
     },
   },
 
+  build: {
+    rolldownOptions: {
+      output: {
+        // Left to itself, Rolldown spreads what the first screen loads over a
+        // hundred files, which weigh more once compressed.
+        codeSplitting: { groups: [{ name: 'initial', tags: ['$initial'] }] },
+      },
+    },
+  },
+
   test: {
     environment: 'node',
     globals: true,

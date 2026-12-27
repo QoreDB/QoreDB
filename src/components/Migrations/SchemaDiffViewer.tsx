@@ -8,16 +8,15 @@
 import { AlertTriangle, ArrowLeftRight, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Driver } from '@/lib/connection/drivers';
-import type { SchemaDelta } from '@/lib/migrations/schemaCompare';
-import { compareSnapshots, stripDatabaseKey } from '@/lib/migrations/schemaCompare';
-import { captureSnapshot } from '@/lib/migrations/schemaDiff';
 import {
+  captureSchemaSnapshot,
+  compareSchemaSnapshots,
   connectSavedConnection,
   disconnect,
   listSavedConnections,
   type Namespace,
   type SavedConnection,
+  type SchemaDelta,
 } from '@/lib/tauri';
 import { useWorkspace } from '@/providers/WorkspaceProvider';
 import { SchemaDeltaView } from './SchemaDeltaView';
@@ -102,20 +101,17 @@ export function SchemaDiffViewer({
         if (cancelled) return;
 
         const [leftCap, rightCap] = await Promise.all([
-          captureSnapshot(leftSession, left.driver as Driver, anchorDatabase ?? left.database),
-          captureSnapshot(rightSession, right.driver as Driver, right.database),
+          captureSchemaSnapshot(leftSession, anchorDatabase ?? left.database),
+          captureSchemaSnapshot(rightSession, right.database),
         ]);
         if (cancelled) return;
 
-        // In the database-agnostic keyspace, exclude tables that failed to describe
-        // on either side so they aren't reported as one-sided additions/removals.
-        const ignoreKeys = new Set(
-          [...leftCap.failedTables, ...rightCap.failedTables].map(stripDatabaseKey)
-        );
-        const delta = compareSnapshots(leftCap.snapshot, rightCap.snapshot, {
+        const delta = await compareSchemaSnapshots(leftCap.snapshot, rightCap.snapshot, {
           ignoreDatabase: true,
-          ignoreKeys,
+          // Not reported as missing from the side that could not read them.
+          ignoreTables: [...leftCap.failedTables, ...rightCap.failedTables],
         });
+        if (cancelled) return;
         setState({
           status: 'ready',
           delta,

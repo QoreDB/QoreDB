@@ -4,10 +4,13 @@ import {
   Database,
   Download,
   Eraser,
+  Eye,
+  EyeOff,
   FileCode,
   Plus,
   RefreshCw,
   Sparkles,
+  Star,
   Trash2,
   Upload,
   Wrench,
@@ -44,6 +47,10 @@ interface DatabaseContextMenuProps {
   canImportSql: boolean;
   canTruncateAll: boolean;
   isDocument?: boolean;
+  isFavorite?: boolean;
+  isHidden?: boolean;
+  onToggleFavorite?: () => void;
+  onToggleHidden?: () => void;
   children: ReactNode;
 }
 
@@ -65,6 +72,10 @@ export function DatabaseContextMenu({
   canImportSql,
   canTruncateAll,
   isDocument,
+  isFavorite,
+  isHidden,
+  onToggleFavorite,
+  onToggleHidden,
   children,
 }: DatabaseContextMenuProps) {
   const { t } = useTranslation();
@@ -85,6 +96,19 @@ export function DatabaseContextMenu({
           <ContextMenuItem onSelect={onAiSummarize}>
             <Sparkles size={14} />
             {t('ai.explain.summarizeSchema')}
+          </ContextMenuItem>
+        )}
+        {(onToggleFavorite || onToggleHidden) && <ContextMenuSeparator />}
+        {onToggleFavorite && (
+          <ContextMenuItem onSelect={onToggleFavorite}>
+            <Star size={14} className={isFavorite ? 'fill-current' : undefined} />
+            {t(isFavorite ? 'dbtree.unsetFavorite' : 'dbtree.setFavorite')}
+          </ContextMenuItem>
+        )}
+        {onToggleHidden && (
+          <ContextMenuItem onSelect={onToggleHidden}>
+            {isHidden ? <Eye size={14} /> : <EyeOff size={14} />}
+            {t(isHidden ? 'dbtree.unhide' : 'dbtree.hide')}
           </ContextMenuItem>
         )}
         {canBackup && onBackup && onRestore ? (

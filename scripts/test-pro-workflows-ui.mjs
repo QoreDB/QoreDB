@@ -70,8 +70,10 @@ try {
   assert.equal(promptRequests.length, 1);
   assert.equal(await page.locator('#qv-amount').inputValue(), '9007199254740993');
   await page.locator('#qv-text').press('Escape');
-  await page.getByRole('dialog').waitFor({ state: 'detached' });
-  assert.equal(await useQuery.evaluate(element => document.activeElement === element), true);
+  await page.locator('#qv-text').waitFor({ state: 'detached' });
+  // Focus comes back just after the dialog is gone.
+  const button = await useQuery.elementHandle();
+  await page.waitForFunction(element => document.activeElement === element, button);
   await page.waitForFunction(() => getComputedStyle(document.activeElement.parentElement).opacity === '1');
   assert.equal(await useQuery.evaluate(element => getComputedStyle(element.parentElement).opacity), '1');
   await useQuery.press('Enter');

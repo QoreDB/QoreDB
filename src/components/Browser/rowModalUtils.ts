@@ -3,6 +3,7 @@
 import { isDocumentDatabase } from '../../lib/connection/driverCapabilities';
 import type { Driver } from '../../lib/connection/drivers';
 import type { TableColumn, TableSchema, Value } from '../../lib/tauri';
+import { editableText, parseInputValue } from '../Grid/hooks/useValueParsing';
 
 export type RowModalMode = 'insert' | 'update';
 
@@ -51,7 +52,7 @@ export function buildInitialRowModalState({
         initialForm[col.name] = '';
       } else {
         initialNulls[col.name] = false;
-        initialForm[col.name] = String(val);
+        initialForm[col.name] = editableText(val);
       }
     } else {
       initialForm[col.name] = '';
@@ -86,7 +87,7 @@ export function buildInitialRowModalState({
           initialForm[key] = '';
         } else {
           initialNulls[key] = false;
-          initialForm[key] = typeof val === 'object' ? JSON.stringify(val) : String(val);
+          initialForm[key] = editableText(val);
         }
       }
     });
@@ -105,7 +106,9 @@ export function parseValue(value: string, dataType: string): Value {
     type.includes('numeric')
   ) {
     if (value === '' || value === undefined) return null;
-    return Number(value);
+    // Digits a double cannot hold, and text that is no number, must reach the
+    // server as typed: `NaN` would leave as a NULL.
+    return parseInputValue(value, type);
   }
   if (type.includes('bool')) {
     return value === 'true' || value === '1' || value === 'yes';
@@ -140,12 +143,14 @@ export function buildColumnsData({
   const data: Record<string, Value> = {};
 
   columns.forEach(col => {
+    // The database computes it and refuses any value, NULL included.
+    if (col.generated) return;
     if (nulls[col.name]) {
       data[col.name] = null;
       return;
     }
     const rawVal = formData[col.name];
-    if (rawVal === '' && col.default_value) {
+    if (rawVal === '' && (col.default_value || col.is_auto_increment)) {
       return;
     }
     data[col.name] = parseValue(rawVal, col.data_type);
@@ -233,7 +238,7 @@ export function buildRowUpdateData({
       // Compare the form before parsing: an unchanged numeric placeholder is not a NULL update.
       return (
         isNull !== (previous === null) ||
-        (!isNull && formData[column.name] !== String(previous ?? ''))
+        (!isNull && formData[column.name] !== (previous == null ? '' : editableText(previous)))
       );
     }),
     formData,

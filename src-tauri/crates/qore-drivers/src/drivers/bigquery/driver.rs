@@ -384,6 +384,7 @@ impl DataEngine for BigQueryDriver {
                 default_value: None,
                 is_primary_key: primary_key.contains(&f.name),
                 is_auto_increment: false,
+                ..Default::default()
             })
             .collect();
         let foreign_keys = info
@@ -400,6 +401,7 @@ impl DataEngine for BigQueryDriver {
                     referenced_database: referenced.project_id.clone(),
                     constraint_name: fk.name.clone(),
                     is_virtual: false,
+                    ..Default::default()
                 })
             })
             .collect();
@@ -409,6 +411,7 @@ impl DataEngine for BigQueryDriver {
             foreign_keys,
             row_count_estimate: info.num_rows.and_then(|n| n.parse().ok()),
             indexes: Vec::new(),
+            ..Default::default()
         })
     }
 

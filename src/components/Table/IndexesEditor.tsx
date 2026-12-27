@@ -68,24 +68,38 @@ export function IndexesEditor({
                   className="h-8 text-sm"
                 />
               </div>
-              <div className="space-y-1">
-                <label htmlFor={`idx-cols-${idx._id}`} className="text-xs text-muted-foreground">
-                  {t('createTable.indexColumns')}
-                </label>
-                <Input
-                  id={`idx-cols-${idx._id}`}
-                  value={idx.columns.join(', ')}
-                  onChange={e => onUpdate(index, { columns: parseColumnList(e.target.value) })}
-                  placeholder={availableSourceColumns.slice(0, 2).join(', ') || 'col_a, col_b'}
-                  className="h-8 text-sm"
-                  list={`idx-cols-list-${idx._id}`}
-                />
-                <datalist id={`idx-cols-list-${idx._id}`}>
-                  {availableSourceColumns.map(c => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
-              </div>
+              {idx.body === undefined ? (
+                <div className="space-y-1">
+                  <label htmlFor={`idx-cols-${idx._id}`} className="text-xs text-muted-foreground">
+                    {t('createTable.indexColumns')}
+                  </label>
+                  <Input
+                    id={`idx-cols-${idx._id}`}
+                    value={idx.columns.join(', ')}
+                    onChange={e => onUpdate(index, { columns: parseColumnList(e.target.value) })}
+                    placeholder={availableSourceColumns.slice(0, 2).join(', ') || 'col_a, col_b'}
+                    className="h-8 text-sm"
+                    list={`idx-cols-list-${idx._id}`}
+                  />
+                  <datalist id={`idx-cols-list-${idx._id}`}>
+                    {availableSourceColumns.map(c => (
+                      <option key={c} value={c} />
+                    ))}
+                  </datalist>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <label htmlFor={`idx-body-${idx._id}`} className="text-xs text-muted-foreground">
+                    {t('createTable.indexDefinition')}
+                  </label>
+                  <Input
+                    id={`idx-body-${idx._id}`}
+                    value={idx.body}
+                    onChange={e => onUpdate(index, { body: e.target.value })}
+                    className="h-8 text-sm font-mono"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-[auto_1fr_1fr_auto] gap-3 items-end">
@@ -100,7 +114,7 @@ export function IndexesEditor({
                   {t('createTable.indexUnique')}
                 </label>
               </div>
-              {capabilities.supportsIndexMethod && (
+              {capabilities.supportsIndexMethod && idx.body === undefined && (
                 <div className="space-y-1">
                   <label
                     htmlFor={`idx-method-${idx._id}`}
@@ -117,7 +131,7 @@ export function IndexesEditor({
                   />
                 </div>
               )}
-              {capabilities.supportsPartialIndex && (
+              {capabilities.supportsPartialIndex && idx.body === undefined && (
                 <div className="space-y-1">
                   <label htmlFor={`idx-where-${idx._id}`} className="text-xs text-muted-foreground">
                     {t('createTable.indexWhere')}

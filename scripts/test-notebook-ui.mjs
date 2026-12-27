@@ -39,7 +39,7 @@ for (const [path, name] of [
   }));
 }
 await page.route('**/src/hooks/useWhatsNew.ts*', route => route.fulfill({
-  contentType: 'application/javascript', body: 'export const useWhatsNew = () => {}; export const getChangelogFor = () => []; export const markVersionSeen = () => {};',
+  contentType: 'application/javascript', body: 'export const useWhatsNew = () => {}; export const useCurrentChangelog = () => null; export const markVersionSeen = () => {};',
 }));
 await page.route('**/src/providers/LicenseProvider.tsx*', route => route.fulfill({
   contentType: 'application/javascript', body: 'export const useLicense = () => ({isFeatureEnabled:()=>true});',

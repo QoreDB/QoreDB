@@ -400,6 +400,7 @@ pub async fn describe_table(
         default_value: None,
         is_primary_key: true,
         is_auto_increment: true,
+        ..Default::default()
     }];
 
     if let Some(props) = props {
@@ -418,6 +419,7 @@ pub async fn describe_table(
         foreign_keys: Vec::new(),
         row_count_estimate: count,
         indexes: Vec::new(),
+        ..Default::default()
     })
 }
 
@@ -463,6 +465,7 @@ fn make_column(name: &str, data_type: &str) -> TableColumn {
         default_value: None,
         is_primary_key: false,
         is_auto_increment: false,
+        ..Default::default()
     }
 }
 

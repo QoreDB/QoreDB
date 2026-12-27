@@ -1186,6 +1186,11 @@
         "rateLimit": "Rate limit per session: {{state}}",
         "idle": "Sessions idle for 10 minutes are closed.",
         "audit": "Every call is written to the audit log with the source “mcp”."
+      },
+      "migrations": {
+        "title": "Command-line migrations",
+        "description": "Switch on the connections “qore migrate apply” may write to. This is separate from AI agents, which never gain write access. Read-only connections stay refused.",
+        "toggle": "Allow command-line migrations"
       }
     },
     "localData": {
@@ -1959,6 +1964,13 @@
     "keys": "Keys",
     "open": "Open",
     "refresh": "Refresh",
+    "favorite": "Favorite",
+    "setFavorite": "Set as favorite",
+    "unsetFavorite": "Remove from favorites",
+    "hide": "Hide",
+    "unhide": "Show again",
+    "showHidden": "Show hidden ({{count}})",
+    "allHidden": "Everything here is hidden",
     "tools": "Database tools",
     "noCollections": "No tables",
     "noDocuments": "No documents",
@@ -2045,7 +2057,9 @@
     "previewPlaceholder": "Add a table name and at least one column to see the SQL preview.",
     "noColumns": "Add at least one column.",
     "warningsCount": "{{count}} warning",
-    "warningsCount_other": "{{count}} warnings"
+    "warningsCount_other": "{{count}} warnings",
+    "indexDefinition": "Definition",
+    "generatedAs": "Computed: {{expression}}"
   },
   "dropTable": {
     "title": "Drop Table",
@@ -3419,6 +3433,13 @@
     "statusFailed": "Failed",
     "partiallyApplied": "Migration partially applied",
     "partiallyAppliedWarning": "This driver commits DDL implicitly, so the statements that already ran could not be undone. Check the schema before forcing.",
+    "targetSchema": "Target schema",
+    "selectSchema": "Select a schema",
+    "outOfOrder": "Out-of-order migration",
+    "outOfOrderConfirm": "\"{{name}}\" does not come next in version order.",
+    "outOfOrderWarning": "Migrations are tested in version order. Running this one now can give this database a schema the others do not have.",
+    "orphans_one": "{{count}} migration is recorded in this database but its file is missing:",
+    "orphans_other": "{{count}} migrations are recorded in this database but their files are missing:",
     "blastRadius": {
       "title": "Blast Radius & Preflight",
       "analyzing": "Analyzing impact…",
@@ -3458,7 +3479,12 @@
         "replay_set": "Replay",
         "instant_api": "Instant API"
       }
-    }
+    },
+    "checkLabel": "CHECK",
+    "commentLabel": "comment",
+    "expressionLabel": "expression",
+    "notCompared": "Not compared, because QoreDB does not read their definition:",
+    "legacyBaseline": "This baseline comes from an older version of QoreDB: changes to lengths, checks and comments are not detected. Recapture it for a full comparison."
   },
   "snapshots": {
     "title": "Snapshots",
@@ -3833,7 +3859,6 @@
   },
   "ddlWarnings": {
     "indexes": {
-      "unsupported": "Indexes are not supported on this driver: {{name}}",
       "uniqueDowngraded": "UNIQUE index downgraded to plain index on this driver: {{name}}",
       "methodIgnored": "Index method \"{{method}}\" ignored on this driver: {{name}}",
       "partialUnsupported": "Partial index WHERE clause not supported on this driver: {{name}}"
@@ -3855,22 +3880,29 @@
       "checkInPlaceUnsupported": "SQLite cannot ADD/DROP CHECK in place — recreate table required."
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB has limited support for in-place foreign key changes — operation may fail."
-    },
-    "sqlserver": {
-      "defaultsManual": "SQL Server defaults are managed via named DEFAULT constraints — manual handling required.",
-      "commentsManual": "SQL Server comments use sp_addextendedproperty — not emitted automatically."
-    },
-    "internal": {
-      "columnNotFound": "Column \"{{name}}\" not found in table snapshot — operation skipped."
+      "constraintInPlaceUnsupported": "DuckDB cannot add or drop a constraint in place: the table must be rebuilt.",
+      "generatedInPlaceUnsupported": "DuckDB cannot add a computed column to an existing table: \"{{name}}\"."
     },
     "alter": {
       "driverUnsupported": "ALTER TABLE is not supported on driver: {{driver}}"
     },
     "pk": {
       "alterUnsupported": "This driver ({{driver}}) cannot change the primary key via ALTER TABLE — the table must be rebuilt.",
-      "dropRequiresName": "Cannot drop the primary key of \"{{table}}\": the constraint name is unknown.",
-      "uniqueNotDiffed": "Column uniqueness is not compared: introspection reports it as an index."
+      "dropRequiresName": "Cannot drop the primary key of \"{{table}}\": the constraint name is unknown."
+    },
+    "constraint": {
+      "nameUnknown": "This constraint has no known name, so it cannot be dropped: {{name}}",
+      "uniqueInPlaceUnsupported": "This driver cannot add or drop a UNIQUE constraint in place: {{name}}. A unique index does the same job.",
+      "generatedName": "The server chose the name of this constraint, which is different in every database: {{name}}"
+    },
+    "column": {
+      "identityUnsupported": "An existing column cannot become an identity column, or stop being one: \"{{name}}\". It must be recreated."
+    },
+    "sequence": {
+      "referenced": "The default of \"{{name}}\" uses a sequence, which must exist beforehand."
+    },
+    "schema": {
+      "notWritten": "\"{{table}}\" also has this, which the script does not contain: {{objects}}"
     }
   },
   "backup": {

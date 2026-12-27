@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { clearNamespacePreferences } from '@/lib/connection/namespacePreferences';
 import { emitUiEvent, UI_EVENT_CONNECTIONS_CHANGED } from '@/lib/events/uiEvents';
 import { captureWorkspaceScope, useWorkspaceStore } from '@/lib/stores/workspaceStore';
 import {
@@ -112,6 +113,7 @@ export function useConnectionActions({
       const result = await deleteSavedConnection(projectId, connection.id);
       if (!isCurrent()) return;
       if (result.success) {
+        clearNamespacePreferences(connection.id);
         toast.success(t('connection.menu.deletedSuccess', { name: connection.name }));
         emitUiEvent(UI_EVENT_CONNECTIONS_CHANGED);
         onDeleted();

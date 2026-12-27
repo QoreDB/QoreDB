@@ -48,7 +48,8 @@ node scripts/test-inline-edit-ui.mjs
 The fixture mocks IPC and providers inside its own browser context: it never
 connects to a database, saves a connection, activates a licence or executes an
 export. It checks five retained pages, scroll, selection, keyboard focus, failed
-and late writes, concurrent paging and deferred dialogs. A screenshot is written
+and late writes, concurrent paging, deferred dialogs and the horizontal position
+after a sort, a filter or a refresh. A screenshot is written
 to `.perf/inline-edit-ui.png` (override with `QOREDB_UI_SCREENSHOT`). Do not run a
 Vite production build concurrently: dev-server reloads would reset the fixture.
 This browser check complements the pure reconciliation tests and the SQLite
@@ -106,15 +107,25 @@ Shared failure injection and concurrent/process-exit file checks live in the
 The [schema-diff browser check](../../scripts/test-schema-diff-ui.mjs), run with
 `node scripts/test-schema-diff-ui.mjs`, uses the same Vite/Playwright setup.
 It mounts the real viewer with simulated IPC to check incomplete capture errors,
-partial comparison wording, valid empty schemas and late-session cleanup. A
-French error screenshot is saved to `.perf/schema-diff-incomplete.png`. No DDL or
-live database is involved; the pure `schemaCapture.test.ts` checks pagination
-failures, collisions and refusal of incomplete baselines separately.
+partial comparison wording, valid empty schemas, what could not be compared and
+late-session cleanup. A French error screenshot is saved to
+`.perf/schema-diff-incomplete.png`. No DDL or live database is involved.
+
+Capture, comparison and generation are in Rust:
+`cargo test --manifest-path src-tauri/Cargo.toml -p qore-service --lib schema_diff`
+covers pagination failures, incomplete captures, baselines of earlier versions,
+statement order and irreversible rollbacks. The `schema_migrations` integration
+tests, built with the `pro` feature, apply a generated migration, roll it back
+and apply it again on each engine.
+
+The [table dialogs check](../../scripts/test-table-ddl-ui.mjs), run with
+`node scripts/test-table-ddl-ui.mjs`, uses the same setup for the forms that create
+and change a table.
 
 `pnpm test` runs `test:ts` followed by `test:rust`. The latter runs `cargo test`
 in `src-tauri`, whose root is also the `qoredb` package. It does not run all
 workspace members' unit tests. Use explicit `-p` for changed crates. A workspace
-run includes the vendored SQLx package and a much broader dependency/feature set.
+run covers a much broader dependency and feature set.
 
 ## Frontend bundle measurements
 
@@ -230,6 +241,30 @@ it predates the change, and which behavior remains unverified. Successful target
 checks are sufficient when the acceptance criteria are covered and no new risk
 justifies a broader run.
 
+### Every system QoreDB ships to
+
+[Platform Tests](../../.github/workflows/platform-tests.yml) runs the whole
+workspace on Linux, macOS (Apple Silicon and Intel) and Windows, with the
+features of the released application, the embedded engines and a real PostgreSQL
+(not on Intel Macs, where Homebrew would have to build it).
+The other databases are only tested on Linux, by the workflows that start them.
+
+It ends with [test-desktop-app.mjs](../../scripts/test-desktop-app.mjs), which
+drives the built application through its native WebView, IPC and keyring: save
+connections, open a table, edit a cell, sort, restart. macOS has no WebDriver for
+WKWebView, so there it only checks that the application starts and stays up.
+To run it on Linux, in a disposable profile:
+
+```bash
+pnpm build
+cargo build --manifest-path src-tauri/Cargo.toml -p qoredb --features pro,tauri/custom-protocol
+cargo install tauri-driver --locked
+xvfb-run -a dbus-run-session -- bash -c "printf test | gnome-keyring-daemon --unlock --components=secrets; node scripts/test-desktop-app.mjs"
+```
+
+It needs `WebKitWebDriver` (package `webkit2gtk-driver`) and refuses to run
+outside CI on the other systems, where it could not avoid your own profile.
+
 ### Replay report UI
 
 With the Vite development server running, `node scripts/test-replay-ui.mjs`
@@ -246,6 +281,14 @@ and hook with simulated IPC: workspace switch/return, stale status and previews,
 late actions, exact workspace/run targets and retry after cancellation failure.
 It uses the same Vite server and browser environment overrides. This does not
 exercise native Tauri command dispatch or real database connections.
+
+### Hidden and favorite databases
+
+`node scripts/test-namespace-preferences-ui.mjs` mounts the real database tree,
+connection dashboard and full-text panel with simulated IPC. It checks that a
+preference survives a reload, that the favorite opens by itself, that hidden
+databases leave all three surfaces and the search scope, and that preferences
+stay with their connection. It uses the same Vite server and environment overrides.
 
 ### Isolated native profile qualification (Linux)
 

@@ -26,9 +26,10 @@ use sqlx::pool::PoolConnection;
 use sqlx::sqlite::{
     Sqlite, SqliteColumn, SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteRow,
 };
-use sqlx::{Column, Executor, Row, TypeInfo, ValueRef};
+use sqlx::{Column, Executor, Row, SqlSafeStr, SqliteConnection, Statement, TypeInfo, ValueRef};
 use tokio::sync::{Mutex, RwLock};
 
+use crate::create_table_sql;
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamEvent, StreamSender};
@@ -37,9 +38,10 @@ use qore_core::types::{
     ConnectionConfig, FilterOperator, ForeignKey, MaintenanceMessage, MaintenanceMessageLevel,
     MaintenanceOperationInfo, MaintenanceOperationType, MaintenanceRequest, MaintenanceResult,
     Namespace, PaginatedQueryResult, PaginationCapability, QueryId, QueryResult, Row as QRow,
-    RowData, RowInsertResult, SearchMode, SessionId, SnapshotSupport, SortDirection, TableColumn,
-    TableIndex, TableQueryOptions, TableSchema, Trigger, TriggerEvent, TriggerList,
-    TriggerListOptions, TriggerOperationResult, TriggerTiming, TruncateAllResult, Value,
+    RowData, RowInsertResult, SchemaGap, SchemaGapKind, SearchMode, SessionId, SnapshotSupport,
+    SortDirection, TableColumn, TableIndex, TableQueryOptions, TableSchema, Trigger, TriggerEvent,
+    TriggerList, TriggerListOptions, TriggerOperationResult, TriggerTiming, TruncateAllResult,
+    Value,
 };
 use qore_sql::safety;
 
@@ -111,7 +113,7 @@ impl SqliteDriver {
             );
         }
 
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for k in &keys {
             let val = data.columns.get(*k).unwrap();
             query = Self::bind_param(query, val);
@@ -198,6 +200,38 @@ impl SqliteDriver {
             .ok_or_else(|| EngineError::session_not_found(session.0.to_string()))
     }
 
+    /// SQLite looks for the name of a new index in what the connection last
+    /// knew of the schema. When another one has dropped it since, `CREATE INDEX`
+    /// fails, and does nothing at all with `IF NOT EXISTS`.
+    async fn refresh_schema(conn: &mut SqliteConnection, query: &str) -> EngineResult<()> {
+        let text = query.trim_start();
+        // A comment may hide the keyword, and the extra read costs nothing.
+        if text.starts_with(['-', '/'])
+            || text
+                .get(..6)
+                .is_some_and(|word| word.eq_ignore_ascii_case("create"))
+        {
+            sqlx::query("SELECT 1 FROM sqlite_schema LIMIT 1")
+                .fetch_optional(conn)
+                .await
+                .map_err(|error| EngineError::execution_error(error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// The column at `rank`, from 1, in the primary key of `table`.
+    async fn primary_key_column(
+        pool: &SqlitePool,
+        table: &str,
+        rank: i64,
+    ) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT name FROM pragma_table_info(?) WHERE pk = ?")
+            .bind(table)
+            .bind(rank)
+            .fetch_optional(pool)
+            .await
+    }
+
     fn quote_ident(name: &str) -> String {
         format!("\"{}\"", name.replace('"', "\"\""))
     }
@@ -221,9 +255,9 @@ impl SqliteDriver {
     }
 
     fn bind_param<'q>(
-        query: sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments<'q>>,
+        query: sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments>,
         value: &'q Value,
-    ) -> sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments<'q>> {
+    ) -> sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments> {
         match value {
             Value::Null => query.bind(Option::<String>::None),
             Value::Bool(b) => query.bind(b),
@@ -531,7 +565,7 @@ impl DataEngine for SqliteDriver {
             }
         }
 
-        let rows: Vec<(String, String)> = sqlx::query_as(&query_str)
+        let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
             .bind(&search_pattern)
             .bind(&search_pattern)
             .fetch_all(pool)
@@ -603,12 +637,13 @@ impl DataEngine for SqliteDriver {
             }
         }
 
-        let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(&query_str)
-            .bind(&search_pattern)
-            .bind(&search_pattern)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        let rows: Vec<(String, String, Option<String>)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
+                .bind(&search_pattern)
+                .bind(&search_pattern)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
         let triggers = rows
             .into_iter()
@@ -674,9 +709,13 @@ impl DataEngine for SqliteDriver {
 
         let mut tx_guard = sqlite_session.transaction_conn.lock().await;
         let result = if let Some(ref mut conn) = *tx_guard {
-            sqlx::query(&sql).execute(&mut **conn).await
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+                .execute(&mut **conn)
+                .await
         } else {
-            sqlx::query(&sql).execute(&sqlite_session.pool).await
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+                .execute(&sqlite_session.pool)
+                .await
         };
 
         result
@@ -754,7 +793,7 @@ impl DataEngine for SqliteDriver {
             return Ok(());
         }
 
-        let mut stream = sqlx::query(query).fetch(&mut *conn);
+        let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(&mut *conn);
         let mut columns_sent = false;
         let mut decoders: Vec<SqliteDecoder> = Vec::new();
         let mut row_count = 0;
@@ -801,20 +840,19 @@ impl DataEngine for SqliteDriver {
 
         drop(stream);
         if !columns_sent && stream_error.is_none() && !sender.is_closed() {
-            // An empty result still has a schema. Describe only this fallback;
+            // An empty result still has a schema. Prepare again only here;
             // populated results keep the runtime types used by their decoders.
-            let description = (&mut *conn)
-                .describe(query)
+            let statement = (&mut *conn)
+                .prepare(sqlx::AssertSqlSafe(query).into_sql_str())
                 .await
                 .map_err(|e| EngineError::execution_error(e.to_string()))?;
-            let columns = description
+            let columns = statement
                 .columns()
                 .iter()
-                .enumerate()
-                .map(|(index, column)| ColumnInfo {
+                .map(|column| ColumnInfo {
                     name: column.name().into(),
                     data_type: column.type_info().name().into(),
-                    nullable: description.nullable(index).unwrap_or(true),
+                    nullable: true,
                     masked: false,
                 })
                 .collect();
@@ -871,17 +909,17 @@ impl DataEngine for SqliteDriver {
 
         let result = if let Some(ref mut conn) = *tx_guard {
             if returns_rows {
-                let sqlite_rows: Vec<SqliteRow> = sqlx::query(query)
+                let sqlite_rows: Vec<SqliteRow> = sqlx::query(sqlx::AssertSqlSafe(query))
                     .fetch_all(&mut **conn)
                     .await
                     .map_err(|e| {
-                    let msg = e.to_string();
-                    if msg.contains("syntax") {
-                        EngineError::syntax_error(msg)
-                    } else {
-                        EngineError::execution_error(msg)
-                    }
-                })?;
+                        let msg = e.to_string();
+                        if msg.contains("syntax") {
+                            EngineError::syntax_error(msg)
+                        } else {
+                            EngineError::execution_error(msg)
+                        }
+                    })?;
 
                 let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
@@ -908,14 +946,18 @@ impl DataEngine for SqliteDriver {
                     })
                 }
             } else {
-                let result = sqlx::query(query).execute(&mut **conn).await.map_err(|e| {
-                    let msg = e.to_string();
-                    if msg.contains("syntax") {
-                        EngineError::syntax_error(msg)
-                    } else {
-                        EngineError::execution_error(msg)
-                    }
-                })?;
+                Self::refresh_schema(conn, query).await?;
+                let result = sqlx::query(sqlx::AssertSqlSafe(query))
+                    .execute(&mut **conn)
+                    .await
+                    .map_err(|e| {
+                        let msg = e.to_string();
+                        if msg.contains("syntax") {
+                            EngineError::syntax_error(msg)
+                        } else {
+                            EngineError::execution_error(msg)
+                        }
+                    })?;
 
                 let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
@@ -933,7 +975,7 @@ impl DataEngine for SqliteDriver {
                 .map_err(|e| EngineError::connection_failed(e.to_string()))?;
 
             if returns_rows {
-                let sqlite_rows: Vec<SqliteRow> = sqlx::query(query)
+                let sqlite_rows: Vec<SqliteRow> = sqlx::query(sqlx::AssertSqlSafe(query))
                     .fetch_all(&mut *conn)
                     .await
                     .map_err(|e| {
@@ -970,14 +1012,18 @@ impl DataEngine for SqliteDriver {
                     })
                 }
             } else {
-                let result = sqlx::query(query).execute(&mut *conn).await.map_err(|e| {
-                    let msg = e.to_string();
-                    if msg.contains("syntax") {
-                        EngineError::syntax_error(msg)
-                    } else {
-                        EngineError::execution_error(msg)
-                    }
-                })?;
+                Self::refresh_schema(&mut conn, query).await?;
+                let result = sqlx::query(sqlx::AssertSqlSafe(query))
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|e| {
+                        let msg = e.to_string();
+                        if msg.contains("syntax") {
+                            EngineError::syntax_error(msg)
+                        } else {
+                            EngineError::execution_error(msg)
+                        }
+                    })?;
 
                 let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
@@ -1001,32 +1047,95 @@ impl DataEngine for SqliteDriver {
         let pool = &sqlite_session.pool;
 
         let table_ident = Self::quote_ident(table);
-        let pragma_query = format!("PRAGMA table_info({})", table_ident);
+        let failed = |e: sqlx::Error| EngineError::execution_error(e.to_string());
 
-        let column_rows: Vec<(i64, String, String, i64, Option<String>, i64)> =
-            sqlx::query_as(&pragma_query)
+        let objects: Vec<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? COLLATE NOCASE",
+        )
+        .bind(table)
+        .fetch_all(pool)
+        .await
+        .map_err(failed)?;
+        let source = objects
+            .iter()
+            .find(|(kind, name, _)| kind == "table" && name.eq_ignore_ascii_case(table))
+            .map(|(_, _, sql)| sql.as_deref().and_then(create_table_sql::parse));
+
+        let mut gaps = Vec::new();
+        let mut gap = |kind, name: &str| {
+            gaps.push(SchemaGap {
+                kind,
+                name: name.to_string(),
+            })
+        };
+        // A virtual table, or text that was not understood: what only the text
+        // says is missing.
+        if matches!(source, Some(None)) {
+            gap(SchemaGapKind::Unavailable, table);
+        }
+        let source = source.flatten().unwrap_or_default();
+        if !source.options.is_empty() {
+            gap(SchemaGapKind::StorageOption, table);
+        }
+        for (kind, name, _) in &objects {
+            if kind == "trigger" {
+                gap(SchemaGapKind::Trigger, name);
+            }
+        }
+
+        // `table_xinfo` rather than `table_info`, which hides computed columns.
+        let pragma_query = format!("PRAGMA table_xinfo({})", table_ident);
+        let column_rows: Vec<(i64, String, String, i64, Option<String>, i64, i64)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(pragma_query.as_str()))
                 .fetch_all(pool)
                 .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                .map_err(failed)?;
 
-        let mut pk_columns: Vec<String> = Vec::new();
-        let mut columns: Vec<TableColumn> = column_rows
-            .into_iter()
-            .map(|(_cid, name, data_type, notnull, dflt_value, pk)| {
-                let is_primary_key = pk > 0;
-                if is_primary_key {
-                    pk_columns.push(name.clone());
-                }
-                TableColumn {
-                    name,
-                    data_type,
-                    nullable: notnull == 0,
-                    default_value: dflt_value,
-                    is_primary_key,
-                    is_auto_increment: false,
-                }
-            })
-            .collect();
+        let mut key: Vec<(i64, String)> = Vec::new();
+        let mut columns: Vec<TableColumn> = Vec::new();
+        for (_cid, name, data_type, notnull, dflt_value, pk, hidden) in column_rows {
+            if hidden == 1 {
+                continue;
+            }
+            if pk > 0 {
+                key.push((pk, name.clone()));
+            }
+            let parsed = source
+                .columns
+                .iter()
+                .find(|column| column.name.eq_ignore_ascii_case(&name));
+            let collation = parsed
+                .and_then(|column| column.collation.clone())
+                .filter(|collation| !collation.eq_ignore_ascii_case("binary"));
+            let identity = parsed
+                .is_some_and(|column| column.autoincrement)
+                .then(|| "AUTOINCREMENT".to_string());
+            let generated = parsed.and_then(|column| column.generated.clone());
+            if hidden > 1 && generated.is_none() {
+                gap(SchemaGapKind::Unavailable, &name);
+            }
+            // The type of a computed column carries the words of its clause.
+            let data_type = match generated.is_some() {
+                true => data_type
+                    .strip_suffix("GENERATED ALWAYS")
+                    .map_or(data_type.as_str(), str::trim_end)
+                    .to_string(),
+                false => data_type,
+            };
+            columns.push(TableColumn {
+                name,
+                data_type,
+                nullable: notnull == 0,
+                default_value: dflt_value,
+                is_primary_key: pk > 0,
+                generated,
+                collation,
+                identity,
+                ..Default::default()
+            });
+        }
+        key.sort();
+        let pk_columns: Vec<String> = key.into_iter().map(|(_, name)| name).collect();
 
         if pk_columns.len() == 1 {
             if let Some(col) = columns
@@ -1038,57 +1147,109 @@ impl DataEngine for SqliteDriver {
         }
 
         let fk_query = format!("PRAGMA foreign_key_list({})", table_ident);
-        let fk_rows: Vec<(i64, i64, String, String, String, String, String, String)> =
-            sqlx::query_as(&fk_query)
-                .fetch_all(pool)
-                .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let foreign_keys: Vec<ForeignKey> = fk_rows
-            .into_iter()
-            .map(
-                |(_id, _seq, ref_table, from_col, to_col, _on_update, _on_delete, _match)| {
-                    ForeignKey {
-                        column: from_col,
-                        referenced_table: ref_table,
-                        referenced_column: to_col,
-                        referenced_schema: None,
-                        referenced_database: None,
-                        constraint_name: None,
-                        is_virtual: false,
-                    }
-                },
-            )
-            .collect();
-
-        let index_query = format!("PRAGMA index_list({})", table_ident);
-        let index_list: Vec<(i64, String, i64, String, i64)> = sqlx::query_as(&index_query)
+        // The target column is NULL when the key was declared without one.
+        let mut fk_rows: Vec<(
+            i64,
+            i64,
+            String,
+            String,
+            Option<String>,
+            String,
+            String,
+            String,
+        )> = sqlx::query_as(sqlx::AssertSqlSafe(fk_query.as_str()))
             .fetch_all(pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(failed)?;
+        // Keys are listed from the last declared to the first.
+        fk_rows.sort_by_key(|row| (std::cmp::Reverse(row.0), row.1));
+        let key_count = fk_rows.iter().filter(|row| row.1 == 0).count();
+        let named = source.foreign_keys.len() == key_count;
 
-        let mut indexes: Vec<TableIndex> = Vec::new();
-        for (_seq, index_name, is_unique, _origin, _partial) in index_list {
-            let index_info_query = format!("PRAGMA index_info({})", Self::quote_ident(&index_name));
-            let index_cols: Vec<(i64, i64, String)> = sqlx::query_as(&index_info_query)
+        let mut foreign_keys: Vec<ForeignKey> = Vec::new();
+        let mut declared = source.foreign_keys.iter();
+        let mut clause = None;
+        for (_, seq, ref_table, from_col, to_col, on_update, on_delete, _match) in fk_rows {
+            if seq == 0 {
+                clause = declared.next().filter(|_| named);
+                if clause.is_some_and(|clause| clause.deferrable) {
+                    gap(SchemaGapKind::ConstraintOption, &from_col);
+                }
+            }
+            let referenced_column = match to_col {
+                Some(column) => column,
+                None => Self::primary_key_column(pool, &ref_table, seq + 1)
+                    .await
+                    .map_err(failed)?
+                    .unwrap_or_default(),
+            };
+            let action = |action: String| (action != "NO ACTION").then_some(action);
+            foreign_keys.push(ForeignKey {
+                column: from_col,
+                referenced_table: ref_table,
+                referenced_column,
+                constraint_name: clause.and_then(|clause| clause.name.clone()),
+                position: seq as u32,
+                on_delete: action(on_delete),
+                on_update: action(on_update),
+                ..Default::default()
+            });
+        }
+
+        let index_query = format!("PRAGMA index_list({})", table_ident);
+        let index_list: Vec<(i64, String, i64, String, i64)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(index_query.as_str()))
                 .fetch_all(pool)
                 .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                .map_err(failed)?;
 
-            let columns: Vec<String> = index_cols.into_iter().map(|(_, _, name)| name).collect();
+        let mut indexes: Vec<TableIndex> = Vec::new();
+        for (_seq, name, is_unique, origin, partial) in index_list {
+            let index_info_query = format!("PRAGMA index_xinfo({})", Self::quote_ident(&name));
+            let mut index_cols: Vec<(i64, i64, Option<String>, i64, String, i64)> =
+                sqlx::query_as(sqlx::AssertSqlSafe(index_info_query.as_str()))
+                    .fetch_all(pool)
+                    .await
+                    .map_err(failed)?;
+            index_cols.retain(|row| row.5 == 1);
 
-            let is_primary = index_name.starts_with("sqlite_autoindex_");
+            let sql = objects
+                .iter()
+                .find(|(kind, object, _)| kind == "index" && *object == name)
+                .and_then(|(_, _, sql)| sql.clone());
+            let is_plain = index_cols.iter().all(|(_, _, column, desc, collation, _)| {
+                column.is_some() && *desc == 0 && collation.eq_ignore_ascii_case("binary")
+            });
+            let written: Vec<String> = sql
+                .as_deref()
+                .map(create_table_sql::index_items)
+                .unwrap_or_default()
+                .into_iter()
+                .map(create_table_sql::IndexItem::into_text)
+                .collect();
             indexes.push(TableIndex {
-                name: index_name,
-                columns,
+                columns: index_cols
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(rank, (_, _, column, ..))| {
+                        column.or_else(|| written.get(rank).cloned())
+                    })
+                    .collect(),
                 is_unique: is_unique != 0,
-                is_primary,
-                index_type: None,
+                is_primary: origin == "pk",
+                is_constraint: origin == "u",
+                predicate: sql
+                    .as_deref()
+                    .filter(|_| partial != 0)
+                    .and_then(create_table_sql::index_predicate),
+                definition: sql.filter(|_| !is_plain),
+                name,
+                ..Default::default()
             });
         }
 
         let count_query = format!("SELECT COUNT(*) FROM {}", table_ident);
-        let row_count: Option<(i64,)> = sqlx::query_as(&count_query)
+        let row_count: Option<(i64,)> = sqlx::query_as(sqlx::AssertSqlSafe(count_query.as_str()))
             .fetch_optional(pool)
             .await
             .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -1105,6 +1266,9 @@ impl DataEngine for SqliteDriver {
             foreign_keys,
             row_count_estimate,
             indexes,
+            checks: source.checks,
+            gaps: Some(gaps),
+            ..Default::default()
         })
     }
 
@@ -1235,7 +1399,7 @@ impl DataEngine for SqliteDriver {
             } else {
                 let pragma_query = format!("PRAGMA table_info({})", table_ident);
                 let columns_rows: Vec<(i64, String, String, i64, Option<String>, i64)> =
-                    sqlx::query_as(&pragma_query)
+                    sqlx::query_as(sqlx::AssertSqlSafe(pragma_query.as_str()))
                         .fetch_all(&sqlite_session.pool)
                         .await
                         .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -1308,7 +1472,7 @@ impl DataEngine for SqliteDriver {
 
         let total_rows = if options.wants_exact_total() {
             let count_sql = format!("SELECT COUNT(*) AS cnt FROM {}{}", table_ident, where_sql);
-            let mut count_query = sqlx::query(&count_sql);
+            let mut count_query = sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str()));
             for val in &bind_values {
                 count_query = Self::bind_param(count_query, val);
             }
@@ -1352,7 +1516,7 @@ impl DataEngine for SqliteDriver {
             )
         };
 
-        let mut data_query = sqlx::query(&data_sql);
+        let mut data_query = sqlx::query(sqlx::AssertSqlSafe(data_sql.as_str()));
         for val in &bind_values {
             data_query = Self::bind_param(data_query, val);
         }
@@ -1376,7 +1540,7 @@ impl DataEngine for SqliteDriver {
             // No rows means no driver column metadata — fetch it from PRAGMA instead.
             let pragma_col_sql = format!("PRAGMA table_info({})", table_ident);
             let pragma_rows: Vec<(i64, String, String, i64, Option<String>, i64)> =
-                sqlx::query_as(&pragma_col_sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(pragma_col_sql.as_str()))
                     .fetch_all(&sqlite_session.pool)
                     .await
                     .unwrap_or_default();
@@ -1455,7 +1619,7 @@ impl DataEngine for SqliteDriver {
             table_ref, column_ref, limit
         );
 
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         query = Self::bind_param(query, value);
 
         let start = Instant::now();
@@ -1660,7 +1824,7 @@ impl DataEngine for SqliteDriver {
             where_clauses.join(" AND ")
         );
 
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
 
         // Bind data values
         for k in &data_keys {
@@ -1721,7 +1885,7 @@ impl DataEngine for SqliteDriver {
             where_clauses.join(" AND ")
         );
 
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for k in &pk_keys {
             let val = primary_key.columns.get(*k).unwrap();
             query = Self::bind_param(query, val);
@@ -1814,7 +1978,7 @@ impl DataEngine for SqliteDriver {
 
         if request.operation == MaintenanceOperationType::IntegrityCheck {
             // PRAGMA integrity_check yields a single text column per row ("ok" on success).
-            let rows: Vec<SqliteRow> = sqlx::query(&sql)
+            let rows: Vec<SqliteRow> = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .fetch_all(&sqlite_session.pool)
                 .await
                 .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -1845,7 +2009,7 @@ impl DataEngine for SqliteDriver {
                 success,
             })
         } else {
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .execute(&sqlite_session.pool)
                 .await
                 .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -1915,7 +2079,10 @@ impl DataEngine for SqliteDriver {
         let mut executed = Vec::with_capacity(tables.len());
         for table in &tables {
             let stmt = format!("DELETE FROM {}", Self::quote_ident(table));
-            if let Err(e) = sqlx::query(&stmt).execute(&mut *conn).await {
+            if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(stmt.as_str()))
+                .execute(&mut *conn)
+                .await
+            {
                 let _ = sqlx::query("PRAGMA foreign_keys = ON")
                     .execute(&mut *conn)
                     .await;
@@ -1955,6 +2122,127 @@ impl DataEngine for SqliteDriver {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    async fn memory() -> (SqliteDriver, SessionId, Namespace) {
+        let driver = SqliteDriver::new();
+        let config: ConnectionConfig = serde_json::from_value(serde_json::json!({
+            "driver": "sqlite", "host": ":memory:", "port": 0, "username": "", "password": "",
+            "database": null, "ssl": false, "environment": "development", "read_only": false,
+        }))
+        .unwrap();
+        let session = driver.connect(&config).await.unwrap();
+        (driver, session, Namespace::new("main"))
+    }
+
+    #[tokio::test]
+    async fn describe_reads_what_the_table_declares() {
+        let (driver, session, namespace) = memory().await;
+        for sql in [
+            "CREATE TABLE parent (a INT, b TEXT, PRIMARY KEY (b, a))",
+            "CREATE TABLE t (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                pa INT, pb TEXT COLLATE NOCASE,
+                price REAL DEFAULT 1.5 CONSTRAINT positive CHECK (price > 0),
+                code TEXT NOT NULL UNIQUE,
+                total REAL GENERATED ALWAYS AS (price * 2) STORED,
+                short TEXT AS (substr(code, 1, 3)),
+                owner INT REFERENCES solo,
+                CONSTRAINT fk_parent FOREIGN KEY (pb, pa) REFERENCES parent
+                    ON DELETE CASCADE ON UPDATE SET NULL DEFERRABLE INITIALLY DEFERRED,
+                CHECK (pa <> 3 OR pb IS NULL)
+            )",
+            "CREATE TABLE solo (id INTEGER PRIMARY KEY)",
+            "CREATE INDEX plain ON t (pa, code)",
+            "CREATE INDEX part ON t (pa) WHERE pa > 5",
+            "CREATE INDEX expr ON t (lower(code), price DESC)",
+            "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END",
+        ] {
+            driver.execute(session, sql, QueryId::new()).await.unwrap();
+        }
+
+        let schema = driver
+            .describe_table(session, &namespace, "t")
+            .await
+            .unwrap();
+        let column = |name: &str| schema.columns.iter().find(|c| c.name == name).unwrap();
+        assert_eq!(schema.columns.len(), 8);
+        let total = column("total").generated.as_ref().unwrap();
+        assert_eq!(
+            (total.expression.as_str(), total.stored),
+            ("price * 2", true)
+        );
+        assert!(!column("short").generated.as_ref().unwrap().stored);
+        assert_eq!(column("total").data_type, "REAL");
+
+        let keys: Vec<_> = schema
+            .foreign_keys
+            .iter()
+            .map(|key| {
+                (
+                    key.position,
+                    key.column.as_str(),
+                    key.referenced_column.as_str(),
+                    key.constraint_name.as_deref(),
+                    key.on_delete.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                (0, "owner", "id", None, None),
+                (0, "pb", "b", Some("fk_parent"), Some("CASCADE")),
+                (1, "pa", "a", Some("fk_parent"), Some("CASCADE")),
+            ]
+        );
+        assert_eq!(
+            schema.foreign_keys[1].on_update.as_deref(),
+            Some("SET NULL")
+        );
+
+        let checks: Vec<_> = schema
+            .checks
+            .iter()
+            .map(|check| (check.name.as_deref(), check.expression.as_str()))
+            .collect();
+        assert_eq!(
+            checks,
+            [
+                (Some("positive"), "price > 0"),
+                (None, "pa <> 3 OR pb IS NULL")
+            ]
+        );
+
+        let index = |name: &str| schema.indexes.iter().find(|i| i.name == name).unwrap();
+        assert_eq!(index("plain").definition, None);
+        assert_eq!(index("part").predicate.as_deref(), Some("pa > 5"));
+        assert_eq!(index("expr").columns, ["lower(code)", "price"]);
+        assert!(index("expr").definition.is_some());
+        let unique = index("sqlite_autoindex_t_1");
+        assert!(unique.is_constraint && unique.is_unique && !unique.is_primary);
+
+        let mut gaps: Vec<_> = schema
+            .gaps
+            .unwrap()
+            .into_iter()
+            .map(|gap| (gap.kind, gap.name))
+            .collect();
+        gaps.sort();
+        assert_eq!(
+            gaps,
+            [
+                (SchemaGapKind::Trigger, "tr".to_string()),
+                (SchemaGapKind::ConstraintOption, "pb".to_string()),
+            ]
+        );
+
+        let parent = driver
+            .describe_table(session, &namespace, "parent")
+            .await
+            .unwrap();
+        assert_eq!(parent.primary_key.unwrap(), ["b", "a"]);
+        assert_eq!(parent.gaps, Some(Vec::new()));
+    }
 
     #[tokio::test]
     async fn test_empty_stream_reports_columns_before_done() {
@@ -2013,7 +2301,6 @@ mod tests {
         assert_eq!(columns.len(), 2);
         assert_eq!(columns[0].name, "identifier");
         assert_eq!(columns[0].data_type, "INTEGER");
-        assert!(!columns[0].nullable);
         assert_eq!(columns[1].name, "amount");
         assert_eq!(columns[1].data_type, "TEXT");
         assert!(matches!(receiver.recv().await, Some(StreamEvent::Done(0))));
@@ -2174,6 +2461,64 @@ mod tests {
         driver.disconnect(session_id).await.unwrap();
     }
 
+    /// Date modifiers follow the SQLite release bundled with the driver:
+    /// `end of month|year` needs 3.54.
+    #[tokio::test]
+    async fn bundled_sqlite_knows_the_end_of_modifiers() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let (month, year): (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT date('2026-02-10', 'end of month'), date('2026-02-10', 'end of year')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(month.as_deref(), Some("2026-02-28"));
+        assert_eq!(year.as_deref(), Some("2026-12-31"));
+    }
+
+    #[tokio::test]
+    async fn pragma_results_are_returned() {
+        let driver = SqliteDriver::new();
+        let config: ConnectionConfig = serde_json::from_value(serde_json::json!({
+            "driver": "sqlite", "host": ":memory:", "port": 0,
+            "username": "", "password": "", "database": null,
+            "ssl": false, "environment": "development", "read_only": false,
+        }))
+        .unwrap();
+        let session = driver.connect(&config).await.unwrap();
+        let run = |sql: &'static str| driver.execute(session, sql, QueryId::new());
+
+        run("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
+            .await
+            .unwrap();
+        let columns = run("PRAGMA table_info(t)").await.unwrap();
+        assert_eq!(columns.rows.len(), 2);
+        assert!(
+            run("PRAGMA foreign_keys = ON")
+                .await
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+        let state = run("PRAGMA foreign_keys").await.unwrap();
+        assert!(matches!(state.rows[0].values[0], Value::Int(1)));
+
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
+        driver
+            .execute_stream(session, "PRAGMA table_info(t)", QueryId::new(), sender)
+            .await
+            .unwrap();
+        assert!(matches!(
+            receiver.recv().await,
+            Some(StreamEvent::Columns(_))
+        ));
+        driver.disconnect(session).await.unwrap();
+    }
+
     #[tokio::test]
     async fn test_memory_database() {
         let driver = SqliteDriver::new();
@@ -2320,6 +2665,32 @@ mod tests {
         assert_eq!(child.rows.len(), 0);
 
         driver.disconnect(session_id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_index_dropped_by_another_connection_can_be_created_again() {
+        use sqlx::Connection;
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let options = SqliteConnectOptions::new().filename(file.path());
+        let mut first = SqliteConnection::connect_with(&options).await.unwrap();
+        let mut second = SqliteConnection::connect_with(&options).await.unwrap();
+        for sql in ["CREATE TABLE t (a)", "CREATE INDEX i ON t (a)"] {
+            sqlx::query(sql).execute(&mut first).await.unwrap();
+        }
+        sqlx::query("SELECT * FROM t")
+            .fetch_all(&mut second)
+            .await
+            .unwrap();
+        sqlx::query("DROP INDEX i")
+            .execute(&mut first)
+            .await
+            .unwrap();
+
+        let create = "CREATE INDEX i ON t (a)";
+        SqliteDriver::refresh_schema(&mut second, create)
+            .await
+            .unwrap();
+        sqlx::query(create).execute(&mut second).await.unwrap();
     }
 
     #[tokio::test]

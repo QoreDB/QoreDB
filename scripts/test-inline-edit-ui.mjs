@@ -15,7 +15,7 @@ page.on('request', request => requests.push(request.url()));
 page.on('pageerror', error => errors.push(error.stack ?? error.message));
 const providers = {
   TabProvider:
-    'export const useTabContext = () => ({activeTabId:"fixture-table",activeTab:{type:"table"},queryDrafts:{},closeTab(){window.__closedTabs=(window.__closedTabs??0)+1},openTab(){}});',
+    'const state={activeTabId:"fixture-table",activeTab:{type:"table"},queryDrafts:{}};const actions={closeTab(){window.__closedTabs=(window.__closedTabs??0)+1},openTab(){}};export const useTabState=()=>state;export const useTabActions=()=>actions;export const useTabContext=()=>({...state,...actions});',
   SessionProvider:
     'export const useSessionContext = () => ({savedConnections:[],refreshSidebar(){}});',
   WorkspaceProvider:
@@ -25,7 +25,7 @@ const providers = {
   AiPreferencesProvider:
     'export const useAiPreferences = () => ({getConfig:()=>null,isReady:false});',
   PluginProvider:
-    'export const usePlugins = () => ({contributions:{resultViewers:[],commands:[],themes:[]}});',
+    'import {EMPTY_CONTRIBUTIONS} from "/src/lib/plugins/types.ts";export const usePlugins = () => ({contributions:EMPTY_CONTRIBUTIONS});',
 };
 for (const [name, body] of Object.entries(providers)) {
   await page.route(`**/src/providers/${name}.tsx*`, route =>
@@ -336,6 +336,32 @@ try {
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   await page.locator('[data-slot="dialog-overlay"]').waitFor({ state: 'detached' });
   console.log('PASS snapshot loads on demand and keeps its draft after reopening');
+  // Narrow the grid so its columns overflow, then reset the rows every way a user can.
+  await page.evaluate(() => (document.querySelector('main').style.width = '420px'));
+  const position = () => scroller.evaluate(el => [Math.round(el.scrollLeft), el.scrollTop]);
+  const scrollAway = async () => {
+    await scroller.evaluate(el => {
+      el.scrollLeft = 150;
+      el.scrollTop = 900;
+    });
+    assert.deepEqual(await position(), [150, 900]);
+  };
+  const resets = {
+    sort: () => page.evaluate(() => window.__fixture.setSortColumn('rank')),
+    filter: () => page.evaluate(() => window.__fixture.setSearchTerm('record')),
+    refresh: () => page.evaluate(() => window.__fixture.data.refresh()),
+  };
+  for (const [name, reset] of Object.entries(resets)) {
+    await scrollAway();
+    const reads = await page.evaluate(() => window.__db.calls.length);
+    await reset();
+    await page.waitForFunction(
+      n => window.__db.calls.length > n && window.__fixture.data.loadedRows === 100,
+      reads
+    );
+    assert.deepEqual(await position(), [150, 0], `${name} must keep the horizontal position`);
+  }
+  console.log('PASS sort, filter and refresh return to the top without losing the column');
   const screenshot = process.env.QOREDB_UI_SCREENSHOT ?? '.perf/inline-edit-ui.png';
   await mkdir(dirname(screenshot), { recursive: true });
   await page.screenshot({ path: screenshot });

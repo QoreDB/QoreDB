@@ -53,7 +53,7 @@ export function ColumnsEditor({
   };
 
   const supportsAutoIncrement = isMySqlFamily(driver);
-  const showCommentField = capabilities.inlineColumnComments || capabilities.separateColumnComments;
+  const showCommentField = capabilities.supportsComments;
 
   return (
     <div className="space-y-2">
@@ -103,6 +103,9 @@ export function ColumnsEditor({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
+                    {!typeConfig && col.type && (
+                      <SelectItem value={col.type}>{col.type}</SelectItem>
+                    )}
                     {columnTypes.map(ct => (
                       <SelectItem key={ct.name} value={ct.name}>
                         {ct.name}
@@ -208,6 +211,11 @@ export function ColumnsEditor({
                       {t('alterTable.renamedFrom', { name: col._originalName })}
                     </p>
                   )}
+                  {col.generated && (
+                    <p className="col-span-2 truncate font-mono text-xs text-muted-foreground">
+                      {t('createTable.generatedAs', { expression: col.generated.expression })}
+                    </p>
+                  )}
                   <div className="space-y-1">
                     <label
                       htmlFor={`col-default-${col._id}`}
@@ -220,6 +228,7 @@ export function ColumnsEditor({
                       value={col.defaultValue ?? ''}
                       onChange={e => onUpdate(index, { defaultValue: e.target.value || undefined })}
                       placeholder={t('createTable.defaultValuePlaceholder')}
+                      disabled={!!col.generated}
                       className="h-8 text-sm font-mono"
                     />
                   </div>

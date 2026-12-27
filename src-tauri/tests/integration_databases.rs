@@ -11,10 +11,11 @@
 use qoredb_lib::engine::{
     drivers::{
         bigquery::BigQueryDriver, cassandra::CassandraDriver, clickhouse::ClickHouseDriver,
-        documentdb::DocumentDbDriver, duckdb::DuckDbDriver, elasticsearch::ElasticsearchDriver,
-        mongodb::MongoDriver, mysql::MySqlDriver, planetscale::PlanetScaleDriver,
-        postgres::PostgresDriver, redis::RedisDriver, snowflake::SnowflakeDriver,
-        sqlite::SqliteDriver, sqlserver::SqlServerDriver,
+        cockroachdb::CockroachDbDriver, documentdb::DocumentDbDriver, duckdb::DuckDbDriver,
+        elasticsearch::ElasticsearchDriver, mariadb::MariaDbDriver, mongodb::MongoDriver,
+        mysql::MySqlDriver, planetscale::PlanetScaleDriver, postgres::PostgresDriver,
+        redis::RedisDriver, snowflake::SnowflakeDriver, sqlite::SqliteDriver,
+        sqlserver::SqlServerDriver,
     },
     error::{EngineError, EngineResult},
     traits::DataEngine,
@@ -24,7 +25,8 @@ use qoredb_lib::engine::{
     },
 };
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use tokio::net::TcpStream;
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
 
@@ -56,7 +58,9 @@ fn env_bool_or_default(key: &str, default: bool) -> bool {
 #[derive(Clone, Copy)]
 enum Service {
     Postgres,
+    CockroachDb,
     MySql,
+    MariaDb,
     Mongo,
     DocumentDb,
     Redis,
@@ -76,7 +80,9 @@ impl Service {
     fn label(self) -> &'static str {
         match self {
             Service::Postgres => "PostgreSQL",
+            Service::CockroachDb => "CockroachDB",
             Service::MySql => "MySQL",
+            Service::MariaDb => "MariaDB",
             Service::Mongo => "MongoDB",
             Service::DocumentDb => "MongoDB (TLS, DocumentDB stand-in)",
             Service::Redis => "Redis",
@@ -96,7 +102,9 @@ impl Service {
     fn env_var(self) -> &'static str {
         match self {
             Service::Postgres => "QOREDB_TEST_POSTGRES_REQUIRED",
+            Service::CockroachDb => "QOREDB_TEST_COCKROACHDB_REQUIRED",
             Service::MySql => "QOREDB_TEST_MYSQL_REQUIRED",
+            Service::MariaDb => "QOREDB_TEST_MARIADB_REQUIRED",
             Service::Mongo => "QOREDB_TEST_MONGO_REQUIRED",
             Service::DocumentDb => "QOREDB_TEST_DOCUMENTDB_REQUIRED",
             Service::Redis => "QOREDB_TEST_REDIS_REQUIRED",
@@ -144,6 +152,10 @@ fn is_service_unavailable(err: &EngineError) -> bool {
         EngineError::ConnectionFailed { message } | EngineError::ExecutionError { message } => {
             let lower = message.to_ascii_lowercase();
             lower.contains("connection refused")
+                // The same refusal, as Windows words it.
+                || lower.contains("os error 10061")
+                // docker/mongodb-tls writes it when its container starts.
+                || lower.contains("cannot read ca certificate")
                 || lower.contains("no route to host")
                 || lower.contains("timed out")
                 || lower.contains("network is unreachable")
@@ -152,6 +164,7 @@ fn is_service_unavailable(err: &EngineError) -> bool {
                 // facing a dead port only ever reports this.
                 || lower.contains("error sending request")
         }
+        EngineError::Timeout { .. } => true,
         _ => false,
     }
 }
@@ -180,6 +193,18 @@ fn postgres_config() -> ConnectionConfig {
         ssl_ca_cert: None,
         ssl_client_cert: None,
         ssl_client_key: None,
+    }
+}
+
+fn cockroachdb_config() -> ConnectionConfig {
+    ConnectionConfig {
+        driver: "cockroachdb".to_string(),
+        host: env_or_default("QOREDB_TEST_COCKROACHDB_HOST", "127.0.0.1"),
+        port: env_u16_or_default("QOREDB_TEST_COCKROACHDB_PORT", 26257),
+        username: "root".to_string(),
+        password: String::new(),
+        database: Some("defaultdb".to_string()),
+        ..postgres_config()
     }
 }
 
@@ -389,10 +414,36 @@ fn elasticsearch_config() -> ConnectionConfig {
     }
 }
 
+/// Drivers wait several seconds before giving up on a closed port, and every test
+/// of a service that is not running would wait again: probe the port, once.
+async fn wait_for_port(config: &ConnectionConfig) -> EngineResult<()> {
+    static CLOSED: Mutex<Vec<(String, u16)>> = Mutex::new(Vec::new());
+
+    let address = (config.host.clone(), config.port);
+    let attempts = if CLOSED.lock().unwrap().contains(&address) {
+        1
+    } else {
+        20
+    };
+    for attempt in 1.. {
+        match TcpStream::connect(&address).await {
+            Ok(_) => return Ok(()),
+            Err(error) if attempt == attempts => {
+                CLOSED.lock().unwrap().push(address);
+                return Err(EngineError::connection_failed(error.to_string()));
+            }
+            Err(_) => sleep(Duration::from_millis(500)).await,
+        }
+    }
+    unreachable!()
+}
+
 async fn wait_for_connection<D: DataEngine + ?Sized>(
     driver: &D,
     config: &ConnectionConfig,
 ) -> EngineResult<()> {
+    wait_for_port(config).await?;
+
     let mut last_err = None;
     for _ in 0..20 {
         match driver.test_connection(config).await {
@@ -515,9 +566,32 @@ async fn connect_postgres() -> EngineResult<(Arc<PostgresDriver>, SessionId, Con
     Ok((driver, session, config))
 }
 
+async fn connect_cockroachdb() -> EngineResult<(Arc<CockroachDbDriver>, SessionId, ConnectionConfig)>
+{
+    let config = cockroachdb_config();
+    let driver = Arc::new(CockroachDbDriver::new());
+    wait_for_connection(driver.as_ref(), &config).await?;
+    let session = driver.connect(&config).await?;
+    Ok((driver, session, config))
+}
+
 async fn connect_mysql() -> EngineResult<(Arc<MySqlDriver>, SessionId, ConnectionConfig)> {
     let config = mysql_config();
     let driver = Arc::new(MySqlDriver::new());
+    wait_for_connection(driver.as_ref(), &config).await?;
+    let session = driver.connect(&config).await?;
+    Ok((driver, session, config))
+}
+
+async fn connect_mariadb() -> EngineResult<(Arc<MariaDbDriver>, SessionId, ConnectionConfig)> {
+    let mut config = mysql_config();
+    config.driver = "mariadb".to_string();
+    config.host = env_or_default("QOREDB_TEST_MARIADB_HOST", "127.0.0.1");
+    config.port = env_u16_or_default("QOREDB_TEST_MARIADB_PORT", 3307);
+    config.username = env_or_default("QOREDB_TEST_MARIADB_USER", "qoredb");
+    config.password = env_or_default("QOREDB_TEST_MARIADB_PASSWORD", "qoredb_test");
+    config.database = Some(env_or_default("QOREDB_TEST_MARIADB_DB", "testdb"));
+    let driver = Arc::new(MariaDbDriver::new());
     wait_for_connection(driver.as_ref(), &config).await?;
     let session = driver.connect(&config).await?;
     Ok((driver, session, config))
@@ -705,6 +779,17 @@ async fn postgres_e2e() -> EngineResult<()> {
         )
         .await?;
     assert!(!result.rows.is_empty());
+
+    // The server also sends a line of its own source code with every error.
+    let error = driver
+        .execute(session, "SELECT missing_column", QueryId::new())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.ends_with("column \"missing_column\" does not exist"),
+        "{error}"
+    );
 
     let cancel_id = QueryId::new();
     let driver_clone = Arc::clone(&driver);
@@ -1823,8 +1908,7 @@ async fn clickhouse_e2e() -> EngineResult<()> {
 
 /// A value the browser edits must reach the column unchanged. JavaScript reads
 /// every integer as a double, so anything past 2^53 and anything a `numeric`
-/// carries beyond a double's digits has to travel as text — which only works if
-/// the driver can bind text to a non-text column.
+/// carries beyond a double's digits travels as text.
 #[tokio::test]
 async fn postgres_exact_numeric_round_trip() -> EngineResult<()> {
     let Some((driver, session, config)) = connect_or_skip(
@@ -1873,18 +1957,19 @@ async fn postgres_exact_numeric_round_trip() -> EngineResult<()> {
                 .with_column("id", Value::Text(big_id.to_string()))
                 .with_column("amount", Value::Text(exact_amount.to_string())),
         )
-        .await;
+        .await?;
 
-    // The engine rejects it: the parameter is typed `text` and the column is
-    // not. This is what blocks carrying exact numerics as text on the wire, and
-    // therefore what an eventual `Value` change has to solve — a driver cannot
-    // disambiguate a digit string bound for a numeric column from one bound for
-    // a text column holding digits.
-    let error = updated.expect_err("binding text to a numeric column should be refused");
-    let message = error.to_string().to_lowercase();
-    assert!(
-        message.contains("numeric") && message.contains("text"),
-        "expected a parameter type mismatch, got: {error}"
+    let stored = driver
+        .execute(
+            session,
+            &format!("SELECT id::text || ' ' || amount::text FROM {table}"),
+            QueryId::new(),
+        )
+        .await?;
+    assert_eq!(updated.affected_rows, Some(1));
+    assert_eq!(
+        stored.rows[0].values[0].as_text(),
+        Some(format!("{big_id} {exact_amount}").as_str())
     );
 
     let _ = driver
@@ -2441,7 +2526,11 @@ async fn sqlserver_namespaces_keep_user_schemas_e2e() -> EngineResult<()> {
     // any user schema named like `dbuser1`.
     let schema = format!("dbuser{}", Uuid::new_v4().simple());
     driver
-        .execute(session, &format!("CREATE SCHEMA [{schema}]"), QueryId::new())
+        .execute(
+            session,
+            &format!("CREATE SCHEMA [{schema}]"),
+            QueryId::new(),
+        )
         .await?;
 
     let listed = driver.list_namespaces(session).await;
@@ -3195,3 +3284,21 @@ async fn scylladb_e2e() -> EngineResult<()> {
 #[cfg(feature = "pro")]
 #[path = "integration_databases/time_travel_capture.rs"]
 mod time_travel_capture;
+
+#[path = "integration_databases/migrations.rs"]
+mod migrations;
+
+#[path = "integration_databases/postgres_types.rs"]
+mod postgres_types;
+
+#[path = "integration_databases/postgres_writes.rs"]
+mod postgres_writes;
+
+#[path = "integration_databases/table_descriptions.rs"]
+mod table_descriptions;
+
+#[path = "integration_databases/table_definitions.rs"]
+mod table_definitions;
+
+#[path = "integration_databases/schema_migrations.rs"]
+mod schema_migrations;

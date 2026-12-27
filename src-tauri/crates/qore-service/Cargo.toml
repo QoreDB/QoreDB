@@ -43,6 +43,7 @@ security-framework = "3"
 dotenvy = "0.15"
 
 [dev-dependencies]
+qore-core = { path = "../qore-core", features = ["testing"] }
 async-trait = { workspace = true }
 tempfile = "3.24.0"
 

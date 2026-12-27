@@ -15,7 +15,9 @@ use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::time::Instant;
 
+use crate::create_table_sql;
 use crate::drivers::pg_compat::{self, SessionMap};
+use crate::drivers::postgres_utils::pg_error_message;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamSender};
 use qore_core::types::{
@@ -155,16 +157,6 @@ fn split_catalog_list(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn extract_index_columns(sql: Option<&str>) -> Vec<String> {
-    let Some(sql) = sql else {
-        return Vec::new();
-    };
-    match (sql.rfind('('), sql.rfind(')')) {
-        (Some(start), Some(end)) if start < end => split_catalog_list(&sql[start + 1..end]),
-        _ => Vec::new(),
-    }
-}
-
 fn qualified_object_name(namespace: &Namespace, name: &str) -> String {
     let schema = namespace.schema.as_deref().unwrap_or("main");
     format!(
@@ -218,7 +210,7 @@ impl DataEngine for MotherDuckDriver {
         let rows: Vec<(String, String)> = sqlx::query_as(LIST_NAMESPACES_SQL)
             .fetch_all(pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         Ok(rows
             .into_iter()
@@ -244,7 +236,7 @@ impl DataEngine for MotherDuckDriver {
             .bind(&search_pattern)
             .fetch_one(pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let mut query_str = LIST_COLLECTIONS_SQL.to_string();
 
@@ -256,13 +248,13 @@ impl DataEngine for MotherDuckDriver {
             }
         }
 
-        let rows: Vec<(String, String)> = sqlx::query_as(&query_str)
+        let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
             .bind(&namespace.database)
             .bind(schema)
             .bind(&search_pattern)
             .fetch_all(pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let collections = rows
             .into_iter()
@@ -322,7 +314,7 @@ impl DataEngine for MotherDuckDriver {
         .bind(&search)
         .fetch_one(&pg.pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let mut sql = format!(
             r#"
@@ -345,13 +337,14 @@ impl DataEngine for MotherDuckDriver {
             ));
         }
 
-        let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(&sql)
-            .bind(&namespace.database)
-            .bind(schema)
-            .bind(&search)
-            .fetch_all(&pg.pool)
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        let rows: Vec<(String, String, String, Option<String>)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
+                .bind(&namespace.database)
+                .bind(schema)
+                .bind(&search)
+                .fetch_all(&pg.pool)
+                .await
+                .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         let namespace = namespace.clone();
         let routines = rows
             .into_iter()
@@ -401,13 +394,14 @@ impl DataEngine for MotherDuckDriver {
             ORDER BY function_oid
             "#
         );
-        let rows: Vec<(String, String, Option<String>, String)> = sqlx::query_as(&definition_sql)
-            .bind(&namespace.database)
-            .bind(schema)
-            .bind(routine_name)
-            .fetch_all(&pg.pool)
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        let rows: Vec<(String, String, Option<String>, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(definition_sql.as_str()))
+                .bind(&namespace.database)
+                .bind(schema)
+                .bind(routine_name)
+                .fetch_all(&pg.pool)
+                .await
+                .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         let candidate = rows
             .into_iter()
             .find(|(_, arguments, _, _)| _arguments.is_none_or(|requested| requested == arguments));
@@ -464,10 +458,10 @@ impl DataEngine for MotherDuckDriver {
             qualified_object_name(namespace, routine_name)
         );
         let start = Instant::now();
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .execute(&pg.pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         Ok(RoutineOperationResult {
             success: true,
             executed_command: sql,
@@ -501,7 +495,7 @@ impl DataEngine for MotherDuckDriver {
         .bind(&search)
         .fetch_one(&pg.pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         let mut sql = r#"
             SELECT sequence_name, start_value, min_value, max_value, increment_by, cycle
@@ -518,13 +512,14 @@ impl DataEngine for MotherDuckDriver {
                 (page - 1) * page_size
             ));
         }
-        let rows: Vec<(String, i64, i64, i64, i64, bool)> = sqlx::query_as(&sql)
-            .bind(&namespace.database)
-            .bind(schema)
-            .bind(&search)
-            .fetch_all(&pg.pool)
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        let rows: Vec<(String, i64, i64, i64, i64, bool)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
+                .bind(&namespace.database)
+                .bind(schema)
+                .bind(&search)
+                .fetch_all(&pg.pool)
+                .await
+                .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         let namespace = namespace.clone();
         let sequences = rows
             .into_iter()
@@ -568,7 +563,7 @@ impl DataEngine for MotherDuckDriver {
         .bind(sequence_name)
         .fetch_optional(&pg.pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         Ok(SequenceDefinition {
             name: sequence_name.to_string(),
             namespace: namespace.clone(),
@@ -593,10 +588,10 @@ impl DataEngine for MotherDuckDriver {
             qualified_object_name(namespace, sequence_name)
         );
         let start = Instant::now();
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .execute(&pg.pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         Ok(SequenceOperationResult {
             success: true,
             executed_command: sql,
@@ -629,7 +624,7 @@ impl DataEngine for MotherDuckDriver {
         .bind(table)
         .fetch_all(pool)
         .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
 
         if column_rows.is_empty() {
             return Err(EngineError::execution_error(format!(
@@ -675,7 +670,7 @@ impl DataEngine for MotherDuckDriver {
         .await
         .unwrap_or_default();
 
-        let foreign_keys = fk_rows
+        let mut foreign_keys: Vec<ForeignKey> = fk_rows
             .into_iter()
             .map(
                 |(column, referenced_column, referenced_table, constraint_name)| ForeignKey {
@@ -686,9 +681,11 @@ impl DataEngine for MotherDuckDriver {
                     referenced_database: Some(namespace.database.clone()),
                     constraint_name,
                     is_virtual: false,
+                    ..Default::default()
                 },
             )
             .collect();
+        ForeignKey::number_positions(&mut foreign_keys);
 
         let constraint_idx_rows: Vec<(String, String, String)> = sqlx::query_as(
             r#"
@@ -714,7 +711,9 @@ impl DataEngine for MotherDuckDriver {
                 columns: split_catalog_list(&columns),
                 is_unique: true,
                 is_primary: constraint_type == "PRIMARY KEY",
+                is_constraint: constraint_type == "UNIQUE",
                 index_type: Some("ART".into()),
+                ..Default::default()
             })
             .collect();
 
@@ -733,17 +732,22 @@ impl DataEngine for MotherDuckDriver {
         .await
         .unwrap_or_default();
 
-        indexes.extend(
-            idx_rows
-                .into_iter()
-                .map(|(name, is_unique, sql)| TableIndex {
-                    name,
-                    columns: extract_index_columns(sql.as_deref()),
-                    is_unique,
-                    is_primary: false,
-                    index_type: Some("ART".into()),
-                }),
-        );
+        indexes.extend(idx_rows.into_iter().map(|(name, is_unique, sql)| {
+            TableIndex {
+                name,
+                columns: sql
+                    .as_deref()
+                    .map(create_table_sql::index_items)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(create_table_sql::IndexItem::into_text)
+                    .collect(),
+                is_unique,
+                is_primary: false,
+                index_type: Some("ART".into()),
+                ..Default::default()
+            }
+        }));
 
         let row_count_estimate: Option<u64> = sqlx::query_scalar::<_, i64>(
             r#"
@@ -774,6 +778,7 @@ impl DataEngine for MotherDuckDriver {
                         .as_deref()
                         .is_some_and(|value| value.to_ascii_lowercase().contains("nextval(")),
                     default_value,
+                    ..Default::default()
                 },
             )
             .collect();
@@ -788,6 +793,7 @@ impl DataEngine for MotherDuckDriver {
             foreign_keys,
             row_count_estimate,
             indexes,
+            ..Default::default()
         })
     }
 
@@ -1018,10 +1024,10 @@ impl DataEngine for MotherDuckDriver {
         let pg = pg_compat::get_session(&self.sessions, session).await?;
         let sql = format!("ANALYZE {}", qualified_object_name(namespace, table));
         let start = Instant::now();
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .execute(&pg.pool)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         Ok(MaintenanceResult {
             executed_command: sql,
             messages: vec![MaintenanceMessage {
@@ -1156,12 +1162,6 @@ mod tests {
     #[test]
     fn motherduck_catalog_helpers_extract_columns() {
         assert_eq!(split_catalog_list("id, customer_id"), ["id", "customer_id"]);
-        assert_eq!(
-            extract_index_columns(Some(
-                "CREATE INDEX orders_idx ON main.orders (\"customer_id\", \"status\")"
-            )),
-            ["customer_id", "status"]
-        );
     }
 
     #[cfg(feature = "driver-duckdb")]
@@ -1215,9 +1215,10 @@ mod tests {
 
         let mut statement = conn.prepare(LIST_COLLECTIONS_SQL).unwrap();
         let collections = statement
-            .query_map(duckdb::params!["reporting", "main", None::<String>], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
+            .query_map(
+                duckdb::params!["reporting", "main", None::<String>],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
@@ -1232,16 +1233,18 @@ mod tests {
 
         let mut count_statement = conn.prepare(COUNT_COLLECTIONS_SQL).unwrap();
         let total: i64 = count_statement
-            .query_row(duckdb::params!["reporting", "main", None::<String>], |row| {
-                row.get(0)
-            })
+            .query_row(
+                duckdb::params!["reporting", "main", None::<String>],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(total, 2);
 
         let filtered: i64 = count_statement
-            .query_row(duckdb::params!["reporting", "main", Some("%recent%")], |row| {
-                row.get(0)
-            })
+            .query_row(
+                duckdb::params!["reporting", "main", Some("%recent%")],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(filtered, 1);
     }

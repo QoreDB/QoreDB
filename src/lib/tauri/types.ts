@@ -92,6 +92,8 @@ export interface SavedConnection {
   read_only: boolean;
   /** Opt-in: visible to AI agents through the MCP server and the CLI. */
   expose_to_agents?: boolean;
+  /** Opt-in: `qore migrate apply` may write through this connection. */
+  allow_cli_migrations?: boolean;
   host: string;
   port: number;
   username: string;

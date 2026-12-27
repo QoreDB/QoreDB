@@ -41,6 +41,10 @@ pub struct SavedConnection {
     /// Opt-in: visible to AI agents through the MCP server and the CLI.
     #[serde(default)]
     pub expose_to_agents: bool,
+    /// Opt-in: `qore migrate apply` may write through this connection. Distinct
+    /// from `expose_to_agents`, which never grants a write.
+    #[serde(default)]
+    pub allow_cli_migrations: bool,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -275,6 +279,7 @@ mod tests {
             environment: Environment::Development,
             read_only: false,
             expose_to_agents: false,
+            allow_cli_migrations: false,
             host: "localhost".to_string(),
             port: 5432,
             username: "qoredb".to_string(),

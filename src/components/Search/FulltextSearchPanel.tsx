@@ -3,6 +3,8 @@
 import { AlertCircle, ChevronRight, Database, Loader2, Search, Table2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useSchemaCache } from '@/hooks/useSchemaCache';
+import { arrangeNamespaces, getNamespacePreferences } from '@/lib/connection/namespacePreferences';
 import { cn } from '@/lib/utils';
 import {
   type FulltextMatch,
@@ -22,6 +24,7 @@ interface FulltextSearchPanelProps {
   isOpen: boolean;
   onClose: () => void;
   sessionId: string | null;
+  connectionId?: string;
   onNavigateToTable?: (
     namespace: Namespace,
     tableName: string,
@@ -68,6 +71,7 @@ export function FulltextSearchPanel({
   isOpen,
   onClose,
   sessionId,
+  connectionId,
   onNavigateToTable,
 }: FulltextSearchPanelProps) {
   const { t } = useTranslation();
@@ -76,6 +80,7 @@ export function FulltextSearchPanel({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<FulltextSearchResponse | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const { getNamespaces } = useSchemaCache(sessionId ?? '');
   const inputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -99,7 +104,15 @@ export function FulltextSearchPanel({
 
       setLoading(true);
       try {
+        // The backend searches namespaces in the order given: the favorite comes
+        // first, so its matches are never the ones the result limit cuts off.
+        const preferences = getNamespacePreferences(connectionId);
+        const namespaces =
+          preferences.favorite || preferences.hidden.length > 0
+            ? arrangeNamespaces(await getNamespaces(), preferences).visible
+            : undefined;
         const response = await fulltextSearch(sessionId, searchTerm, {
+          namespaces,
           case_sensitive: caseSensitive,
           max_results_per_table: 10,
           max_total_results: 100,
@@ -134,7 +147,7 @@ export function FulltextSearchPanel({
         setLoading(false);
       }
     },
-    [sessionId, caseSensitive]
+    [sessionId, connectionId, caseSensitive, getNamespaces]
   );
 
   const handleSearchChange = useCallback(

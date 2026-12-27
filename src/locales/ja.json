@@ -1146,6 +1146,11 @@
         "rateLimit": "セッションごとのレート制限: {{state}}",
         "idle": "10分間操作のないセッションは閉じられます。",
         "audit": "すべての呼び出しはソース「mcp」として監査ログに記録されます。"
+      },
+      "migrations": {
+        "title": "コマンドラインからのマイグレーション",
+        "description": "「qore migrate apply」が書き込める接続を有効にします。書き込み権限を持つことのないAIエージェントとは別の設定です。読み取り専用の接続は引き続き拒否されます。",
+        "toggle": "コマンドラインからのマイグレーションを許可"
       }
     },
     "localData": {
@@ -1886,7 +1891,7 @@
     "reset": "リセット"
   },
   "dbtree": {
-    "emptyNamespaces": "ãã¼ã¿ãã¼ã¹ã¾ãã¯ã¹ã­ã¼ããè¦ã¤ããã¾ãã",
+    "emptyNamespaces": "データベースまたはスキーマが見つかりません",
     "schemasHeader": "スキーマ",
     "databasesHeader": "データベース",
     "schema": "スキーマ",
@@ -1907,6 +1912,13 @@
     "keys": "キー",
     "open": "開く",
     "refresh": "更新",
+    "favorite": "お気に入り",
+    "setFavorite": "お気に入りに設定",
+    "unsetFavorite": "お気に入りから削除",
+    "hide": "非表示にする",
+    "unhide": "再表示する",
+    "showHidden": "非表示の項目を表示 ({{count}})",
+    "allHidden": "すべて非表示になっています",
     "tools": "データベースツール",
     "noCollections": "テーブルなし",
     "noDocuments": "ドキュメントなし",
@@ -1993,7 +2005,9 @@
     "previewPlaceholder": "テーブル名と少なくとも1つのカラムを入力すると SQL プレビューが表示されます。",
     "noColumns": "少なくとも1つのカラムを追加してください。",
     "warningsCount": "警告 {{count}} 件",
-    "warningsCount_other": "{{count}} 件の警告"
+    "warningsCount_other": "{{count}} 件の警告",
+    "indexDefinition": "定義",
+    "generatedAs": "計算列: {{expression}}"
   },
   "dropTable": {
     "title": "テーブルを削除",
@@ -3366,6 +3380,12 @@
     "statusFailed": "失敗",
     "partiallyApplied": "マイグレーションが部分的に適用されました",
     "partiallyAppliedWarning": "このドライバーは DDL を暗黙的にコミットするため、実行済みのステートメントは取り消せませんでした。強制する前にスキーマを確認してください。",
+    "targetSchema": "対象スキーマ",
+    "selectSchema": "スキーマを選択",
+    "outOfOrder": "順序外のマイグレーション",
+    "outOfOrderConfirm": "「{{name}}」はバージョン順で次のマイグレーションではありません。",
+    "outOfOrderWarning": "マイグレーションはバージョン順でテストされています。今実行すると、このデータベースのスキーマが他と異なる可能性があります。",
+    "orphans_other": "{{count}} 件のマイグレーションがこのデータベースに記録されていますが、ファイルが見つかりません:",
     "blastRadius": {
       "title": "影響範囲と事前チェック",
       "analyzing": "影響を分析中…",
@@ -3404,7 +3424,12 @@
         "replay_set": "リプレイ",
         "instant_api": "Instant API"
       }
-    }
+    },
+    "checkLabel": "CHECK",
+    "commentLabel": "コメント",
+    "expressionLabel": "式",
+    "notCompared": "QoreDB が定義を読み取らないため、比較していないもの:",
+    "legacyBaseline": "このベースラインは以前のバージョンの QoreDB で作成されたため、長さ、CHECK、コメントの変更は検出されません。完全に比較するには再取得してください。"
   },
   "snapshots": {
     "title": "スナップショット",
@@ -3778,7 +3803,6 @@
   },
   "ddlWarnings": {
     "indexes": {
-      "unsupported": "このドライバーではインデックスはサポートされていません: {{name}}",
       "uniqueDowngraded": "このドライバーでは UNIQUE インデックスが通常のインデックスにダウングレードされました: {{name}}",
       "methodIgnored": "このドライバーではインデックスメソッド「{{method}}」は無視されます: {{name}}",
       "partialUnsupported": "このドライバーでは部分インデックスの WHERE 句はサポートされていません: {{name}}"
@@ -3800,22 +3824,29 @@
       "checkInPlaceUnsupported": "SQLite はインプレースで CHECK を ADD/DROP できません — テーブルの再作成が必要です。"
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB はインプレースの外部キー変更を限定的にサポート — 操作が失敗する可能性があります。"
-    },
-    "sqlserver": {
-      "defaultsManual": "SQL Server のデフォルトは名前付き DEFAULT 制約で管理されます — 手動での処理が必要です。",
-      "commentsManual": "SQL Server のコメントは sp_addextendedproperty を使用します — 自動的には出力されません。"
-    },
-    "internal": {
-      "columnNotFound": "カラム「{{name}}」がテーブルスナップショットに見つかりません — 操作はスキップされました。"
+      "constraintInPlaceUnsupported": "DuckDB は制約をインプレースで追加・削除できません。テーブルの再作成が必要です。",
+      "generatedInPlaceUnsupported": "DuckDB は既存のテーブルに計算列を追加できません:「{{name}}」。"
     },
     "alter": {
       "driverUnsupported": "ドライバーでは ALTER TABLE はサポートされていません: {{driver}}"
     },
     "pk": {
       "alterUnsupported": "このドライバー ({{driver}}) は ALTER TABLE で主キーを変更できません — テーブルの再作成が必要です。",
-      "dropRequiresName": "「{{table}}」の主キーを削除できません: 制約名が不明です。",
-      "uniqueNotDiffed": "列の一意性は比較されません: イントロスペクションではインデックスとして報告されます。"
+      "dropRequiresName": "「{{table}}」の主キーを削除できません: 制約名が不明です。"
+    },
+    "constraint": {
+      "nameUnknown": "この制約は名前が不明なため削除できません: {{name}}",
+      "uniqueInPlaceUnsupported": "このドライバーは UNIQUE 制約をインプレースで追加・削除できません: {{name}}。一意インデックスで同じ効果が得られます。",
+      "generatedName": "この制約の名前はサーバーが決めたもので、データベースごとに異なります: {{name}}"
+    },
+    "column": {
+      "identityUnsupported": "既存の列を ID 列にしたり、ID 列でなくしたりすることはできません:「{{name}}」。再作成が必要です。"
+    },
+    "sequence": {
+      "referenced": "「{{name}}」のデフォルト値はシーケンスを使用します。事前に存在している必要があります。"
+    },
+    "schema": {
+      "notWritten": "「{{table}}」には、スクリプトに含まれない次のものもあります: {{objects}}"
     }
   },
   "backup": {

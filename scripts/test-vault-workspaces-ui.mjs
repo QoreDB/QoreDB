@@ -97,7 +97,7 @@ try {
   for(const switched of [false,true]) {
     await check('agent exposure '+(switched?'ignores a late result':'updates the current project'),async()=>{
       await page.evaluate(()=>{window.__hold=true;});
-      await page.getByRole('switch',{name:'Allow access to this connection',exact:true}).click();
+      await page.getByRole('switch',{name:/^Allow access to this connection: /}).click();
       await page.waitForFunction(()=>window.__pending.length===1);
       assert.equal(await page.evaluate(()=>window.__calls[0].args.projectId),'a');
       if(switched) await page.evaluate(()=>window.__workspace('b'));

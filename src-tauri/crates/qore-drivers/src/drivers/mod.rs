@@ -47,6 +47,8 @@ pub mod planetscale;
 #[cfg(any(feature = "driver-postgres", feature = "driver-yugabytedb"))]
 pub mod postgres;
 #[cfg(feature = "sqlx-postgres")]
+mod pg_binary;
+#[cfg(feature = "sqlx-postgres")]
 pub mod postgres_utils;
 #[cfg(any(
     feature = "driver-dragonfly",

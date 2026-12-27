@@ -70,7 +70,6 @@ struct SplitDialect {
     /// SQL Server only: elsewhere `a[1]` is an array index, not a quoted identifier.
     bracket_ident: bool,
     go_batch: bool,
-    backslash_escape: bool,
     /// Postgres `E'…'`: backslash escapes, opt-in per literal.
     e_strings: bool,
     hash_comment: bool,
@@ -85,7 +84,6 @@ fn dialect_for(driver_id: &str) -> SplitDialect {
         backtick_ident: false,
         bracket_ident: false,
         go_batch: false,
-        backslash_escape: false,
         e_strings: false,
         hash_comment: false,
         dash_comment_needs_space: false,
@@ -103,7 +101,6 @@ fn dialect_for(driver_id: &str) -> SplitDialect {
         "mysql" | "mariadb" | "planetscale" | "tidb" | "starrocks" | "doris" | "singlestore" => {
             SplitDialect {
                 backtick_ident: true,
-                backslash_escape: true,
                 hash_comment: true,
                 dash_comment_needs_space: true,
                 ..base
@@ -151,7 +148,7 @@ fn skip_opaque(bytes: &[u8], i: usize, d: SplitDialect) -> Result<Option<usize>,
         b'#' if d.hash_comment => Ok(Some(skip_to_eol(bytes, i))),
         b'/' if i + 1 < len && bytes[i + 1] == b'*' => skip_block_comment(bytes, i, d).map(Some),
         b'\'' => {
-            let escapes = d.backslash_escape || (d.e_strings && is_e_string(bytes, i));
+            let escapes = d.e_strings && is_e_string(bytes, i);
             skip_quoted(bytes, i, b'\'', escapes).map(Some)
         }
         b'"' => skip_quoted(bytes, i, b'"', false).map(Some),
@@ -196,8 +193,9 @@ fn skip_block_comment(bytes: &[u8], start: usize, d: SplitDialect) -> Result<usi
     ))
 }
 
-/// Skips a `quote`-delimited region. Doubling the quote escapes it; MySQL also
-/// allows a backslash escape.
+/// Skips a `quote`-delimited region. Doubling the quote escapes it, and so does
+/// a backslash where `backslash_escape` says so. MySQL is not one of those: the
+/// sessions QoreDB opens set `NO_BACKSLASH_ESCAPES`.
 fn skip_quoted(
     bytes: &[u8],
     start: usize,
@@ -600,10 +598,11 @@ mod tests {
     }
 
     #[test]
-    fn mysql_backslash_escaped_quote_is_not_a_terminator() {
+    fn mysql_backslash_is_literal_as_in_the_sessions_qoredb_opens() {
+        // They all set NO_BACKSLASH_ESCAPES.
         assert_eq!(
-            split("mysql", r"SELECT 'a\'; b';"),
-            vec![r"SELECT 'a\'; b'"]
+            split("mysql", r"SELECT 'a\'; SELECT 2;"),
+            vec![r"SELECT 'a\'", "SELECT 2"]
         );
     }
 

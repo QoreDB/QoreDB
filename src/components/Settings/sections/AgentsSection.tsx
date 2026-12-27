@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { getDriverMetadata } from '@/lib/connection/drivers';
+import { SCHEMA_MIGRATION_DRIVERS } from '@/lib/migrations/drivers';
 import { captureWorkspaceScope } from '@/lib/stores/workspaceStore';
 import {
   getMcpBinaryStatus,
@@ -15,7 +16,9 @@ import {
   type McpBinaryStatus,
   type SafetyPolicy,
   type SavedConnection,
+  setConnectionCliMigrations,
   setConnectionExposed,
+  type VaultResponse,
 } from '@/lib/tauri';
 import { useSessionContext } from '@/providers/SessionProvider';
 import { useWorkspace } from '@/providers/WorkspaceProvider';
@@ -50,6 +53,9 @@ export function AgentsSection({ searchQuery }: AgentsSectionProps) {
 
   const workspacePath =
     activeWorkspace && activeWorkspace.source !== 'default' ? activeWorkspace.path : undefined;
+  const migrationConnections = savedConnections.filter(connection =>
+    SCHEMA_MIGRATION_DRIVERS.has(connection.driver)
+  );
   const snippets = buildMcpSnippets(status?.path ?? 'qore-mcp', workspacePath);
 
   return (
@@ -60,12 +66,33 @@ export function AgentsSection({ searchQuery }: AgentsSectionProps) {
         description={t('settings.agents.connections.description')}
         searchQuery={searchQuery}
       >
-        <ConnectionExposure
+        <ConnectionOptIn
           connections={savedConnections}
           projectId={projectId}
+          toggleLabel={t('settings.agents.connections.toggle')}
+          isEnabled={connection => connection.expose_to_agents ?? false}
+          save={setConnectionExposed}
           onChanged={refreshSidebar}
         />
       </SettingsCard>
+
+      {workspacePath && migrationConnections.length > 0 && (
+        <SettingsCard
+          id="agents-migrations"
+          title={t('settings.agents.migrations.title')}
+          description={t('settings.agents.migrations.description')}
+          searchQuery={searchQuery}
+        >
+          <ConnectionOptIn
+            connections={migrationConnections}
+            projectId={projectId}
+            toggleLabel={t('settings.agents.migrations.toggle')}
+            isEnabled={connection => connection.allow_cli_migrations ?? false}
+            save={setConnectionCliMigrations}
+            onChanged={refreshSidebar}
+          />
+        </SettingsCard>
+      )}
 
       <SettingsCard
         id="agents-status"
@@ -186,13 +213,19 @@ function SnippetBlock({ snippet }: { snippet: McpClientSnippet }) {
   );
 }
 
-function ConnectionExposure({
+function ConnectionOptIn({
   connections,
   projectId,
+  toggleLabel,
+  isEnabled,
+  save,
   onChanged,
 }: {
   connections: SavedConnection[];
   projectId: string;
+  toggleLabel: string;
+  isEnabled: (connection: SavedConnection) => boolean;
+  save: (projectId: string, connectionId: string, enabled: boolean) => Promise<VaultResponse>;
   onChanged: () => void;
 }) {
   const { t } = useTranslation();
@@ -206,14 +239,14 @@ function ConnectionExposure({
     };
   }, []);
 
-  async function toggle(connection: SavedConnection, exposed: boolean) {
+  async function toggle(connection: SavedConnection, enabled: boolean) {
     const inWorkspace = captureWorkspaceScope(projectId);
     const isCurrent = () => mounted.current && inWorkspace();
     if (!isCurrent() || busy.current) return;
     busy.current = true;
     setPending(connection.id);
     try {
-      const result = await setConnectionExposed(projectId, connection.id, exposed);
+      const result = await save(projectId, connection.id, enabled);
       if (!isCurrent()) return;
       if (!result.success) throw new Error(result.error);
       onChanged();
@@ -249,8 +282,8 @@ function ConnectionExposure({
             </div>
           </div>
           <Switch
-            aria-label={t('settings.agents.connections.toggle')}
-            checked={connection.expose_to_agents ?? false}
+            aria-label={`${toggleLabel}: ${connection.name}`}
+            checked={isEnabled(connection)}
             disabled={pending !== null}
             onCheckedChange={checked => toggle(connection, checked)}
           />

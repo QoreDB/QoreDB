@@ -17,7 +17,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SQLEditor } from '@/components/Editor/SQLEditor';
 import { UpgradePrompt } from '@/components/License/UpgradePrompt';
@@ -41,6 +41,7 @@ import {
   NON_TX_DDL_DRIVERS,
   SCHEMA_DIFF_DRIVERS,
   SCHEMA_MIGRATION_DRIVERS,
+  SCHEMA_TARGET_DRIVERS,
 } from '@/lib/migrations/drivers';
 import { loadMigrations, useMigrationsStore } from '@/lib/migrations/migrationsStore';
 import {
@@ -51,22 +52,24 @@ import {
   slugify,
   summarize,
 } from '@/lib/migrations/parse';
-import { compareSnapshots, type SchemaDelta } from '@/lib/migrations/schemaCompare';
-import {
-  captureBaselineSnapshot,
-  captureSnapshot,
-  generateMigration,
-} from '@/lib/migrations/schemaDiff';
-import { nextMigrationDirection } from '@/lib/migrations/status';
+import { acceptRefusal, nextMigrationDirection } from '@/lib/migrations/status';
 import { notify } from '@/lib/notify';
 import { confirmDialog } from '@/lib/stores/confirmStore';
 import {
+  type ApplyMigrationResponse,
   applyMigration,
+  captureSchemaSnapshot,
+  compareSchemaSnapshots,
+  generateSchemaMigration,
   getMigrationStatus,
   listNamespaces,
   type MigrationDirection,
+  type MigrationOverrides,
   type MigrationStatusEntry,
+  type MigrationStatusReport,
+  type Namespace,
   requestMigrationConfirmationToken,
+  type SchemaDelta,
   wsDeleteMigration,
   wsReadMigration,
   wsWriteMigration,
@@ -81,6 +84,35 @@ function prependWarnings(up: string, warnings: DdlWarning[], t: TFunction): stri
   if (warnings.length === 0) return up;
   const lines = warnings.map(w => `-- WARNING: ${translateDdlWarning(t, w)}`);
   return `${lines.join('\n')}\n${up}`;
+}
+
+function sortedUnique(names: (string | undefined)[]): string[] {
+  return Array.from(new Set(names.filter((name): name is string => !!name))).sort((a, b) =>
+    a.localeCompare(b)
+  );
+}
+
+function describeRefusal(res: ApplyMigrationResponse, filename: string, t: TFunction) {
+  switch (res.blocked_reason) {
+    case 'out_of_order':
+      return {
+        title: t('migrations.outOfOrder'),
+        description: t('migrations.outOfOrderConfirm', { name: filename }),
+        warningInfo: t('migrations.outOfOrderWarning'),
+      };
+    case 'partially_applied':
+      return {
+        title: t('migrations.partiallyApplied'),
+        description: res.error ?? t('migrations.checksumForceConfirm', { name: filename }),
+        warningInfo: t('migrations.partiallyAppliedWarning'),
+      };
+    default:
+      return {
+        title: t('migrations.checksumMismatch'),
+        description: res.error ?? t('migrations.checksumForceConfirm', { name: filename }),
+        warningInfo: t('migrations.checksumForceWarning'),
+      };
+  }
 }
 
 interface MigrationsPanelProps {
@@ -110,7 +142,7 @@ export function MigrationsPanel({
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ up: string; down: string } | null>(null);
-  const [statusByVersion, setStatusByVersion] = useState<Record<string, MigrationStatusEntry>>({});
+  const [statusReport, setStatusReport] = useState<MigrationStatusReport | null>(null);
   const [applying, setApplying] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -120,7 +152,9 @@ export function MigrationsPanel({
   const [draft, setDraft] = useState<{ up: string; down: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [targetDatabase, setTargetDatabase] = useState(database?.trim() ?? '');
-  const [databaseOptions, setDatabaseOptions] = useState<string[]>([]);
+  const [namespaces, setNamespaces] = useState<Namespace[]>([]);
+  // Null means the default schema, which the status report names.
+  const [targetSchema, setTargetSchema] = useState<string | null>(null);
   const [mysqlWarningVisible, setMysqlWarningVisible] = useState(true);
 
   const isDefault = activeWorkspace == null || activeWorkspace.source === 'default';
@@ -128,6 +162,26 @@ export function MigrationsPanel({
   const schemaDiffSupported = driver != null && SCHEMA_DIFF_DRIVERS.has(driver);
   const requiresTargetDatabase = !!driver && isMySqlFamily(driver);
   const databaseReady = !requiresTargetDatabase || targetDatabase.length > 0;
+  const databaseOptions = useMemo(
+    () => sortedUnique(namespaces.map(namespace => namespace.database)),
+    [namespaces]
+  );
+  const schemaOptions = useMemo(
+    () =>
+      driver != null && SCHEMA_TARGET_DRIVERS.has(driver)
+        ? sortedUnique(
+            namespaces
+              .filter(namespace => !targetDatabase || namespace.database === targetDatabase)
+              .map(namespace => namespace.schema)
+          )
+        : [],
+    [driver, namespaces, targetDatabase]
+  );
+  const statusByVersion = useMemo(
+    () => Object.fromEntries((statusReport?.migrations ?? []).map(entry => [entry.version, entry])),
+    [statusReport]
+  );
+  const orphans = statusReport?.orphans ?? [];
   const canApply = !!sessionId && driverSupported && !readOnly && databaseReady;
 
   const schemaDiffAvailable = !!sessionId && !!connectionId && schemaDiffSupported && databaseReady;
@@ -135,27 +189,32 @@ export function MigrationsPanel({
   const canGenerate = schemaDiffAvailable && hasSchemaDiff;
   const baseline = useBaseline(connectionId ?? null, targetDatabase || undefined);
 
+  const selectDatabase = useCallback((next: string) => {
+    setTargetDatabase(next);
+    setTargetSchema(null);
+  }, []);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `sessionId` is intentional: a schema picked on one connection means nothing on another
   useEffect(() => {
-    setTargetDatabase(database?.trim() ?? '');
-  }, [database]);
+    selectDatabase(database?.trim() ?? '');
+  }, [database, selectDatabase, sessionId]);
 
   useEffect(() => {
     if (!sessionId || !driverSupported) {
-      setDatabaseOptions([]);
+      setNamespaces([]);
       return;
     }
     let cancelled = false;
     void listNamespaces(sessionId)
       .then(result => {
         if (cancelled || !result.success) return;
-        const databases = Array.from(
-          new Set((result.namespaces ?? []).map(namespace => namespace.database).filter(Boolean))
-        ).sort((a, b) => a.localeCompare(b));
-        setDatabaseOptions(databases);
+        const found = result.namespaces ?? [];
+        const databases = sortedUnique(found.map(namespace => namespace.database));
+        setNamespaces(found);
         if (databases.length === 1) setTargetDatabase(current => current || databases[0]);
       })
       .catch(() => {
-        if (!cancelled) setDatabaseOptions([]);
+        if (!cancelled) setNamespaces([]);
       });
     return () => {
       cancelled = true;
@@ -171,22 +230,21 @@ export function MigrationsPanel({
     if (connectionId) void loadBaselineFile(connectionId);
   }, [connectionId]);
 
+  const statusRequest = useRef(0);
   const refreshStatus = useCallback(async () => {
-    if (!sessionId) {
-      setStatusByVersion({});
+    // A slow answer about the previous target must not overwrite this one.
+    const request = ++statusRequest.current;
+    if (!sessionId || (requiresTargetDatabase && !targetDatabase)) {
+      setStatusReport(null);
       return;
     }
-    try {
-      if (requiresTargetDatabase && !targetDatabase) {
-        setStatusByVersion({});
-        return;
-      }
-      const entries = await getMigrationStatus(sessionId, targetDatabase || undefined);
-      setStatusByVersion(entries ? Object.fromEntries(entries.map(e => [e.version, e])) : {});
-    } catch {
-      setStatusByVersion({});
-    }
-  }, [requiresTargetDatabase, sessionId, targetDatabase]);
+    const report = await getMigrationStatus(
+      sessionId,
+      targetDatabase || undefined,
+      targetSchema ?? undefined
+    ).catch(() => null);
+    if (request === statusRequest.current) setStatusReport(report);
+  }, [requiresTargetDatabase, sessionId, targetDatabase, targetSchema]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `migrations` is intentional — refresh applied status (and checksum drift) when the file list reloads
   useEffect(() => {
@@ -304,42 +362,37 @@ export function MigrationsPanel({
       if (!confirmed) return;
       setApplying(filename);
       try {
-        const confirmationToken = await requestMigrationConfirmationToken();
-        let res = await applyMigration(
-          sessionId,
-          filename,
-          direction,
-          targetDatabase,
-          confirmationToken
-        );
-
-        // Some refusals are judgement calls rather than errors: the file drifted,
-        // or a previous run died and left the schema in an unknown state. Surface
-        // the reason and let the user decide.
-        if (!res.success && res.overridable) {
-          const partial = res.blocked_reason === 'partially_applied';
-          const forced = await confirmDialog({
-            title: partial ? t('migrations.partiallyApplied') : t('migrations.checksumMismatch'),
-            description: res.error ?? t('migrations.checksumForceConfirm', { name: filename }),
-            warningInfo: partial
-              ? t('migrations.partiallyAppliedWarning')
-              : t('migrations.checksumForceWarning'),
-            confirmLabel: t('migrations.forceApply'),
-            confirmationLabel: environment === 'production' ? filename : undefined,
-          });
-          if (!forced) {
-            await refreshStatus();
-            return;
-          }
-          const forceConfirmationToken = await requestMigrationConfirmationToken();
-          res = await applyMigration(
+        const attempt = async (overrides: MigrationOverrides) =>
+          applyMigration({
             sessionId,
             filename,
             direction,
-            targetDatabase,
-            forceConfirmationToken,
-            true
-          );
+            database: targetDatabase,
+            schema: targetSchema ?? undefined,
+            confirmationToken: await requestMigrationConfirmationToken(),
+            overrides,
+          });
+
+        let overrides: MigrationOverrides = { force: false, allowOutOfOrder: false };
+        let res = await attempt(overrides);
+
+        // Some refusals are judgement calls rather than errors: the file drifted,
+        // a previous run died part-way, or another version should go first.
+        // Surface each reason in turn and let the user decide.
+        while (!res.success && res.overridable) {
+          const accepted = acceptRefusal(res.blocked_reason, overrides);
+          if (!accepted) break;
+          const confirmed = await confirmDialog({
+            ...describeRefusal(res, filename, t),
+            confirmLabel: t('migrations.forceApply'),
+            confirmationLabel: environment === 'production' ? filename : undefined,
+          });
+          if (!confirmed) {
+            await refreshStatus();
+            return;
+          }
+          overrides = accepted;
+          res = await attempt(overrides);
         }
 
         if (res.success) {
@@ -360,18 +413,21 @@ export function MigrationsPanel({
         setApplying(null);
       }
     },
-    [sessionId, targetDatabase, environment, refreshStatus, t]
+    [sessionId, targetDatabase, targetSchema, environment, refreshStatus, t]
   );
 
   const handleCaptureBaseline = useCallback(async () => {
     if (!sessionId || !connectionId || !schemaDiffSupported) return;
     setCapturing(true);
     try {
-      const snapshot = await captureBaselineSnapshot(
+      const { snapshot, failedTables } = await captureSchemaSnapshot(
         sessionId,
-        driver as Driver,
         targetDatabase || undefined
       );
+      // A partial baseline must never replace a complete one.
+      if (failedTables.length > 0) {
+        throw new Error(t('migrations.schemaEnumerationIncomplete'));
+      }
       await saveBaseline(connectionId, targetDatabase || undefined, snapshot);
       notify.success(t('migrations.baselineCaptured'));
     } catch (err) {
@@ -379,15 +435,14 @@ export function MigrationsPanel({
     } finally {
       setCapturing(false);
     }
-  }, [sessionId, connectionId, schemaDiffSupported, driver, targetDatabase, t]);
+  }, [sessionId, connectionId, schemaDiffSupported, targetDatabase, t]);
 
   const handleGenerate = useCallback(async () => {
     if (!sessionId || !connectionId || !schemaDiffSupported || !baseline) return;
     setGenerating(true);
     try {
-      const { snapshot: live, failedTables } = await captureSnapshot(
+      const { snapshot: live, failedTables } = await captureSchemaSnapshot(
         sessionId,
-        driver as Driver,
         targetDatabase || undefined
       );
       // An incomplete capture would make missing tables look dropped and emit
@@ -396,7 +451,7 @@ export function MigrationsPanel({
         notify.error(t('migrations.generateIncomplete', { count: failedTables.length }));
         return;
       }
-      const result = generateMigration(baseline, live, driver as Driver);
+      const result = await generateSchemaMigration(baseline, live);
       setGenerateWarnings(result.warnings);
       if (result.isEmpty) {
         notify.info(t('migrations.noChanges'));
@@ -437,33 +492,21 @@ export function MigrationsPanel({
     } finally {
       setGenerating(false);
     }
-  }, [
-    sessionId,
-    connectionId,
-    schemaDiffSupported,
-    driver,
-    targetDatabase,
-    baseline,
-    migrations,
-    t,
-  ]);
+  }, [sessionId, connectionId, schemaDiffSupported, targetDatabase, baseline, migrations, t]);
 
   const handleCheckDrift = useCallback(async () => {
     if (!sessionId || !schemaDiffSupported || !baseline) return;
     setCheckingDrift(true);
     try {
-      const { snapshot: live, failedTables } = await captureSnapshot(
+      const { snapshot: live, failedTables } = await captureSchemaSnapshot(
         sessionId,
-        driver as Driver,
         targetDatabase || undefined
       );
       if (failedTables.length > 0) {
         notify.warning(t('migrations.captureIncomplete', { count: failedTables.length }));
       }
       // Skip tables that failed to describe so a transient failure isn't reported as a drop.
-      const delta = compareSnapshots(baseline, live, {
-        ignoreKeys: new Set(failedTables),
-      });
+      const delta = await compareSchemaSnapshots(baseline, live, { ignoreTables: failedTables });
       setSelected(null);
       setDriftReport(delta);
       if (!delta.hasChanges) notify.success(t('migrations.driftNone'));
@@ -472,7 +515,7 @@ export function MigrationsPanel({
     } finally {
       setCheckingDrift(false);
     }
-  }, [sessionId, schemaDiffSupported, driver, targetDatabase, baseline, t]);
+  }, [sessionId, schemaDiffSupported, targetDatabase, baseline, t]);
 
   if (isDefault) {
     return (
@@ -515,7 +558,11 @@ export function MigrationsPanel({
                   <span className="text-xs font-medium text-muted-foreground">
                     {t('migrations.targetDatabase')}
                   </span>
-                  <Select value={targetDatabase || undefined} onValueChange={setTargetDatabase}>
+                  <Select
+                    value={targetDatabase || undefined}
+                    onValueChange={selectDatabase}
+                    disabled={applying !== null}
+                  >
                     <SelectTrigger
                       size="sm"
                       className="min-w-28 max-w-64"
@@ -526,6 +573,33 @@ export function MigrationsPanel({
                     </SelectTrigger>
                     <SelectContent>
                       {databaseOptions.map(option => (
+                        <SelectItem key={option} value={option}>
+                          {option}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </>
+              )}
+              {schemaOptions.length > 0 && (
+                <>
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {t('migrations.targetSchema')}
+                  </span>
+                  <Select
+                    value={targetSchema ?? statusReport?.schema ?? ''}
+                    onValueChange={setTargetSchema}
+                    disabled={applying !== null}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      className="min-w-28 max-w-64"
+                      aria-label={t('migrations.targetSchema')}
+                    >
+                      <SelectValue placeholder={t('migrations.selectSchema')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {schemaOptions.map(option => (
                         <SelectItem key={option} value={option}>
                           {option}
                         </SelectItem>
@@ -643,10 +717,33 @@ export function MigrationsPanel({
           </div>
         )}
 
+        {canGenerate && baseline && !baseline.format && (
+          <div className="flex items-center gap-2 px-4 py-2 text-xs bg-amber-500/10 text-amber-700 dark:text-amber-400 border-b border-border">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            {t('migrations.legacyBaseline')}
+          </div>
+        )}
+
         {sessionId && driverSupported && requiresTargetDatabase && !targetDatabase && (
           <div className="flex items-center gap-2 px-4 py-2 text-xs bg-destructive/10 text-destructive border-b border-border">
             <Database className="w-3.5 h-3.5 shrink-0" />
             {t('migrations.databaseRequired')}
+          </div>
+        )}
+
+        {orphans.length > 0 && (
+          <div className="flex items-start gap-2 px-4 py-2 text-xs bg-amber-500/10 text-amber-700 dark:text-amber-400 border-b border-border">
+            <AlertTriangle className="mt-0.5 w-3.5 h-3.5 shrink-0" />
+            <div className="min-w-0">
+              <p>{t('migrations.orphans', { count: orphans.length })}</p>
+              <ul className="mt-1 flex flex-wrap gap-x-3 font-mono">
+                {orphans.map(orphan => (
+                  <li key={orphan.version}>
+                    {orphan.version} {orphan.name}
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
         )}
 
@@ -876,6 +973,7 @@ export function MigrationsPanel({
                       sql={draft.up}
                       sessionId={sessionId}
                       database={targetDatabase || undefined}
+                      schema={targetSchema ?? statusReport?.schema ?? undefined}
                       driver={driver}
                     />
                     <section>

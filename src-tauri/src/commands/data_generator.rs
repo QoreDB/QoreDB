@@ -66,7 +66,7 @@ pub struct SeedDataResult {
 }
 
 #[cfg(feature = "pro")]
-async fn license_allows_pro(state: &State<'_, crate::SharedState>) -> bool {
+pub(super) async fn license_allows_pro(state: &State<'_, crate::SharedState>) -> bool {
     let tier = {
         let guard = state.lock().await;
         guard.license_manager.effective_status().tier
@@ -75,7 +75,7 @@ async fn license_allows_pro(state: &State<'_, crate::SharedState>) -> bool {
 }
 
 #[cfg(not(feature = "pro"))]
-async fn license_allows_pro(_state: &State<'_, crate::SharedState>) -> bool {
+pub(super) async fn license_allows_pro(_state: &State<'_, crate::SharedState>) -> bool {
     false
 }
 
@@ -131,11 +131,12 @@ pub async fn generate_seed_data(
 
     // Columns the DB does not fill itself: skip those with a default
     // (serial, now()…) and auto-increment / IDENTITY / rowid columns, which the
-    // database assigns and which may reject an explicit value.
+    // database assigns and which may reject an explicit value. A generated
+    // column always does.
     let target_columns: Vec<TableColumn> = schema
         .columns
         .iter()
-        .filter(|c| c.default_value.is_none() && !c.is_auto_increment)
+        .filter(|c| c.default_value.is_none() && !c.is_auto_increment && c.generated.is_none())
         .cloned()
         .collect();
 
@@ -644,6 +645,14 @@ fn format_unique_string(prefix: &str, ordinal: usize, max_len: Option<usize>) ->
 }
 
 fn generate_value(col: &TableColumn, index: usize, is_unique: bool, rng: &mut impl Rng) -> Value {
+    if let Some(element) = col.data_type.strip_suffix("[]") {
+        let element = TableColumn {
+            data_type: element.to_string(),
+            ..col.clone()
+        };
+        return Value::Array(vec![generate_value(&element, index, is_unique, rng)]);
+    }
+
     let name = col.name.to_lowercase();
     let dt = col.data_type.to_lowercase();
     let max_len = parse_max_char_length(&col.data_type);
@@ -827,6 +836,7 @@ mod tests {
             default_value: None,
             is_primary_key,
             is_auto_increment: false,
+            ..Default::default()
         }
     }
 
@@ -837,6 +847,7 @@ mod tests {
             is_unique: true,
             is_primary: false,
             index_type: None,
+            ..Default::default()
         }
     }
 
@@ -849,7 +860,19 @@ mod tests {
             referenced_database: None,
             constraint_name: None,
             is_virtual: false,
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_array_column_gets_an_array_of_its_type() {
+        let column = TableColumn {
+            name: "scores".into(),
+            data_type: "integer[]".into(),
+            ..Default::default()
+        };
+        let value = generate_value(&column, 0, false, &mut rand::thread_rng());
+        assert!(matches!(&value, Value::Array(items) if matches!(items[..], [Value::Int(_)])));
     }
 
     #[test]
@@ -864,6 +887,7 @@ mod tests {
             foreign_keys: vec![],
             row_count_estimate: None,
             indexes: vec![unique_index("uq_email", &["email"])],
+            ..Default::default()
         };
         let existing = ExistingRows {
             row_count: 40,
@@ -881,6 +905,7 @@ mod tests {
             foreign_keys: vec![],
             row_count_estimate: None,
             indexes: vec![],
+            ..Default::default()
         };
         let full = ExistingRows {
             row_count: 120,
@@ -901,6 +926,7 @@ mod tests {
             foreign_keys: vec![fk("user_id", "users"), fk("role_id", "roles")],
             row_count_estimate: None,
             indexes: vec![],
+            ..Default::default()
         };
         let fks = HashMap::from([
             (
@@ -953,6 +979,7 @@ mod tests {
                 unique_index("uq_code", &["code"]),
                 unique_index("uq_email", &["email"]),
             ],
+            ..Default::default()
         };
         let rows = generate_seed_rows(
             &schema,
@@ -1014,6 +1041,7 @@ mod tests {
                 referenced_database: None,
                 constraint_name: None,
                 is_virtual: false,
+                ..Default::default()
             }],
             row_count_estimate: None,
             indexes: vec![TableIndex {
@@ -1022,7 +1050,9 @@ mod tests {
                 is_unique: true,
                 is_primary: false,
                 index_type: None,
+                ..Default::default()
             }],
+            ..Default::default()
         };
 
         // Empty FK pool on NOT NULL FK must fail instead of emitting NULL.
@@ -1071,6 +1101,7 @@ mod tests {
                     referenced_database: None,
                     constraint_name: None,
                     is_virtual: false,
+                    ..Default::default()
                 },
                 ForeignKey {
                     column: "role_id".to_string(),
@@ -1080,10 +1111,12 @@ mod tests {
                     referenced_database: None,
                     constraint_name: None,
                     is_virtual: false,
+                    ..Default::default()
                 },
             ],
             row_count_estimate: None,
             indexes: vec![unique_index("uq_code", &["code"])],
+            ..Default::default()
         };
         let mut fks = HashMap::new();
         fks.insert(

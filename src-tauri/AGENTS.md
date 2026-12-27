@@ -20,4 +20,3 @@
   corresponding `QOREDB_TEST_*_REQUIRED=true` for claimed live coverage.
 - Premium desktop changes need the relevant `pro` build/test path as well as
   Core compatibility. Never infer file licensing solely from Cargo features.
-- Do not edit `vendor/` unless the task concerns the maintained dependency patch.

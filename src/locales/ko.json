@@ -1146,6 +1146,11 @@
         "rateLimit": "세션당 속도 제한: {{state}}",
         "idle": "10분 동안 유휴 상태인 세션은 종료됩니다.",
         "audit": "모든 호출은 소스 “mcp”로 감사 로그에 기록됩니다."
+      },
+      "migrations": {
+        "title": "명령줄 마이그레이션",
+        "description": "\"qore migrate apply\"가 쓸 수 있는 연결을 켜세요. 쓰기 권한을 절대 얻지 못하는 AI 에이전트와는 별개의 설정입니다. 읽기 전용 연결은 계속 거부됩니다.",
+        "toggle": "명령줄 마이그레이션 허용"
       }
     },
     "localData": {
@@ -1886,7 +1891,7 @@
     "reset": "초기화"
   },
   "dbtree": {
-    "emptyNamespaces": "ë°ì´í°ë² ì´ì¤ ëë ì¤í¤ë§ê° ììµëë¤",
+    "emptyNamespaces": "데이터베이스 또는 스키마가 없습니다",
     "schemasHeader": "스키마",
     "databasesHeader": "데이터베이스",
     "schema": "스키마",
@@ -1907,6 +1912,13 @@
     "keys": "키",
     "open": "열기",
     "refresh": "새로고침",
+    "favorite": "즐겨찾기",
+    "setFavorite": "즐겨찾기로 설정",
+    "unsetFavorite": "즐겨찾기에서 제거",
+    "hide": "숨기기",
+    "unhide": "다시 표시",
+    "showHidden": "숨긴 항목 표시 ({{count}})",
+    "allHidden": "모든 항목이 숨겨져 있습니다",
     "tools": "데이터베이스 도구",
     "noCollections": "테이블 없음",
     "noDocuments": "문서 없음",
@@ -1993,7 +2005,9 @@
     "previewPlaceholder": "테이블 이름과 컬럼을 하나 이상 입력하면 SQL 미리보기를 볼 수 있습니다.",
     "noColumns": "최소 한 개의 컬럼을 추가하세요.",
     "warningsCount": "경고 {{count}}개",
-    "warningsCount_other": "{{count}}개 경고"
+    "warningsCount_other": "{{count}}개 경고",
+    "indexDefinition": "정의",
+    "generatedAs": "계산됨: {{expression}}"
   },
   "dropTable": {
     "title": "테이블 삭제",
@@ -3366,6 +3380,12 @@
     "statusFailed": "실패",
     "partiallyApplied": "마이그레이션이 부분적으로 적용됨",
     "partiallyAppliedWarning": "이 드라이버는 DDL을 암시적으로 커밋하므로 이미 실행된 문을 되돌릴 수 없습니다. 강제하기 전에 스키마를 확인하세요.",
+    "targetSchema": "대상 스키마",
+    "selectSchema": "스키마 선택",
+    "outOfOrder": "순서를 벗어난 마이그레이션",
+    "outOfOrderConfirm": "\"{{name}}\"은(는) 버전 순서상 다음 마이그레이션이 아닙니다.",
+    "outOfOrderWarning": "마이그레이션은 버전 순서대로 테스트됩니다. 지금 실행하면 이 데이터베이스의 스키마가 다른 데이터베이스와 달라질 수 있습니다.",
+    "orphans_other": "마이그레이션 {{count}}개가 이 데이터베이스에 기록되어 있지만 파일이 없습니다:",
     "blastRadius": {
       "title": "영향 반경 및 사전 검사",
       "analyzing": "영향 분석 중…",
@@ -3404,7 +3424,12 @@
         "replay_set": "리플레이",
         "instant_api": "Instant API"
       }
-    }
+    },
+    "checkLabel": "CHECK",
+    "commentLabel": "주석",
+    "expressionLabel": "표현식",
+    "notCompared": "QoreDB가 정의를 읽지 않아 비교하지 않은 항목:",
+    "legacyBaseline": "이 베이스라인은 이전 버전의 QoreDB에서 만들어져 길이, CHECK, 주석 변경을 감지하지 못합니다. 전체 비교를 하려면 다시 캡처하세요."
   },
   "snapshots": {
     "title": "스냅샷",
@@ -3778,7 +3803,6 @@
   },
   "ddlWarnings": {
     "indexes": {
-      "unsupported": "이 드라이버에서는 인덱스를 지원하지 않습니다: {{name}}",
       "uniqueDowngraded": "이 드라이버에서 UNIQUE 인덱스가 일반 인덱스로 강등되었습니다: {{name}}",
       "methodIgnored": "이 드라이버에서 인덱스 메서드 \"{{method}}\"이(가) 무시됩니다: {{name}}",
       "partialUnsupported": "이 드라이버에서는 부분 인덱스 WHERE 절을 지원하지 않습니다: {{name}}"
@@ -3800,22 +3824,29 @@
       "checkInPlaceUnsupported": "SQLite는 인플레이스로 CHECK를 ADD/DROP할 수 없습니다 — 테이블 재생성이 필요합니다."
     },
     "duckdb": {
-      "fkInPlaceLimited": "DuckDB는 인플레이스 외래 키 변경을 제한적으로 지원합니다 — 작업이 실패할 수 있습니다."
-    },
-    "sqlserver": {
-      "defaultsManual": "SQL Server 기본값은 명명된 DEFAULT 제약 조건으로 관리됩니다 — 수동 처리가 필요합니다.",
-      "commentsManual": "SQL Server 주석은 sp_addextendedproperty를 사용합니다 — 자동으로 발행되지 않습니다."
-    },
-    "internal": {
-      "columnNotFound": "테이블 스냅샷에서 컬럼 \"{{name}}\"을(를) 찾을 수 없습니다 — 작업이 건너뛰어졌습니다."
+      "constraintInPlaceUnsupported": "DuckDB는 제약 조건을 바로 추가하거나 삭제할 수 없습니다. 테이블을 다시 만들어야 합니다.",
+      "generatedInPlaceUnsupported": "DuckDB는 기존 테이블에 계산 열을 추가할 수 없습니다: \"{{name}}\"."
     },
     "alter": {
       "driverUnsupported": "드라이버에서 ALTER TABLE을 지원하지 않습니다: {{driver}}"
     },
     "pk": {
       "alterUnsupported": "이 드라이버({{driver}})는 ALTER TABLE로 기본 키를 변경할 수 없습니다 — 테이블을 다시 만들어야 합니다.",
-      "dropRequiresName": "\"{{table}}\"의 기본 키를 삭제할 수 없습니다: 제약 조건 이름을 알 수 없습니다.",
-      "uniqueNotDiffed": "열 고유성은 비교되지 않습니다: 인트로스펙션이 이를 인덱스로 보고합니다."
+      "dropRequiresName": "\"{{table}}\"의 기본 키를 삭제할 수 없습니다: 제약 조건 이름을 알 수 없습니다."
+    },
+    "constraint": {
+      "nameUnknown": "이 제약 조건은 이름을 알 수 없어 삭제할 수 없습니다: {{name}}",
+      "uniqueInPlaceUnsupported": "이 드라이버는 UNIQUE 제약 조건을 바로 추가하거나 삭제할 수 없습니다: {{name}}. 고유 인덱스로 같은 효과를 얻을 수 있습니다.",
+      "generatedName": "이 제약 조건의 이름은 서버가 정한 것으로 데이터베이스마다 다릅니다: {{name}}"
+    },
+    "column": {
+      "identityUnsupported": "기존 열을 ID 열로 바꾸거나 해제할 수 없습니다: \"{{name}}\". 열을 다시 만들어야 합니다."
+    },
+    "sequence": {
+      "referenced": "\"{{name}}\"의 기본값은 시퀀스를 사용하며, 시퀀스가 미리 있어야 합니다."
+    },
+    "schema": {
+      "notWritten": "\"{{table}}\"에는 스크립트에 없는 다음 항목도 있습니다: {{objects}}"
     }
   },
   "backup": {

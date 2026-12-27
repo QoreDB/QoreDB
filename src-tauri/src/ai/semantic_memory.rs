@@ -101,10 +101,7 @@ impl TableSemanticAnnotation {
             .is_none_or(|s| s.trim().is_empty())
             && self.domain.as_deref().is_none_or(|s| s.trim().is_empty())
             && self.columns.values().all(|v| v.trim().is_empty())
-            && self
-                .implicit_relations
-                .iter()
-                .all(|r| r.trim().is_empty())
+            && self.implicit_relations.iter().all(|r| r.trim().is_empty())
     }
 }
 
@@ -251,7 +248,8 @@ pub fn detect_schema_conventions(
         conventions.push("Boolean flags use `is_*` / `has_*` prefixes".to_string());
     }
     if cents_amounts >= 1 {
-        conventions.push("Monetary columns ending in `*_cents` store integer minor units".to_string());
+        conventions
+            .push("Monetary columns ending in `*_cents` store integer minor units".to_string());
     }
     if soft_delete_cols >= 1 {
         conventions.push(
@@ -315,7 +313,12 @@ pub fn format_semantic_block(
 ) -> Option<String> {
     let mut sections: Vec<String> = Vec::new();
 
-    if let Some(notes) = ctx.domain_notes.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(notes) = ctx
+        .domain_notes
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         sections.push(format!("Domain overview:\n{notes}"));
     }
 
@@ -328,7 +331,10 @@ pub fn format_semantic_block(
             .map(|r| format!("- {r}"))
             .collect();
         if !rules.is_empty() {
-            sections.push(format!("Business & calculation rules:\n{}", rules.join("\n")));
+            sections.push(format!(
+                "Business & calculation rules:\n{}",
+                rules.join("\n")
+            ));
         }
     }
 
@@ -341,7 +347,12 @@ pub fn format_semantic_block(
                 continue;
             }
             let mut parts = Vec::new();
-            if let Some(domain) = ann.domain.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(domain) = ann
+                .domain
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 parts.push(format!("[{domain}]"));
             }
             if let Some(desc) = ann
@@ -361,12 +372,12 @@ pub fn format_semantic_block(
                     .iter()
                     .filter(|(_, m)| !m.trim().is_empty())
                     .map(|(c, m)| {
-                        let col_name = if redact_sensitive && crate::redaction::is_sensitive_column(c)
-                        {
-                            "<redacted>"
-                        } else {
-                            c.as_str()
-                        };
+                        let col_name =
+                            if redact_sensitive && crate::redaction::is_sensitive_column(c) {
+                                "<redacted>"
+                            } else {
+                                c.as_str()
+                            };
                         format!("{col_name}: {}", m.trim())
                     })
                     .collect();
@@ -388,7 +399,10 @@ pub fn format_semantic_block(
 
     if !conventions.is_empty() {
         let items: Vec<String> = conventions.iter().map(|c| format!("- {c}")).collect();
-        sections.push(format!("Detected project conventions:\n{}", items.join("\n")));
+        sections.push(format!(
+            "Detected project conventions:\n{}",
+            items.join("\n")
+        ));
     }
 
     if !frequent_queries.is_empty() {
@@ -436,7 +450,10 @@ mod tests {
             tables: BTreeMap::new(),
         };
         let mut cols = BTreeMap::new();
-        cols.insert("amount_cents".to_string(), "Price in euro cents".to_string());
+        cols.insert(
+            "amount_cents".to_string(),
+            "Price in euro cents".to_string(),
+        );
         cols.insert("empty_col".to_string(), "   ".to_string());
         ctx.tables.insert(
             "invoices".to_string(),
@@ -456,7 +473,10 @@ mod tests {
             loaded.domain_notes.as_deref(),
             Some("B2B SaaS billing database")
         );
-        assert_eq!(loaded.business_rules, vec!["MRR excludes churned subscriptions"]);
+        assert_eq!(
+            loaded.business_rules,
+            vec!["MRR excludes churned subscriptions"]
+        );
         let inv = loaded.get_table("INVOICES").unwrap();
         assert_eq!(inv.domain.as_deref(), Some("Billing"));
         assert_eq!(inv.columns.len(), 1);
@@ -492,6 +512,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: true,
                     is_auto_increment: true,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "customer_id".to_string(),
@@ -500,6 +521,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "org_id".to_string(),
@@ -508,6 +530,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "total_cents".to_string(),
@@ -516,6 +539,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "created_at".to_string(),
@@ -524,6 +548,7 @@ mod tests {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
                 TableColumn {
                     name: "deleted_at".to_string(),
@@ -532,16 +557,17 @@ mod tests {
                     default_value: None,
                     is_primary_key: false,
                     is_auto_increment: false,
+                    ..Default::default()
                 },
             ],
             primary_key: Some(vec!["id".to_string()]),
             foreign_keys: vec![],
             row_count_estimate: None,
             indexes: vec![],
+            ..Default::default()
         };
 
-        let conventions =
-            detect_schema_conventions(&[("orders".to_string(), schema)], true);
+        let conventions = detect_schema_conventions(&[("orders".to_string(), schema)], true);
         assert!(conventions.iter().any(|c| c.contains("snake_case")));
         assert!(conventions.iter().any(|c| c.contains("*_at")));
         assert!(conventions.iter().any(|c| c.contains("*_id")));
@@ -551,7 +577,10 @@ mod tests {
         let mut ctx = SemanticContextFile::default();
         let mut cols = BTreeMap::new();
         cols.insert("email".to_string(), "Primary login address".to_string());
-        cols.insert("total_cents".to_string(), "Order total in cents".to_string());
+        cols.insert(
+            "total_cents".to_string(),
+            "Order total in cents".to_string(),
+        );
         ctx.tables.insert(
             "orders".to_string(),
             TableSemanticAnnotation {

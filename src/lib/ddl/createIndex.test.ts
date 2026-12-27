@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { Driver } from '@/lib/connection/drivers';
-import { buildCreateIndexSQL } from './createTable';
+import { buildCreateIndexSQL } from './createIndex';
 
 describe('buildCreateIndexSQL', () => {
   it('quotes the identifiers for the driver', () => {

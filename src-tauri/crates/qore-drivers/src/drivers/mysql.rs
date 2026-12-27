@@ -31,11 +31,13 @@ use qore_core::types::{
     MaintenanceOperationType, MaintenanceRequest, MaintenanceResult, Namespace,
     PaginatedQueryResult, PaginationCapability, QueryId, QueryResult, Routine, RoutineDefinition,
     RoutineList, RoutineListOptions, RoutineOperationResult, RoutineType, Row as QRow, RowData,
-    SessionId, SnapshotSupport, SortDirection, TableColumn, TableIndex, TableQueryOptions,
-    TableSchema, Trigger, TriggerDefinition, TriggerEvent, TriggerList, TriggerListOptions,
-    TriggerOperationResult, TriggerTiming, TruncateAllResult, Value,
+    SessionId, SnapshotSupport, SortDirection, TableQueryOptions, TableSchema, Trigger,
+    TriggerDefinition, TriggerEvent, TriggerList, TriggerListOptions, TriggerOperationResult,
+    TriggerTiming, TruncateAllResult, Value,
 };
 use qore_sql::safety;
+
+mod describe;
 
 pub struct MySqlSession {
     pub pool: MySqlPool,
@@ -304,7 +306,7 @@ impl MySqlDriver {
             if !db.is_empty() {
                 let use_sql = format!("USE {}", Self::quote_ident(db));
                 // Simple query protocol — some MySQL forks reject USE via the prepared path.
-                conn.execute(sqlx::raw_sql(&use_sql))
+                conn.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(use_sql.as_str())))
                     .await
                     .map_err(|e| EngineError::execution_error(e.to_string()))?;
             }
@@ -758,7 +760,7 @@ impl DataEngine for MySqlDriver {
             }
         }
 
-        let rows: Vec<(String, String)> = sqlx::query_as(&query_str)
+        let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
             .bind(&namespace.database)
             .bind(&search_pattern)
             .bind(&search_pattern)
@@ -846,15 +848,16 @@ impl DataEngine for MySqlDriver {
             }
         }
 
-        let rows: Vec<(String, String, String, String)> = sqlx::query_as(&query_str)
-            .bind(&namespace.database)
-            .bind(&search_pattern)
-            .bind(&search_pattern)
-            .bind(&type_filter)
-            .bind(&type_filter)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        let rows: Vec<(String, String, String, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
+                .bind(&namespace.database)
+                .bind(&search_pattern)
+                .bind(&search_pattern)
+                .bind(&type_filter)
+                .bind(&type_filter)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
         let routines = rows
             .into_iter()
@@ -914,7 +917,7 @@ impl DataEngine for MySqlDriver {
             Self::quote_ident(routine_name)
         );
 
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .fetch_optional(pool)
             .await
             .map_err(|e| EngineError::execution_error(e.to_string()))?
@@ -1002,7 +1005,7 @@ impl DataEngine for MySqlDriver {
         );
 
         let start = Instant::now();
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .execute(pool)
             .await
             .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -1065,13 +1068,14 @@ impl DataEngine for MySqlDriver {
             }
         }
 
-        let rows: Vec<(String, String, String, String)> = sqlx::query_as(&query_str)
-            .bind(&namespace.database)
-            .bind(&search_pattern)
-            .bind(&search_pattern)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        let rows: Vec<(String, String, String, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
+                .bind(&namespace.database)
+                .bind(&search_pattern)
+                .bind(&search_pattern)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
         let triggers = rows
             .into_iter()
@@ -1162,10 +1166,11 @@ impl DataEngine for MySqlDriver {
             trigger_name.replace('`', "``")
         );
 
-        let row: Option<(String, String, String)> = sqlx::query_as(&show_sql)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        let row: Option<(String, String, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(show_sql.as_str()))
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
         let definition = row.map(|(_, _, stmt)| stmt).unwrap_or_default();
 
@@ -1198,7 +1203,7 @@ impl DataEngine for MySqlDriver {
         );
 
         let start = Instant::now();
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .execute(pool)
             .await
             .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -1262,13 +1267,14 @@ impl DataEngine for MySqlDriver {
             }
         }
 
-        let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(&query_str)
-            .bind(&namespace.database)
-            .bind(&search_pattern)
-            .bind(&search_pattern)
-            .fetch_all(pool)
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        let rows: Vec<(String, String, String, String, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(query_str.as_str()))
+                .bind(&namespace.database)
+                .bind(&search_pattern)
+                .bind(&search_pattern)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
         let events = rows
             .into_iter()
@@ -1351,10 +1357,11 @@ impl DataEngine for MySqlDriver {
             event_name.replace('`', "``")
         );
 
-        let row: Option<(String, String, String, String)> = sqlx::query_as(&show_sql)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        let row: Option<(String, String, String, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(show_sql.as_str()))
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
         let definition = row.map(|(_, _, _, stmt)| stmt).unwrap_or_default();
 
@@ -1382,7 +1389,7 @@ impl DataEngine for MySqlDriver {
         );
 
         let start = Instant::now();
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .execute(pool)
             .await
             .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -1514,17 +1521,20 @@ impl DataEngine for MySqlDriver {
             query.push_str(&format!(" COLLATE {}", col));
         }
 
-        sqlx::query(&query).execute(pool).await.map_err(|e| {
-            tracing::error!("MySQL: Failed to create database: {}", e);
-            let msg = e.to_string();
-            if msg.contains("Access denied") {
-                EngineError::auth_failed(format!("Permission denied: {}", msg))
-            } else if msg.contains("exists") {
-                EngineError::validation(format!("Database '{}' already exists", name))
-            } else {
-                EngineError::execution_error(msg)
-            }
-        })?;
+        sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
+            .execute(pool)
+            .await
+            .map_err(|e| {
+                tracing::error!("MySQL: Failed to create database: {}", e);
+                let msg = e.to_string();
+                if msg.contains("Access denied") {
+                    EngineError::auth_failed(format!("Permission denied: {}", msg))
+                } else if msg.contains("exists") {
+                    EngineError::validation(format!("Database '{}' already exists", name))
+                } else {
+                    EngineError::execution_error(msg)
+                }
+            })?;
 
         tracing::info!("MySQL: Successfully created database '{}'", name);
         Ok(())
@@ -1543,17 +1553,20 @@ impl DataEngine for MySqlDriver {
         let escaped_name = name.replace('`', "``");
         let query = format!("DROP DATABASE `{}`", escaped_name);
 
-        sqlx::query(&query).execute(pool).await.map_err(|e| {
-            tracing::error!("MySQL: Failed to drop database: {}", e);
-            let msg = e.to_string();
-            if msg.contains("Access denied") {
-                EngineError::auth_failed(format!("Permission denied: {}", msg))
-            } else if msg.contains("doesn't exist") || msg.contains("Unknown database") {
-                EngineError::validation(format!("Database '{}' does not exist", name))
-            } else {
-                EngineError::execution_error(msg)
-            }
-        })?;
+        sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
+            .execute(pool)
+            .await
+            .map_err(|e| {
+                tracing::error!("MySQL: Failed to drop database: {}", e);
+                let msg = e.to_string();
+                if msg.contains("Access denied") {
+                    EngineError::auth_failed(format!("Permission denied: {}", msg))
+                } else if msg.contains("doesn't exist") || msg.contains("Unknown database") {
+                    EngineError::validation(format!("Database '{}' does not exist", name))
+                } else {
+                    EngineError::execution_error(msg)
+                }
+            })?;
 
         tracing::info!("MySQL: Successfully dropped database '{}'", name);
         Ok(())
@@ -1608,7 +1621,7 @@ impl DataEngine for MySqlDriver {
             active.insert(query_id, connection_id);
         }
 
-        let mut stream = sqlx::query(query).fetch(&mut *conn);
+        let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(&mut *conn);
         let mut decoders: Vec<MysqlDecoder> = Vec::new();
         let mut columns_sent = false;
         let mut row_count = 0;
@@ -1707,7 +1720,7 @@ impl DataEngine for MySqlDriver {
             Self::apply_namespace_on_conn(conn, &namespace, query).await?;
 
             let result = if returns_rows {
-                let mysql_rows: Vec<MySqlRow> = sqlx::query(query)
+                let mysql_rows: Vec<MySqlRow> = sqlx::query(sqlx::AssertSqlSafe(query))
                     .fetch_all(&mut **conn)
                     .await
                     .map_err(|e| {
@@ -1730,14 +1743,17 @@ impl DataEngine for MySqlDriver {
                 })
             } else {
                 // Simple query protocol — some MySQL/MariaDB versions reject DDL over prepared statements.
-                let result = conn.execute(sqlx::raw_sql(query)).await.map_err(|e| {
-                    let msg = e.to_string();
-                    if msg.contains("syntax") {
-                        EngineError::syntax_error(msg)
-                    } else {
-                        EngineError::execution_error(msg)
-                    }
-                })?;
+                let result = conn
+                    .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(query)))
+                    .await
+                    .map_err(|e| {
+                        let msg = e.to_string();
+                        if msg.contains("syntax") {
+                            EngineError::syntax_error(msg)
+                        } else {
+                            EngineError::execution_error(msg)
+                        }
+                    })?;
 
                 let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
@@ -1765,7 +1781,7 @@ impl DataEngine for MySqlDriver {
             Self::apply_namespace_on_conn(&mut conn, &namespace, query).await?;
 
             let result = if returns_rows {
-                let mysql_rows: Vec<MySqlRow> = sqlx::query(query)
+                let mysql_rows: Vec<MySqlRow> = sqlx::query(sqlx::AssertSqlSafe(query))
                     .fetch_all(&mut *conn)
                     .await
                     .map_err(|e| {
@@ -1788,14 +1804,17 @@ impl DataEngine for MySqlDriver {
                 })
             } else {
                 // Simple query protocol — some MySQL/MariaDB versions reject DDL over prepared statements.
-                let result = conn.execute(sqlx::raw_sql(query)).await.map_err(|e| {
-                    let msg = e.to_string();
-                    if msg.contains("syntax") {
-                        EngineError::syntax_error(msg)
-                    } else {
-                        EngineError::execution_error(msg)
-                    }
-                })?;
+                let result = conn
+                    .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(query)))
+                    .await
+                    .map_err(|e| {
+                        let msg = e.to_string();
+                        if msg.contains("syntax") {
+                            EngineError::syntax_error(msg)
+                        } else {
+                            EngineError::execution_error(msg)
+                        }
+                    })?;
 
                 let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
@@ -1820,172 +1839,9 @@ impl DataEngine for MySqlDriver {
         table: &str,
     ) -> EngineResult<TableSchema> {
         let mysql_session = self.get_session(session).await?;
-        let pool = &mysql_session.pool;
-
-        let database = &namespace.database;
-        // CAST to CHAR — information_schema columns are BINARY by default.
-        let column_rows: Vec<(String, String, String, Option<String>, String, String)> =
-            sqlx::query_as(
-                r#"
-            SELECT
-                CAST(c.COLUMN_NAME AS CHAR) AS column_name,
-                CAST(c.COLUMN_TYPE AS CHAR) AS column_type,
-                CAST(c.IS_NULLABLE AS CHAR) AS is_nullable,
-                CAST(c.COLUMN_DEFAULT AS CHAR) AS column_default,
-                CAST(c.COLUMN_KEY AS CHAR) AS column_key,
-                CAST(c.EXTRA AS CHAR) AS extra
-            FROM information_schema.COLUMNS c
-            WHERE c.TABLE_SCHEMA = ? AND c.TABLE_NAME = ?
-            ORDER BY c.ORDINAL_POSITION
-            "#,
-            )
-            .bind(database)
-            .bind(table)
-            .fetch_all(pool)
+        describe::describe_table(&mysql_session.pool, &namespace.database, table)
             .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let mut pk_columns: Vec<String> = Vec::new();
-        let columns: Vec<TableColumn> = column_rows
-            .into_iter()
-            .map(
-                |(name, data_type, is_nullable, default_value, column_key, extra)| {
-                    let is_primary_key = column_key == "PRI";
-                    if is_primary_key {
-                        pk_columns.push(name.clone());
-                    }
-                    TableColumn {
-                        name,
-                        data_type,
-                        nullable: is_nullable == "YES",
-                        default_value,
-                        is_primary_key,
-                        is_auto_increment: extra.to_lowercase().contains("auto_increment"),
-                    }
-                },
-            )
-            .collect();
-
-        // FK rows in KEY_COLUMN_USAGE have REFERENCED_TABLE_NAME populated.
-        let fk_rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
-            r#"
-            SELECT
-                CAST(kcu.COLUMN_NAME AS CHAR) AS column_name,
-                CAST(kcu.REFERENCED_TABLE_NAME AS CHAR) AS referenced_table,
-                CAST(kcu.REFERENCED_COLUMN_NAME AS CHAR) AS referenced_column,
-                CAST(kcu.REFERENCED_TABLE_SCHEMA AS CHAR) AS referenced_database,
-                CAST(kcu.CONSTRAINT_NAME AS CHAR) AS constraint_name
-            FROM information_schema.KEY_COLUMN_USAGE kcu
-            WHERE kcu.TABLE_SCHEMA = ?
-                AND kcu.TABLE_NAME = ?
-                AND kcu.REFERENCED_TABLE_NAME IS NOT NULL
-            "#,
-        )
-        .bind(database)
-        .bind(table)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let foreign_keys: Vec<ForeignKey> = fk_rows
-            .into_iter()
-            .map(
-                |(
-                    column,
-                    referenced_table,
-                    referenced_column,
-                    referenced_database,
-                    constraint_name,
-                )| ForeignKey {
-                    column,
-                    referenced_table,
-                    referenced_column,
-                    referenced_schema: None,
-                    referenced_database: Some(referenced_database),
-                    constraint_name: Some(constraint_name),
-                    is_virtual: false,
-                },
-            )
-            .collect();
-
-        // information_schema.TABLE_ROWS is BIGINT UNSIGNED — decode as u64.
-        let count_row: Option<(u64,)> = sqlx::query_as(
-            r#"
-            SELECT TABLE_ROWS
-            FROM information_schema.TABLES
-            WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
-            "#,
-        )
-        .bind(database)
-        .bind(table)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        let row_count_estimate = count_row.map(|(c,)| c);
-
-        let index_rows: Vec<(String, String, i32, i32, Option<String>)> = sqlx::query_as(
-            r#"
-            SELECT
-                CAST(INDEX_NAME AS CHAR) AS name,
-                CAST(COLUMN_NAME AS CHAR) AS column_name,
-                CAST(NON_UNIQUE AS SIGNED) AS non_unique,
-                CAST(SEQ_IN_INDEX AS SIGNED) AS seq_in_index,
-                CAST(INDEX_TYPE AS CHAR) AS index_type
-            FROM information_schema.STATISTICS
-            WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
-            ORDER BY INDEX_NAME, SEQ_IN_INDEX
-            "#,
-        )
-        .bind(database)
-        .bind(table)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
-
-        // Group by index name and keep the index_type observed on the first row of each group.
-        let mut index_map: std::collections::HashMap<
-            String,
-            (Vec<String>, bool, bool, Option<String>),
-        > = std::collections::HashMap::new();
-        for (name, column_name, non_unique, _seq, index_type) in index_rows {
-            let is_unique = non_unique == 0;
-            let is_primary = name == "PRIMARY";
-            let entry = index_map.entry(name).or_insert_with(|| {
-                (
-                    Vec::new(),
-                    is_unique,
-                    is_primary,
-                    index_type.map(|s| s.to_lowercase()),
-                )
-            });
-            entry.0.push(column_name);
-        }
-
-        let indexes: Vec<TableIndex> = index_map
-            .into_iter()
-            .map(
-                |(name, (columns, is_unique, is_primary, index_type))| TableIndex {
-                    name,
-                    columns,
-                    is_unique,
-                    is_primary,
-                    index_type,
-                },
-            )
-            .collect();
-
-        Ok(TableSchema {
-            columns,
-            primary_key: if pk_columns.is_empty() {
-                None
-            } else {
-                Some(pk_columns)
-            },
-            foreign_keys,
-            row_count_estimate,
-            indexes,
-        })
+            .map_err(|e| EngineError::execution_error(e.to_string()))
     }
 
     async fn preview_table(
@@ -2214,7 +2070,7 @@ impl DataEngine for MySqlDriver {
 
         let total_rows = if options.wants_exact_total() {
             let count_sql = format!("SELECT COUNT(*) AS cnt FROM {}{}", table_ref, where_sql);
-            let mut count_query = sqlx::query(&count_sql);
+            let mut count_query = sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str()));
             for val in &bind_values {
                 count_query = Self::bind_param(count_query, val);
             }
@@ -2273,7 +2129,7 @@ impl DataEngine for MySqlDriver {
             )
         };
 
-        let mut data_query = sqlx::query(&data_sql);
+        let mut data_query = sqlx::query(sqlx::AssertSqlSafe(data_sql.as_str()));
         for val in &bind_values {
             data_query = Self::bind_param(data_query, val);
         }
@@ -2403,7 +2259,7 @@ impl DataEngine for MySqlDriver {
             table_ref, column_ref, limit
         );
 
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         query = Self::bind_param(query, value);
 
         let start = Instant::now();
@@ -2463,7 +2319,7 @@ impl DataEngine for MySqlDriver {
 
         for connection_id in connection_ids {
             let sql = format!("KILL QUERY {}", connection_id);
-            let _ = sqlx::query(&sql)
+            let _ = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .execute(&mut *conn)
                 .await
                 .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -2589,7 +2445,7 @@ impl DataEngine for MySqlDriver {
             )
         };
 
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for k in &keys {
             let val = data.columns.get(*k).unwrap();
             query = Self::bind_param(query, val);
@@ -2660,7 +2516,7 @@ impl DataEngine for MySqlDriver {
             where_clauses.join(" AND ")
         );
 
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
 
         for k in &data_keys {
             let val = data.columns.get(*k).unwrap();
@@ -2723,7 +2579,7 @@ impl DataEngine for MySqlDriver {
             where_clauses.join(" AND ")
         );
 
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for k in &pk_keys {
             let val = primary_key.columns.get(*k).unwrap();
             query = Self::bind_param(query, val);
@@ -2829,7 +2685,7 @@ impl DataEngine for MySqlDriver {
         let start = Instant::now();
 
         // MySQL maintenance commands return result sets with (Table, Op, Msg_type, Msg_text).
-        let rows: Vec<MySqlRow> = sqlx::query(&sql)
+        let rows: Vec<MySqlRow> = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .fetch_all(&mysql_session.pool)
             .await
             .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -2920,7 +2776,10 @@ impl DataEngine for MySqlDriver {
                 Self::quote_ident(&namespace.database),
                 Self::quote_ident(table)
             );
-            if let Err(e) = conn.execute(sqlx::raw_sql(&stmt)).await {
+            if let Err(e) = conn
+                .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(stmt.as_str())))
+                .await
+            {
                 let _ = conn
                     .execute(sqlx::raw_sql("SET FOREIGN_KEY_CHECKS=1"))
                     .await;

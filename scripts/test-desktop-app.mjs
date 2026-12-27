@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Drives the real desktop application: native WebView, Tauri IPC, OS keyring
+// and database engines. Nothing is mocked. Linux and Windows go through
+// tauri-driver; it has no macOS backend, so there the check is that the app
+// starts, stays up and leaves no crash report.
+//
+// Usage: node scripts/test-desktop-app.mjs <qoredb binary>
+
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const app = resolve(process.argv[2] ?? 'src-tauri/target/debug/qoredb');
+assert.ok(existsSync(app), `No application at ${app}`);
+
+const work = mkdtempSync(join(tmpdir(), 'qoredb-desktop-'));
+const shots = process.env.QOREDB_UI_SCREENSHOTS ?? work;
+mkdirSync(shots, { recursive: true });
+const env = { ...process.env };
+let crashDir;
+if (process.platform === 'linux') {
+  for (const [name, dir] of [
+    ['XDG_CONFIG_HOME', 'config'],
+    ['XDG_DATA_HOME', 'data'],
+    ['XDG_CACHE_HOME', 'cache'],
+  ]) {
+    env[name] = join(work, dir);
+    mkdirSync(env[name]);
+  }
+  crashDir = join(env.XDG_DATA_HOME, 'com.qoredb.app/logs');
+} else {
+  // These systems resolve the profile directory without asking the environment.
+  assert.ok(process.env.CI, 'Outside CI this would write to your own QoreDB profile');
+  crashDir =
+    process.platform === 'darwin'
+      ? join(homedir(), 'Library/Application Support/com.qoredb.app/logs')
+      : join(process.env.APPDATA, 'com.qoredb.app/logs');
+}
+
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const crashReports = () =>
+  existsSync(crashDir) ? readdirSync(crashDir).filter(name => name.startsWith('qoredb-crash')) : [];
+
+async function until(describe, probe, timeout = 20_000) {
+  const start = Date.now();
+  let last;
+  for (;;) {
+    try {
+      const value = await probe();
+      if (value) return value;
+    } catch (error) {
+      last = error;
+    }
+    if (Date.now() - start > timeout) {
+      throw new Error(`Timed out: ${describe}${last ? ` (${last.message})` : ''}`);
+    }
+    await sleep(150);
+  }
+}
+
+async function checkStartup() {
+  const child = spawn(app, { env, stdio: 'inherit' });
+  let exit;
+  child.on('exit', (code, signal) => {
+    exit = { code, signal };
+  });
+  await sleep(25_000);
+  assert.equal(exit, undefined, `The application stopped: ${JSON.stringify(exit)}`);
+  assert.ok(existsSync(crashDir), `The application never opened its log directory ${crashDir}`);
+  assert.deepEqual(crashReports(), []);
+  await new Promise(done => {
+    spawn('screencapture', ['-x', join(shots, 'started.png')]).on('close', done).on('error', done);
+  });
+  child.kill();
+  console.log('PASS the application starts, stays up and reports no crash');
+}
+
+const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
+const endpoint = 'http://127.0.0.1:4444';
+
+async function request(method, path, body) {
+  const response = await fetch(endpoint + path, {
+    method,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const { value } = await response.json();
+  if (value?.error) throw new Error(`${path.split('/').pop()}: ${value.message}`);
+  return value;
+}
+
+async function launch() {
+  const { sessionId } = await request('POST', '/session', {
+    capabilities: { alwaysMatch: { 'tauri:options': { application: app } } },
+  });
+  const path = `/session/${sessionId}`;
+  await request('POST', `${path}/timeouts`, { script: 60_000 });
+  const find = async xpath =>
+    (await request('POST', `${path}/element`, { using: 'xpath', value: xpath }))[ELEMENT];
+  const wait = xpath => until(xpath, () => find(xpath));
+  const run = (fn, ...args) =>
+    request('POST', `${path}/execute/sync`, {
+      script: `return (${fn}).apply(null, arguments)`,
+      args,
+    });
+  const ipc = async (command, args = {}) => {
+    const outcome = await request('POST', `${path}/execute/async`, {
+      script: `const [command, args, done] = arguments;
+        const tauri = window.__TAURI_INTERNALS__;
+        if (command === 'execute_query') args.onStream = '__CHANNEL__:' + tauri.transformCallback(() => {});
+        tauri.invoke(command, args).then(ok => done({ ok }), error => done({ error: String(error) }));`,
+      args: [command, args],
+    });
+    if (outcome.error !== undefined) throw new Error(`${command}: ${outcome.error}`);
+    if (outcome.ok?.success === false) throw new Error(`${command}: ${outcome.ok.error}`);
+    return outcome.ok;
+  };
+  await until('the interface', () => run(() => document.body.innerText.includes('QoreDB')));
+  return {
+    run,
+    ipc,
+    wait,
+    text: () => run(() => document.body.innerText),
+    reload: () => request('POST', `${path}/refresh`, {}),
+    click: async xpath => request('POST', `${path}/element/${await wait(xpath)}/click`, {}),
+    type: async (xpath, text) =>
+      request('POST', `${path}/element/${await wait(xpath)}/value`, { text }),
+    doubleClick: async xpath => {
+      const press = [
+        { type: 'pointerDown', button: 0 },
+        { type: 'pointerUp', button: 0 },
+      ];
+      const origin = { [ELEMENT]: await wait(xpath) };
+      await request('POST', `${path}/actions`, {
+        actions: [
+          {
+            type: 'pointer',
+            id: 'mouse',
+            actions: [
+              { type: 'pointerMove', duration: 0, origin, x: 0, y: 0 },
+              ...press,
+              ...press,
+            ],
+          },
+        ],
+      });
+    },
+    screenshot: async name =>
+      writeFileSync(
+        join(shots, `${name}.png`),
+        Buffer.from(await request('GET', `${path}/screenshot`), 'base64')
+      ),
+    // The way a user leaves: through the window, so the exit is a clean one.
+    close: async () => {
+      await ipc('plugin:window|close', { label: 'main' }).catch(() => {});
+      await sleep(1500);
+      await request('DELETE', path).catch(() => {});
+    },
+  };
+}
+
+async function drive() {
+  const driver = spawn(process.env.TAURI_DRIVER ?? 'tauri-driver', process.argv.slice(3), {
+    env,
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+  driver.on('error', error => {
+    console.error(`tauri-driver did not start: ${error.message}`);
+    process.exit(1);
+  });
+  let page;
+  try {
+    await until('tauri-driver', async () => (await fetch(`${endpoint}/status`)).ok);
+    page = await launch();
+    await page.run(() => {
+      localStorage.setItem('qoredb_onboarding_completed', 'true');
+      localStorage.setItem('i18nextLng', 'en');
+    });
+
+    const files = { sqlite: join(work, 'shop.sqlite'), duckdb: join(work, 'shop.duckdb') };
+    for (const [driver, host] of Object.entries(files)) {
+      const input = { id: `desktop-${driver}`, name: `Shop ${driver}`, driver, host };
+      Object.assign(input, { environment: 'development', read_only: false, port: 0 });
+      Object.assign(input, { username: '', password: '', ssl: false, project_id: 'default' });
+      if (driver === 'sqlite') writeFileSync(host, '');
+      await page.ipc('save_connection', { input });
+    }
+    const connect = async driver =>
+      (
+        await page.ipc('connect_saved_connection', {
+          projectId: 'default',
+          connectionId: `desktop-${driver}`,
+        })
+      ).session_id;
+    const query = async (sessionId, sql) =>
+      (await page.ipc('execute_query', { sessionId, query: sql })).result?.rows.map(
+        row => row.values
+      );
+
+    let session = await connect('sqlite');
+    const columns = Array.from({ length: 12 }, (_, i) => `note_${i + 1} text default 'note'`);
+    await query(
+      session,
+      `create table products (id integer primary key, name text not null, ${columns.join(', ')})`
+    );
+    await query(
+      session,
+      `insert into products (name) with recursive n(i) as (select 1 union all select i + 1 from n where i < 250) select 'product ' || i from n`
+    );
+    // https://github.com/QoreDB/QoreDB/issues/88
+    assert.deepEqual(await query(session, `select date('2026-01-31', '+1 month', 'floor')`), [
+      ['2026-02-28'],
+    ]);
+    const duck = await connect('duckdb');
+    assert.deepEqual(await query(duck, `select 'duck' || 'db'`), [['duckdb']]);
+    console.log('PASS connections are saved and both embedded engines answer');
+
+    await page.reload();
+    await page.click(`//*[normalize-space(text())='Shop sqlite']`);
+    await page.click(`(//*[normalize-space(text())='shop'])[last()]`);
+    await page.click(`(//*[normalize-space(text())='products'])[last()]`);
+    const cell = `(//tbody//tr[td])[1]/td[4]`;
+    await page.wait(`${cell}//*[normalize-space(text())='product 1']`);
+    // First visit only: a guided tour covers the grid.
+    await page.click(`//button[normalize-space()='Skip tour']`);
+    await sleep(500);
+    await page.screenshot('table');
+    console.log('PASS a table opens in the grid');
+
+    await page.doubleClick(`${cell}/*`);
+    await page.type(`//tbody//input[not(@type='checkbox')]`, ' renamed\uE007');
+    session = await connect('sqlite');
+    const stored = await until('the edited value on disk', async () => {
+      const [[name]] = await query(session, 'select name from products where id = 1');
+      return name !== 'product 1' && name;
+    });
+    assert.match(stored, /renamed/);
+    console.log('PASS a cell edited in the grid is written to the database');
+
+    // https://github.com/QoreDB/QoreDB/issues/85
+    const scroll = action =>
+      page.run(action => {
+        const grid = [...document.querySelectorAll('div')].find(
+          node =>
+            node.querySelector(':scope table') &&
+            node.scrollWidth > node.clientWidth + 5 &&
+            getComputedStyle(node).overflowX !== 'visible'
+        );
+        if (action === 'move') grid.scrollLeft = 500;
+        if (action === 'sort') {
+          const view = grid.getBoundingClientRect();
+          [...grid.querySelectorAll('th')]
+            .find(header => {
+              const box = header.getBoundingClientRect();
+              return box.left > view.left + 150 && box.right < view.right;
+            })
+            .querySelector('button')
+            .click();
+        }
+        return grid.scrollLeft;
+      }, action);
+    const before = await scroll('move');
+    assert.ok(before > 0);
+    await scroll('sort');
+    await sleep(1500);
+    assert.equal(await scroll(), before);
+    console.log('PASS sorting keeps the horizontal position');
+
+    await page.close();
+    page = await launch();
+    assert.deepEqual(crashReports(), []);
+    await page.wait(`//*[normalize-space(text())='Shop duckdb']`);
+    session = await connect('sqlite');
+    assert.deepEqual(await query(session, 'select name from products where id = 1'), [[stored]]);
+    await page.screenshot('restarted');
+    console.log('PASS a restart finds the connections and reports no crash');
+  } catch (error) {
+    await page?.screenshot('failure').catch(() => {});
+    console.error((await page?.text().catch(() => ''))?.slice(0, 1500));
+    throw error;
+  } finally {
+    await page?.close();
+    driver.kill();
+  }
+}
+
+await (process.platform === 'darwin' ? checkStartup() : drive());
+process.exit(0);

@@ -241,6 +241,29 @@ it predates the change, and which behavior remains unverified. Successful target
 checks are sufficient when the acceptance criteria are covered and no new risk
 justifies a broader run.
 
+### Every system QoreDB ships to
+
+[Platform Tests](../../.github/workflows/platform-tests.yml) runs the whole
+workspace on Linux, macOS (Apple Silicon and Intel) and Windows, with the
+features of the released application, the embedded engines and a real PostgreSQL.
+The other databases are only tested on Linux, by the workflows that start them.
+
+It ends with [test-desktop-app.mjs](../../scripts/test-desktop-app.mjs), which
+drives the built application through its native WebView, IPC and keyring: save
+connections, open a table, edit a cell, sort, restart. macOS has no WebDriver for
+WKWebView, so there it only checks that the application starts and stays up.
+To run it on Linux, in a disposable profile:
+
+```bash
+pnpm build
+cargo build --manifest-path src-tauri/Cargo.toml -p qoredb --features pro,tauri/custom-protocol
+cargo install tauri-driver --locked
+xvfb-run -a dbus-run-session -- bash -c "printf test | gnome-keyring-daemon --unlock --components=secrets; node scripts/test-desktop-app.mjs"
+```
+
+It needs `WebKitWebDriver` (package `webkit2gtk-driver`) and refuses to run
+outside CI on the other systems, where it could not avoid your own profile.
+
 ### Replay report UI
 
 With the Vite development server running, `node scripts/test-replay-ui.mjs`

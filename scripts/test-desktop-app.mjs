@@ -210,8 +210,8 @@ async function drive() {
       `insert into products (name) with recursive n(i) as (select 1 union all select i + 1 from n where i < 250) select 'product ' || i from n`
     );
     // https://github.com/QoreDB/QoreDB/issues/88
-    assert.deepEqual(await query(session, `select date('2026-01-31', '+1 month', 'floor')`), [
-      ['2026-02-28'],
+    assert.deepEqual(await query(session, `select date('2026-03-05', 'end of year')`), [
+      ['2026-12-31'],
     ]);
     const duck = await connect('duckdb');
     assert.deepEqual(await query(duck, `select 'duck' || 'db'`), [['duckdb']]);
@@ -267,6 +267,29 @@ async function drive() {
     await sleep(1500);
     assert.equal(await scroll(), before);
     console.log('PASS sorting keeps the horizontal position');
+
+    const project = join(work, 'project');
+    mkdirSync(project);
+    const created = await page.ipc('create_workspace', { projectDir: project, name: 'Shop' });
+    const migrations = join(created.workspace.path, 'migrations');
+    mkdirSync(migrations, { recursive: true });
+    const file = join(migrations, '0001_add_stock.sql');
+    const script =
+      '-- migrate:up\nCREATE TABLE stock (id integer);\n-- migrate:down\nDROP TABLE stock;\n';
+    writeFileSync(file, script);
+    const target = { sessionId: session, database: 'main', schema: null };
+    const run = { filename: '0001_add_stock.sql', direction: 'up' };
+    await page.ipc('apply_migration', { ...target, ...run, force: false, allowOutOfOrder: false });
+    assert.deepEqual(await query(session, 'select count(*) from stock'), [[0]]);
+    // What a Git checkout on the other system would hold.
+    writeFileSync(file, script.replaceAll('\n', '\r\n'));
+    const status = await page.ipc('get_migration_status', target);
+    assert.deepEqual(
+      status.migrations.map(entry => [entry.status, entry.checksum_mismatch]),
+      [['applied', false]]
+    );
+    await page.ipc('switch_to_default_workspace');
+    console.log('PASS a migration applies, and other line endings are not an edit');
 
     await page.close();
     page = await launch();

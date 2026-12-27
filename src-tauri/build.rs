@@ -26,7 +26,25 @@ fn main() {
 
     configure_duckdb_rpath(&profile);
 
-    tauri_build::build()
+    if profile != "release" && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        build_with_manifest_for_tests();
+    } else {
+        tauri_build::build();
+    }
+}
+
+/// Tauri embeds its Windows manifest in the application only. Without it, a test
+/// executable gets the old common controls and Windows refuses to load it
+/// (STATUS_ENTRYPOINT_NOT_FOUND). Let the linker embed the same one everywhere;
+/// released binaries keep the one from Tauri.
+fn build_with_manifest_for_tests() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("windows-manifest.xml");
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+    println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+    let windows = tauri_build::WindowsAttributes::new_without_app_manifest();
+    tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
+        .expect("failed to run tauri-build");
 }
 
 /// Cargo 1.100 replaced the flat `target/<profile>/deps` layout with per-unit

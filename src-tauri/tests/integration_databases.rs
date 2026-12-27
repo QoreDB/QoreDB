@@ -25,7 +25,8 @@ use qoredb_lib::engine::{
     },
 };
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use tokio::net::TcpStream;
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
 
@@ -151,6 +152,10 @@ fn is_service_unavailable(err: &EngineError) -> bool {
         EngineError::ConnectionFailed { message } | EngineError::ExecutionError { message } => {
             let lower = message.to_ascii_lowercase();
             lower.contains("connection refused")
+                // The same refusal, as Windows words it.
+                || lower.contains("os error 10061")
+                // docker/mongodb-tls writes it when its container starts.
+                || lower.contains("cannot read ca certificate")
                 || lower.contains("no route to host")
                 || lower.contains("timed out")
                 || lower.contains("network is unreachable")
@@ -159,6 +164,7 @@ fn is_service_unavailable(err: &EngineError) -> bool {
                 // facing a dead port only ever reports this.
                 || lower.contains("error sending request")
         }
+        EngineError::Timeout { .. } => true,
         _ => false,
     }
 }
@@ -408,10 +414,36 @@ fn elasticsearch_config() -> ConnectionConfig {
     }
 }
 
+/// Drivers wait several seconds before giving up on a closed port, and every test
+/// of a service that is not running would wait again: probe the port, once.
+async fn wait_for_port(config: &ConnectionConfig) -> EngineResult<()> {
+    static CLOSED: Mutex<Vec<(String, u16)>> = Mutex::new(Vec::new());
+
+    let address = (config.host.clone(), config.port);
+    let attempts = if CLOSED.lock().unwrap().contains(&address) {
+        1
+    } else {
+        20
+    };
+    for attempt in 1.. {
+        match TcpStream::connect(&address).await {
+            Ok(_) => return Ok(()),
+            Err(error) if attempt == attempts => {
+                CLOSED.lock().unwrap().push(address);
+                return Err(EngineError::connection_failed(error.to_string()));
+            }
+            Err(_) => sleep(Duration::from_millis(500)).await,
+        }
+    }
+    unreachable!()
+}
+
 async fn wait_for_connection<D: DataEngine + ?Sized>(
     driver: &D,
     config: &ConnectionConfig,
 ) -> EngineResult<()> {
+    wait_for_port(config).await?;
+
     let mut last_err = None;
     for _ in 0..20 {
         match driver.test_connection(config).await {

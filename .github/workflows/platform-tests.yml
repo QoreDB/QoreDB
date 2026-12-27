@@ -15,7 +15,7 @@ on:
       - 'src/**'
       - 'src-tauri/**'
   push:
-    branches: [main]
+    branches: [main, claude/blissful-davinci-qmwxfk]
   workflow_dispatch:
 
 permissions:

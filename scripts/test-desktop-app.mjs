@@ -37,7 +37,7 @@ if (process.platform === 'linux') {
   crashDir =
     process.platform === 'darwin'
       ? join(homedir(), 'Library/Application Support/com.qoredb.app/logs')
-      : join(process.env.APPDATA, 'com.qoredb.app/logs');
+      : join(process.env.LOCALAPPDATA, 'com.qoredb.app/logs');
 }
 
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -293,6 +293,7 @@ async function drive() {
 
     await page.close();
     page = await launch();
+    assert.ok(existsSync(crashDir), `The application never opened its log directory ${crashDir}`);
     assert.deepEqual(crashReports(), []);
     await page.wait(`//*[normalize-space(text())='Shop duckdb']`);
     session = await connect('sqlite');

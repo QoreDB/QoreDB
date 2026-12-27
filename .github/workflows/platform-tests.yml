@@ -149,7 +149,7 @@ jobs:
             macOS) node scripts/test-desktop-app.mjs "$app" ;;
             Windows)
               cargo install tauri-driver --locked
-              node scripts/test-desktop-app.mjs "$app.exe" --native-driver "$EDGEWEBDRIVER/msedgedriver.exe"
+              node scripts/test-desktop-app.mjs "$app.exe" --native-driver "$EdgeWebDriver/msedgedriver.exe"
               ;;
           esac
 

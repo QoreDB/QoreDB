@@ -11,10 +11,10 @@
 use qoredb_lib::engine::{
     drivers::{
         bigquery::BigQueryDriver, cassandra::CassandraDriver, clickhouse::ClickHouseDriver,
-        documentdb::DocumentDbDriver, duckdb::DuckDbDriver, elasticsearch::ElasticsearchDriver,
-        mongodb::MongoDriver, mysql::MySqlDriver, planetscale::PlanetScaleDriver,
-        postgres::PostgresDriver, redis::RedisDriver, snowflake::SnowflakeDriver,
-        sqlite::SqliteDriver, sqlserver::SqlServerDriver,
+        cockroachdb::CockroachDbDriver, documentdb::DocumentDbDriver, duckdb::DuckDbDriver,
+        elasticsearch::ElasticsearchDriver, mongodb::MongoDriver, mysql::MySqlDriver,
+        planetscale::PlanetScaleDriver, postgres::PostgresDriver, redis::RedisDriver,
+        snowflake::SnowflakeDriver, sqlite::SqliteDriver, sqlserver::SqlServerDriver,
     },
     error::{EngineError, EngineResult},
     traits::DataEngine,
@@ -56,6 +56,7 @@ fn env_bool_or_default(key: &str, default: bool) -> bool {
 #[derive(Clone, Copy)]
 enum Service {
     Postgres,
+    CockroachDb,
     MySql,
     Mongo,
     DocumentDb,
@@ -76,6 +77,7 @@ impl Service {
     fn label(self) -> &'static str {
         match self {
             Service::Postgres => "PostgreSQL",
+            Service::CockroachDb => "CockroachDB",
             Service::MySql => "MySQL",
             Service::Mongo => "MongoDB",
             Service::DocumentDb => "MongoDB (TLS, DocumentDB stand-in)",
@@ -96,6 +98,7 @@ impl Service {
     fn env_var(self) -> &'static str {
         match self {
             Service::Postgres => "QOREDB_TEST_POSTGRES_REQUIRED",
+            Service::CockroachDb => "QOREDB_TEST_COCKROACHDB_REQUIRED",
             Service::MySql => "QOREDB_TEST_MYSQL_REQUIRED",
             Service::Mongo => "QOREDB_TEST_MONGO_REQUIRED",
             Service::DocumentDb => "QOREDB_TEST_DOCUMENTDB_REQUIRED",
@@ -180,6 +183,18 @@ fn postgres_config() -> ConnectionConfig {
         ssl_ca_cert: None,
         ssl_client_cert: None,
         ssl_client_key: None,
+    }
+}
+
+fn cockroachdb_config() -> ConnectionConfig {
+    ConnectionConfig {
+        driver: "cockroachdb".to_string(),
+        host: env_or_default("QOREDB_TEST_COCKROACHDB_HOST", "127.0.0.1"),
+        port: env_u16_or_default("QOREDB_TEST_COCKROACHDB_PORT", 26257),
+        username: "root".to_string(),
+        password: String::new(),
+        database: Some("defaultdb".to_string()),
+        ..postgres_config()
     }
 }
 
@@ -510,6 +525,15 @@ fn assert_count(result: &qoredb_lib::engine::types::QueryResult, expected: i64) 
 async fn connect_postgres() -> EngineResult<(Arc<PostgresDriver>, SessionId, ConnectionConfig)> {
     let config = postgres_config();
     let driver = Arc::new(PostgresDriver::new());
+    wait_for_connection(driver.as_ref(), &config).await?;
+    let session = driver.connect(&config).await?;
+    Ok((driver, session, config))
+}
+
+async fn connect_cockroachdb() -> EngineResult<(Arc<CockroachDbDriver>, SessionId, ConnectionConfig)>
+{
+    let config = cockroachdb_config();
+    let driver = Arc::new(CockroachDbDriver::new());
     wait_for_connection(driver.as_ref(), &config).await?;
     let session = driver.connect(&config).await?;
     Ok((driver, session, config))
@@ -1834,8 +1858,7 @@ async fn clickhouse_e2e() -> EngineResult<()> {
 
 /// A value the browser edits must reach the column unchanged. JavaScript reads
 /// every integer as a double, so anything past 2^53 and anything a `numeric`
-/// carries beyond a double's digits has to travel as text — which only works if
-/// the driver can bind text to a non-text column.
+/// carries beyond a double's digits travels as text.
 #[tokio::test]
 async fn postgres_exact_numeric_round_trip() -> EngineResult<()> {
     let Some((driver, session, config)) = connect_or_skip(
@@ -1884,18 +1907,19 @@ async fn postgres_exact_numeric_round_trip() -> EngineResult<()> {
                 .with_column("id", Value::Text(big_id.to_string()))
                 .with_column("amount", Value::Text(exact_amount.to_string())),
         )
-        .await;
+        .await?;
 
-    // The engine rejects it: the parameter is typed `text` and the column is
-    // not. This is what blocks carrying exact numerics as text on the wire, and
-    // therefore what an eventual `Value` change has to solve — a driver cannot
-    // disambiguate a digit string bound for a numeric column from one bound for
-    // a text column holding digits.
-    let error = updated.expect_err("binding text to a numeric column should be refused");
-    let message = error.to_string().to_lowercase();
-    assert!(
-        message.contains("numeric") && message.contains("text"),
-        "expected a parameter type mismatch, got: {error}"
+    let stored = driver
+        .execute(
+            session,
+            &format!("SELECT id::text || ' ' || amount::text FROM {table}"),
+            QueryId::new(),
+        )
+        .await?;
+    assert_eq!(updated.affected_rows, Some(1));
+    assert_eq!(
+        stored.rows[0].values[0].as_text(),
+        Some(format!("{big_id} {exact_amount}").as_str())
     );
 
     let _ = driver
@@ -3213,3 +3237,9 @@ mod time_travel_capture;
 
 #[path = "integration_databases/migrations.rs"]
 mod migrations;
+
+#[path = "integration_databases/postgres_types.rs"]
+mod postgres_types;
+
+#[path = "integration_databases/postgres_writes.rs"]
+mod postgres_writes;

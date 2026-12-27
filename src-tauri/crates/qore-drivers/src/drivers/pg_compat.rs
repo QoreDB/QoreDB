@@ -14,14 +14,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use futures::StreamExt;
-use sqlx::Row;
 use sqlx::pool::PoolConnection;
-use sqlx::postgres::{PgPool, PgPoolOptions, PgRow, Postgres};
+use sqlx::postgres::{PgPool, PgPoolOptions, PgRow, PgTypeInfo, Postgres};
+use sqlx::{PgConnection, Row};
 use tokio::sync::{Mutex, RwLock};
 
+use crate::drivers::pg_binary::{self, DecodeContext};
 use crate::drivers::postgres_utils::{
-    EnumLabelMap, PgDecoder, bind_param, build_decoders, collect_enum_type_oids, columns_and_rows,
-    convert_row_with_decoders, get_column_info, load_enum_labels, pg_error_message,
+    column_types, columns_and_rows, convert_row, get_column_info, load_decode_context,
+    pg_error_message,
 };
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
@@ -40,6 +41,9 @@ use qore_sql::safety;
 
 pub(super) mod capture_read;
 pub(super) mod hypertables;
+mod params;
+
+use params::{ColumnTypes, Params};
 
 // Session
 
@@ -78,6 +82,51 @@ impl PgCompatSession {
         // waiting for this lock. Recheck before falling back to the pool.
         self.ensure_transaction_usable()?;
         Ok(transaction)
+    }
+
+    /// The connection of the open transaction, or one of the pool's.
+    async fn connection(&self) -> EngineResult<SessionConnection<'_>> {
+        let transaction = self.lock_transaction().await?;
+        let pooled = match *transaction {
+            Some(_) => None,
+            None => Some(
+                self.pool
+                    .acquire()
+                    .await
+                    .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?,
+            ),
+        };
+        Ok(SessionConnection {
+            transaction,
+            pooled,
+        })
+    }
+}
+
+/// Holds the transaction lock in both cases, so that no transaction opens
+/// between the statements that share this connection.
+struct SessionConnection<'a> {
+    transaction: tokio::sync::MutexGuard<'a, Option<PoolConnection<Postgres>>>,
+    pooled: Option<PoolConnection<Postgres>>,
+}
+
+impl std::ops::Deref for SessionConnection<'_> {
+    type Target = PgConnection;
+
+    fn deref(&self) -> &PgConnection {
+        self.transaction
+            .as_ref()
+            .or(self.pooled.as_ref())
+            .expect("a session connection is one or the other")
+    }
+}
+
+impl std::ops::DerefMut for SessionConnection<'_> {
+    fn deref_mut(&mut self) -> &mut PgConnection {
+        self.transaction
+            .as_mut()
+            .or(self.pooled.as_mut())
+            .expect("a session connection is one or the other")
     }
 }
 
@@ -398,7 +447,8 @@ async fn untrack_query(pg: &PgCompatSession, query_id: Option<QueryId>) {
 }
 
 pub async fn fetch_backend_pid(conn: &mut PoolConnection<Postgres>) -> EngineResult<i32> {
-    sqlx::query_scalar("SELECT pg_backend_pid()")
+    // CockroachDB returns the same 32 bits as a `bigint`.
+    sqlx::query_scalar("SELECT pg_backend_pid()::int4")
         .fetch_one(&mut **conn)
         .await
         .map_err(|e| EngineError::execution_error(pg_error_message(&e)))
@@ -484,83 +534,55 @@ pub async fn execute_in_namespace(
         safety::returns_rows(driver_id, query).unwrap_or_else(|_| safety::is_select_prefix(query));
 
     let mut tx_guard = pg.lock_transaction().await?;
-
-    let result = if let Some(ref mut conn) = *tx_guard {
-        let backend_pid = fetch_backend_pid(conn).await?;
-        {
-            let mut active = pg.active_queries.lock().await;
-            active.insert(query_id, backend_pid);
+    let in_transaction = tx_guard.is_some();
+    let mut pooled;
+    let conn = match tx_guard.as_mut() {
+        Some(conn) => conn,
+        None => {
+            drop(tx_guard);
+            pooled = pg
+                .pool
+                .acquire()
+                .await
+                .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
+            &mut pooled
         }
+    };
 
-        apply_namespace_on_conn(conn, driver_id, &namespace, query, true).await?;
+    let backend_pid = fetch_backend_pid(conn).await?;
+    pg.active_queries.lock().await.insert(query_id, backend_pid);
 
-        let result = if returns_rows {
-            exec_rows_on_conn(conn, &pg.pool, query, start).await?
+    let result = async {
+        apply_namespace_on_conn(conn, driver_id, &namespace, query, in_transaction).await?;
+        if returns_rows {
+            exec_rows_on_conn(conn, query, start).await
         } else {
-            let r = sqlx::query(sqlx::AssertSqlSafe(query))
+            let result = sqlx::query(sqlx::AssertSqlSafe(query))
                 .execute(&mut **conn)
                 .await
                 .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
-            QueryResult::with_affected_rows(
-                r.rows_affected(),
+            Ok(QueryResult::with_affected_rows(
+                result.rows_affected(),
                 start.elapsed().as_micros() as f64 / 1000.0,
-            )
-        };
-
-        {
-            let mut active = pg.active_queries.lock().await;
-            active.remove(&query_id);
+            ))
         }
-        result
-    } else {
-        drop(tx_guard);
+    }
+    .await;
 
-        let mut conn = pg
-            .pool
-            .acquire()
-            .await
-            .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
-
-        let backend_pid = fetch_backend_pid(&mut conn).await?;
-        {
-            let mut active = pg.active_queries.lock().await;
-            active.insert(query_id, backend_pid);
-        }
-
-        apply_namespace_on_conn(&mut conn, driver_id, &namespace, query, false).await?;
-
-        let result = if returns_rows {
-            exec_rows_on_conn(&mut conn, &pg.pool, query, start).await?
-        } else {
-            let r = sqlx::query(sqlx::AssertSqlSafe(query))
-                .execute(&mut *conn)
-                .await
-                .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
-            QueryResult::with_affected_rows(
-                r.rows_affected(),
-                start.elapsed().as_micros() as f64 / 1000.0,
-            )
-        };
-
-        {
-            let mut active = pg.active_queries.lock().await;
-            active.remove(&query_id);
-        }
-        result
-    };
-
-    Ok(result)
+    // A failed query must go too: its backend soon serves another one, which a
+    // later cancellation would hit.
+    pg.active_queries.lock().await.remove(&query_id);
+    result
 }
 
-/// Execute a SELECT on a transaction-owned connection
+/// Execute a SELECT on the given connection
 async fn exec_rows_on_conn(
-    conn: &mut PoolConnection<Postgres>,
-    pool: &PgPool,
+    conn: &mut PgConnection,
     query: &str,
     start: Instant,
 ) -> EngineResult<QueryResult> {
     let pg_rows: Vec<PgRow> = sqlx::query(sqlx::AssertSqlSafe(query))
-        .fetch_all(&mut **conn)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| {
             let msg = pg_error_message(&e);
@@ -571,12 +593,12 @@ async fn exec_rows_on_conn(
             }
         })?;
 
-    rows_to_result(pg_rows, pool, start).await
+    rows_to_result(pg_rows, conn, start).await
 }
 
 async fn rows_to_result(
     pg_rows: Vec<PgRow>,
-    pool: &PgPool,
+    conn: &mut PgConnection,
     start: Instant,
 ) -> EngineResult<QueryResult> {
     let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
@@ -588,13 +610,8 @@ async fn rows_to_result(
             execution_time_ms,
         });
     }
-    let enum_oids = collect_enum_type_oids(pg_rows[0].columns());
-    let enum_labels = if !enum_oids.is_empty() {
-        load_enum_labels(pool, &enum_oids).await.unwrap_or_default()
-    } else {
-        HashMap::new()
-    };
-    let (columns, rows) = columns_and_rows(&pg_rows, &enum_labels);
+    let ctx = load_decode_context(conn, pg_rows[0].columns()).await;
+    let (columns, rows) = columns_and_rows(&pg_rows, &ctx);
     Ok(QueryResult {
         columns,
         rows,
@@ -646,8 +663,8 @@ pub async fn execute_stream_in_namespace(
     let mut columns_sent = false;
     let mut row_count = 0;
     let mut stream_error: Option<String> = None;
-    let mut enum_labels: EnumLabelMap = HashMap::new();
-    let mut decoders: Vec<PgDecoder> = Vec::new();
+    let mut ctx = DecodeContext::default();
+    let mut types: Vec<PgTypeInfo> = Vec::new();
     let mut batch = Vec::with_capacity(500);
 
     while let Some(item) = stream.next().await {
@@ -655,7 +672,7 @@ pub async fn execute_stream_in_namespace(
             Ok(pg_row) => {
                 if !columns_sent {
                     let columns = get_column_info(&pg_row);
-                    decoders = build_decoders(pg_row.columns());
+                    types = column_types(pg_row.columns());
                     if sender
                         .send(StreamEvent::Columns(columns.clone()))
                         .await
@@ -664,19 +681,10 @@ pub async fn execute_stream_in_namespace(
                         break;
                     }
                     columns_sent = true;
-
-                    let enum_oids = collect_enum_type_oids(pg_row.columns());
-                    if !enum_oids.is_empty() {
-                        match load_enum_labels(&pg.pool, &enum_oids).await {
-                            Ok(labels) => enum_labels = labels,
-                            Err(e) => {
-                                tracing::warn!("Failed to load enum labels: {}", e);
-                            }
-                        }
-                    }
+                    ctx = load_decode_context(&pg.pool, pg_row.columns()).await;
                 }
 
-                let row = convert_row_with_decoders(&pg_row, &decoders, &enum_labels);
+                let row = convert_row(&pg_row, &types, &ctx);
                 batch.push(row);
                 row_count += 1;
 
@@ -724,28 +732,31 @@ pub async fn execute_stream_in_namespace(
 
 // Cancel
 
+pub(super) async fn active_backend_pids(
+    pg: &PgCompatSession,
+    query_id: Option<QueryId>,
+) -> EngineResult<Vec<i32>> {
+    let active = pg.active_queries.lock().await;
+    let backend_pids: Vec<i32> = match query_id {
+        Some(query_id) => match active.get(&query_id) {
+            Some(pid) => vec![*pid],
+            None => return Err(EngineError::execution_error("Query not found")),
+        },
+        None => active.values().copied().collect(),
+    };
+    if backend_pids.is_empty() {
+        return Err(EngineError::execution_error("No active queries to cancel"));
+    }
+    Ok(backend_pids)
+}
+
 pub async fn cancel(
     sessions: &SessionMap,
     session: SessionId,
     query_id: Option<QueryId>,
 ) -> EngineResult<()> {
     let pg = get_session(sessions, session).await?;
-
-    let backend_pids: Vec<i32> = {
-        let active = pg.active_queries.lock().await;
-        if let Some(qid) = query_id {
-            match active.get(&qid) {
-                Some(pid) => vec![*pid],
-                None => return Err(EngineError::execution_error("Query not found")),
-            }
-        } else {
-            active.values().copied().collect()
-        }
-    };
-
-    if backend_pids.is_empty() {
-        return Err(EngineError::execution_error("No active queries to cancel"));
-    }
+    let backend_pids = active_backend_pids(&pg, query_id).await?;
 
     let mut conn = pg
         .pool
@@ -960,7 +971,7 @@ async fn insert_row_with_qualification(
     let table_name = qualified_table_name(namespace, table, include_database);
 
     let start = Instant::now();
-    let mut tx_guard = pg.lock_transaction().await?;
+    let mut conn = pg.connection().await?;
     // RETURNING adds SELECT privileges/policies to INSERT. Keep optional capture
     // from rejecting writes allowed to an insert-only or row-restricted role.
     // The following image read needs every column, not just the returned key.
@@ -974,16 +985,18 @@ async fn insert_row_with_qualification(
              AND NOT has_column_privilege($1::text, attname, 'SELECT'))",
         )
         .bind(&table_name);
-        if let Some(ref mut conn) = *tx_guard {
-            check.fetch_one(&mut **conn).await
-        } else {
-            check.fetch_one(&pg.pool).await
-        }
-        .map_err(|error| EngineError::execution_error(pg_error_message(&error)))?
+        check
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(|error| EngineError::execution_error(pg_error_message(&error)))?
     };
     let mut keys: Vec<&String> = data.columns.keys().collect();
     keys.sort();
 
+    let mut params = Params::default();
+    if !include_database && !keys.is_empty() {
+        params.set_types(load_types(&mut conn, namespace, table).await?);
+    }
     let mut sql = if keys.is_empty() {
         format!("INSERT INTO {} DEFAULT VALUES", table_name)
     } else {
@@ -992,8 +1005,9 @@ async fn insert_row_with_qualification(
             .map(|k| quote_ident(k))
             .collect::<Vec<_>>()
             .join(", ");
-        let params_str = (1..=keys.len())
-            .map(|i| format!("${}", i))
+        let params_str = keys
+            .iter()
+            .map(|k| params.push(k, &data.columns[*k]))
             .collect::<Vec<_>>()
             .join(", ");
         format!(
@@ -1012,23 +1026,17 @@ async fn insert_row_with_qualification(
                 .join(", "),
         );
     }
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
-    for k in &keys {
-        let val = data.columns.get(*k).unwrap();
-        query = bind_param(query, val);
-    }
+    let query = params.bind(sqlx::query(sqlx::AssertSqlSafe(sql.as_str())));
 
     if can_return {
-        let rows = if let Some(ref mut conn) = *tx_guard {
-            query.fetch_all(&mut **conn).await
-        } else {
-            query.fetch_all(&pg.pool).await
-        }
-        .map_err(|error| EngineError::execution_error(pg_error_message(&error)))?;
+        let rows = query
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|error| EngineError::execution_error(pg_error_message(&error)))?;
         let count = rows.len();
         // The INSERT has succeeded. A decoding failure must not report a failed
         // write that a caller could retry; omit optional evidence instead.
-        let returned = rows_to_result(rows, &pg.pool, start).await.ok();
+        let returned = rows_to_result(rows, &mut conn, start).await.ok();
         let returned_values = if let Some(returned) = returned.filter(|_| count == 1) {
             Some(RowData {
                 columns: returned
@@ -1049,11 +1057,7 @@ async fn insert_row_with_qualification(
             returned_values,
         });
     }
-    let result = if let Some(ref mut conn) = *tx_guard {
-        query.execute(&mut **conn).await
-    } else {
-        query.execute(&pg.pool).await
-    };
+    let result = query.execute(&mut *conn).await;
 
     let result = result.map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     Ok(QueryResult::with_affected_rows(
@@ -1122,17 +1126,17 @@ async fn update_row_with_qualification(
     let mut pk_keys: Vec<&String> = primary_key.columns.keys().collect();
     pk_keys.sort();
 
-    let mut set_clauses = Vec::new();
-    let mut i = 1;
-    for k in &data_keys {
-        set_clauses.push(format!("{}=${}", quote_ident(k), i));
-        i += 1;
+    let start = Instant::now();
+    let mut conn = pg.connection().await?;
+    let mut params = Params::default();
+    if !include_database {
+        params.set_types(load_types(&mut conn, namespace, table).await?);
     }
-    let mut where_clauses = Vec::new();
-    for k in &pk_keys {
-        where_clauses.push(format!("{}=${}", quote_ident(k), i));
-        i += 1;
-    }
+    let set_clauses: Vec<String> = data_keys
+        .iter()
+        .map(|k| format!("{}={}", quote_ident(k), params.push(k, &data.columns[*k])))
+        .collect();
+    let where_clauses = key_predicates(&mut params, &pk_keys, primary_key);
 
     let sql = format!(
         "UPDATE {} SET {} WHERE {}",
@@ -1141,21 +1145,8 @@ async fn update_row_with_qualification(
         where_clauses.join(" AND ")
     );
 
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
-    for k in &data_keys {
-        query = bind_param(query, data.columns.get(*k).unwrap());
-    }
-    for k in &pk_keys {
-        query = bind_param(query, primary_key.columns.get(*k).unwrap());
-    }
-
-    let start = Instant::now();
-    let mut tx_guard = pg.lock_transaction().await?;
-    let result = if let Some(ref mut conn) = *tx_guard {
-        query.execute(&mut **conn).await
-    } else {
-        query.execute(&pg.pool).await
-    };
+    let query = params.bind(sqlx::query(sqlx::AssertSqlSafe(sql.as_str())));
+    let result = query.execute(&mut *conn).await;
 
     let result = result.map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     Ok(QueryResult::with_affected_rows(
@@ -1205,12 +1196,13 @@ async fn delete_row_with_qualification(
     let mut pk_keys: Vec<&String> = primary_key.columns.keys().collect();
     pk_keys.sort();
 
-    let mut where_clauses = Vec::new();
-    let mut i = 1;
-    for k in &pk_keys {
-        where_clauses.push(format!("{}=${}", quote_ident(k), i));
-        i += 1;
+    let start = Instant::now();
+    let mut conn = pg.connection().await?;
+    let mut params = Params::default();
+    if !include_database {
+        params.set_types(load_types(&mut conn, namespace, table).await?);
     }
+    let where_clauses = key_predicates(&mut params, &pk_keys, primary_key);
 
     let sql = format!(
         "DELETE FROM {} WHERE {}",
@@ -1218,18 +1210,8 @@ async fn delete_row_with_qualification(
         where_clauses.join(" AND ")
     );
 
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
-    for k in &pk_keys {
-        query = bind_param(query, primary_key.columns.get(*k).unwrap());
-    }
-
-    let start = Instant::now();
-    let mut tx_guard = pg.lock_transaction().await?;
-    let result = if let Some(ref mut conn) = *tx_guard {
-        query.execute(&mut **conn).await
-    } else {
-        query.execute(&pg.pool).await
-    };
+    let query = params.bind(sqlx::query(sqlx::AssertSqlSafe(sql.as_str())));
+    let result = query.execute(&mut *conn).await;
 
     let result = result.map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     Ok(QueryResult::with_affected_rows(
@@ -1315,25 +1297,29 @@ async fn peek_foreign_key_with_qualification(
             quote_ident(&foreign_key.referenced_table)
         )
     };
-    let column_ref = quote_ident(&foreign_key.referenced_column);
-    let sql = format!(
-        "SELECT * FROM {} WHERE {} = $1 LIMIT {}",
-        table_ref, column_ref, limit
-    );
-
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
-    query = bind_param(query, value);
-
     let start = Instant::now();
-    let mut tx_guard = pg.lock_transaction().await?;
-    let pg_rows: Vec<PgRow> = if let Some(ref mut conn) = *tx_guard {
-        query.fetch_all(&mut **conn).await
-    } else {
-        query.fetch_all(&pg.pool).await
+    let mut conn = pg.connection().await?;
+    let mut params = Params::default();
+    if !include_database {
+        let referenced = Namespace::with_schema(namespace.database.clone(), schema);
+        let table = &foreign_key.referenced_table;
+        params.set_types(load_types(&mut conn, &referenced, table).await?);
     }
-    .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+    let sql = format!(
+        "SELECT * FROM {} WHERE {} = {} LIMIT {}",
+        table_ref,
+        quote_ident(&foreign_key.referenced_column),
+        params.push(&foreign_key.referenced_column, value),
+        limit
+    );
+    let query = params.bind(sqlx::query(sqlx::AssertSqlSafe(sql.as_str())));
 
-    rows_to_result(pg_rows, &pg.pool, start).await
+    let pg_rows: Vec<PgRow> = query
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+
+    rows_to_result(pg_rows, &mut conn, start).await
 }
 
 // Query Table (paginated)
@@ -1385,67 +1371,102 @@ async fn query_table_with_dialect(
     let offset = options.offset();
 
     let mut where_clauses: Vec<String> = Vec::new();
-    let mut bind_values: Vec<Value> = Vec::new();
+    let mut params = Params::default();
+
+    // Keyset needs a total order. The caller supplies the unique key — it holds
+    // the schema already — so the driver reads no catalog, not even on the
+    // first page. Without a unique key there is no total order and `OFFSET`
+    // stays the honest answer.
+    let keyset = options
+        .keyset_applies()
+        .then(|| {
+            KeysetPlan::new(
+                options.sort_column.as_deref(),
+                matches!(options.sort_direction, Some(SortDirection::Desc)),
+                options.effective_keyset_columns(),
+            )
+        })
+        .flatten();
+    let cursor = match (keyset.as_ref(), options.cursor.as_deref()) {
+        (Some(plan), Some(encoded)) => Some(plan.decode(encoded)?),
+        _ => None,
+    };
+
+    // Integers compare with every numeric column as they are, which spares the
+    // lookup to the ordinary walk over an integer key.
+    let needs_types = options.filters.iter().flatten().any(|filter| {
+        matches!(
+            filter.operator,
+            FilterOperator::Eq
+                | FilterOperator::Neq
+                | FilterOperator::Gt
+                | FilterOperator::Gte
+                | FilterOperator::Lt
+                | FilterOperator::Lte
+        )
+    }) || cursor
+        .iter()
+        .flat_map(|cursor| &cursor.values)
+        .any(|value| !matches!(value, Value::Int(_)));
+    if needs_types && !duckdb_dialect {
+        let mut conn = pg.connection().await?;
+        params.set_types(load_types(&mut conn, namespace, table).await?);
+    }
 
     if let Some(filters) = &options.filters {
         for filter in filters {
             let col_ident = quote_ident(&filter.column);
-            let param_idx = bind_values.len() + 1;
-
             let clause = match filter.operator {
                 FilterOperator::Eq => {
-                    bind_values.push(filter.value.clone());
-                    format!("{} = ${}", col_ident, param_idx)
+                    let value = params.push(&filter.column, &filter.value);
+                    format!("{col_ident} = {value}")
                 }
                 FilterOperator::Neq => {
-                    bind_values.push(filter.value.clone());
-                    format!("{} != ${}", col_ident, param_idx)
+                    let value = params.push(&filter.column, &filter.value);
+                    format!("{col_ident} != {value}")
                 }
                 FilterOperator::Gt => {
-                    bind_values.push(filter.value.clone());
-                    format!("{} > ${}", col_ident, param_idx)
+                    let value = params.push(&filter.column, &filter.value);
+                    format!("{col_ident} > {value}")
                 }
                 FilterOperator::Gte => {
-                    bind_values.push(filter.value.clone());
-                    format!("{} >= ${}", col_ident, param_idx)
+                    let value = params.push(&filter.column, &filter.value);
+                    format!("{col_ident} >= {value}")
                 }
                 FilterOperator::Lt => {
-                    bind_values.push(filter.value.clone());
-                    format!("{} < ${}", col_ident, param_idx)
+                    let value = params.push(&filter.column, &filter.value);
+                    format!("{col_ident} < {value}")
                 }
                 FilterOperator::Lte => {
-                    bind_values.push(filter.value.clone());
-                    format!("{} <= ${}", col_ident, param_idx)
+                    let value = params.push(&filter.column, &filter.value);
+                    format!("{col_ident} <= {value}")
                 }
                 FilterOperator::Like => {
                     // Cast to text so substring search works on every column type
                     // (numbers, booleans, dates…), not just text columns. Mirrors
                     // the global-search behavior below.
-                    bind_values.push(filter.value.clone());
-                    format!("{}::text ILIKE ${}", col_ident, param_idx)
+                    let pattern = params.push_text(pg_binary::member_text(&filter.value));
+                    format!("{col_ident}::text ILIKE {pattern}")
                 }
                 FilterOperator::IsNull => format!("{} IS NULL", col_ident),
                 FilterOperator::IsNotNull => format!("{} IS NOT NULL", col_ident),
                 FilterOperator::Regex => {
-                    filter.value.as_text().ok_or_else(|| {
+                    let pattern = filter.value.as_text().ok_or_else(|| {
                         EngineError::syntax_error(
                             "regex operator requires a string value in 'value'",
                         )
                     })?;
-                    bind_values.push(filter.value.clone());
+                    let pattern = params.push_text(pattern.to_string());
                     let flags = filter.options.sanitized_regex_flags();
                     if duckdb_dialect {
                         if flags.is_empty() {
-                            format!("regexp_matches({}::VARCHAR, ${})", col_ident, param_idx)
+                            format!("regexp_matches({col_ident}::VARCHAR, {pattern})")
                         } else {
-                            format!(
-                                "regexp_matches({}::VARCHAR, ${}, '{}')",
-                                col_ident, param_idx, flags
-                            )
+                            format!("regexp_matches({col_ident}::VARCHAR, {pattern}, '{flags}')")
                         }
                     } else {
                         let op = if flags.contains('i') { "~*" } else { "~" };
-                        format!("{} {} ${}", col_ident, op, param_idx)
+                        format!("{col_ident} {op} {pattern}")
                     }
                 }
                 FilterOperator::Text => {
@@ -1455,16 +1476,15 @@ async fn query_table_with_dialect(
                         )
                     })?;
                     if duckdb_dialect {
-                        bind_values.push(Value::Text(format!("%{term}%")));
-                        format!("{}::VARCHAR ILIKE ${}", col_ident, param_idx)
+                        let pattern = params.push_text(format!("%{term}%"));
+                        format!("{col_ident}::VARCHAR ILIKE {pattern}")
                     } else {
-                        bind_values.push(filter.value.clone());
+                        let term = params.push_text(term.to_string());
                         let lang = filter.options.sanitized_text_language("english");
                         // `lang` is guaranteed to be `[a-z_]{1,32}`, safe to
                         // interpolate into the SQL function call.
                         format!(
-                            "to_tsvector('{}', {}::text) @@ plainto_tsquery('{}', ${})",
-                            lang, col_ident, lang, param_idx
+                            "to_tsvector('{lang}', {col_ident}::text) @@ plainto_tsquery('{lang}', {term})"
                         )
                     }
                 }
@@ -1482,17 +1502,13 @@ async fn query_table_with_dialect(
             let anchored = options.effective_search_mode() == SearchMode::StartsWith;
             let mut search_clauses: Vec<String> = Vec::new();
             for col_name in scope {
-                bind_values.push(Value::Text(options.search_pattern(search_term)));
+                let pattern = params.push_text(options.search_pattern(search_term));
                 // Anchored mode drops both the cast and the case folding: either
                 // one makes the expression stop matching an index on the column.
                 search_clauses.push(if anchored {
-                    format!("{} LIKE ${}", quote_ident(col_name), bind_values.len())
+                    format!("{} LIKE {pattern}", quote_ident(col_name))
                 } else {
-                    format!(
-                        "{}::text ILIKE ${}",
-                        quote_ident(col_name),
-                        bind_values.len()
-                    )
+                    format!("{}::text ILIKE {pattern}", quote_ident(col_name))
                 });
             }
             if !search_clauses.is_empty() {
@@ -1540,8 +1556,7 @@ async fn query_table_with_dialect(
                 }
 
                 let col_ident = quote_ident(&col_name);
-                let param_idx = bind_values.len() + 1;
-                bind_values.push(Value::Text(format!("%{}%", search_term)));
+                let pattern = params.push_text(format!("%{}%", search_term));
 
                 let is_text = matches!(
                     data_type.as_str(),
@@ -1554,9 +1569,9 @@ async fn query_table_with_dialect(
                         | "citext"
                 );
                 if is_text {
-                    search_clauses.push(format!("{} ILIKE ${}", col_ident, param_idx));
+                    search_clauses.push(format!("{col_ident} ILIKE {pattern}"));
                 } else {
-                    search_clauses.push(format!("{}::text ILIKE ${}", col_ident, param_idx));
+                    search_clauses.push(format!("{col_ident}::text ILIKE {pattern}"));
                 }
             }
 
@@ -1572,32 +1587,18 @@ async fn query_table_with_dialect(
         format!(" WHERE {}", where_clauses.join(" AND "))
     };
 
-    // Keyset needs a total order. The caller supplies the unique key — it holds
-    // the schema already — so the driver reads no catalog, not even on the
-    // first page. Without a unique key there is no total order and `OFFSET`
-    // stays the honest answer.
-    let keyset = options
-        .keyset_applies()
-        .then(|| {
-            KeysetPlan::new(
-                options.sort_column.as_deref(),
-                matches!(options.sort_direction, Some(SortDirection::Desc)),
-                options.effective_keyset_columns(),
-            )
-        })
-        .flatten();
-
-    // Cursor binds live apart from `bind_values`: the count must stay a count of
-    // the filtered set, not of what is left after the boundary.
-    let mut cursor_values: Vec<Value> = Vec::new();
+    // The count must stay a count of the filtered set, not of what is left after
+    // the boundary: it binds the values collected up to here only.
+    let filter_count = params.len();
     let mut cursor_sql = String::new();
-    if let (Some(plan), Some(encoded)) = (keyset.as_ref(), options.cursor.as_deref()) {
-        let base = bind_values.len();
-        cursor_sql = plan.predicate(
-            |col| quote_ident(col),
-            |index| format!("${}", base + index + 1),
-        );
-        cursor_values = plan.decode(encoded)?.values;
+    if let (Some(plan), Some(cursor)) = (keyset.as_ref(), cursor.as_ref()) {
+        let boundary: Vec<String> = cursor
+            .keys
+            .iter()
+            .zip(&cursor.values)
+            .map(|(key, value)| params.push(&key.column, value))
+            .collect();
+        cursor_sql = plan.predicate(|col| quote_ident(col), |index| boundary[index].clone());
     }
 
     let order_sql = if let Some(sort_col) = &options.sort_column {
@@ -1620,10 +1621,10 @@ async fn query_table_with_dialect(
             "SELECT COUNT(*)::bigint AS cnt FROM {}{}",
             table_ref, where_sql
         );
-        let mut count_query = sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str()));
-        for val in &bind_values {
-            count_query = bind_param(count_query, val);
-        }
+        let count_query = params.bind_first(
+            filter_count,
+            sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str())),
+        );
 
         // Pinned to a single connection, whose backend PID is registered under
         // the caller's query id: without it `cancel` has nothing to target and
@@ -1680,13 +1681,7 @@ async fn query_table_with_dialect(
         )
     };
 
-    let mut data_query = sqlx::query(sqlx::AssertSqlSafe(data_sql.as_str()));
-    for val in &bind_values {
-        data_query = bind_param(data_query, val);
-    }
-    for val in &cursor_values {
-        data_query = bind_param(data_query, val);
-    }
+    let data_query = params.bind(sqlx::query(sqlx::AssertSqlSafe(data_sql.as_str())));
 
     let pg_rows: Vec<PgRow> = {
         let mut tx_guard = pg.lock_transaction().await?;
@@ -1744,15 +1739,8 @@ async fn query_table_with_dialect(
             execution_time_ms,
         }
     } else {
-        let enum_oids = collect_enum_type_oids(pg_rows[0].columns());
-        let enum_labels = if !enum_oids.is_empty() {
-            load_enum_labels(&pg.pool, &enum_oids)
-                .await
-                .unwrap_or_default()
-        } else {
-            HashMap::new()
-        };
-        let (columns, rows) = columns_and_rows(&pg_rows, &enum_labels);
+        let ctx = load_decode_context(&pg.pool, pg_rows[0].columns()).await;
+        let (columns, rows) = columns_and_rows(&pg_rows, &ctx);
         QueryResult {
             columns,
             rows,
@@ -2652,6 +2640,23 @@ pub async fn drop_schema(
 }
 
 // Internal helpers
+
+async fn load_types(
+    conn: &mut PgConnection,
+    namespace: &Namespace,
+    table: &str,
+) -> EngineResult<ColumnTypes> {
+    let schema = namespace.schema.as_deref().unwrap_or("public");
+    ColumnTypes::load(conn, schema, table)
+        .await
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))
+}
+
+fn key_predicates(params: &mut Params, keys: &[&String], row: &RowData) -> Vec<String> {
+    keys.iter()
+        .map(|k| format!("{}={}", quote_ident(k), params.push(k, &row.columns[*k])))
+        .collect()
+}
 
 fn qualified_table_name(namespace: &Namespace, table: &str, include_database: bool) -> String {
     if include_database {

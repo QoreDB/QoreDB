@@ -237,6 +237,7 @@ pub fn run() {
         .manage(snapshot_store)
         .manage(write_registry)
         .manage(watcher_path_sender)
+        .manage(commands::branches::BranchCreation::default())
         .manage(emit_gate::EmitGate::new());
 
     #[cfg(feature = "pro")]
@@ -385,6 +386,15 @@ pub fn run() {
             commands::interceptor::update_safety_rule,
             commands::interceptor::remove_safety_rule,
             // Backup / Restore commands
+            commands::branches::list_branches,
+            commands::branches::preview_branch,
+            commands::branches::create_branch,
+            commands::branches::cancel_branch_creation,
+            commands::branches::reset_branch,
+            commands::branches::delete_branch,
+            commands::branches::get_branch_changes,
+            commands::branches::get_branch_rows,
+            commands::branches::write_branch_return,
             commands::backup::detect_backup_tools,
             commands::backup::set_backup_tool_path,
             commands::backup::start_backup,

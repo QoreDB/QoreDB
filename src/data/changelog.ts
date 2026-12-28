@@ -20,6 +20,43 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.1.45',
+    date: '2026-12-28',
+    items: [
+      {
+        title: 'Local branches of SQLite and DuckDB databases',
+        description:
+          'Right-click a connection and create a branch: a copy on your machine in which you can change anything. The original is only read. Reset the branch to start over, or delete it when you are done. The free version keeps one branch at a time; Pro removes the limit.',
+        type: 'feature',
+      },
+      {
+        title: 'Sensitive columns are replaced in the copy',
+        description:
+          'Emails, names, phone numbers and other columns that look sensitive get substitute values before anything is written to the branch. Values keep their type, stay unique, and foreign keys still join. You can copy a column as it is after confirming it; Pro lets you choose the masking of every column.',
+        type: 'feature',
+      },
+      {
+        title: 'See what a branch changed',
+        description:
+          'The Changes screen lists the rows added, modified and deleted, the schema changes, and the rows that also changed in the original since the copy.',
+        type: 'feature',
+      },
+      {
+        title: 'Bring a branch back as scripts',
+        description:
+          'QoreDB writes a migration for the schema and a script for the rows. Conflicts, masked values and tables without a primary key are left out, each with its reason. Nothing is run on the original database for you.',
+        type: 'feature',
+        proOnly: true,
+      },
+      {
+        title: 'SQLite table count includes views',
+        description:
+          'The total shown for a SQLite database left out its views while the list showed them.',
+        type: 'fix',
+      },
+    ],
+  },
+  {
     version: '0.1.44',
     date: '2026-12-27',
     items: [

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import i18n from '../i18n';
-import type { Namespace, QueryResult, RelationFilter, SearchFilter } from './tauri';
+import type { Branch, Namespace, QueryResult, RelationFilter, SearchFilter } from './tauri';
 
 export type TabType =
   | 'query'
@@ -16,7 +16,8 @@ export type TabType =
   | 'migrations'
   | 'plugin-output'
   | 'chat'
-  | 'replay';
+  | 'replay'
+  | 'branch-changes';
 
 export interface DiffSource {
   type: 'query' | 'table' | 'snapshot';
@@ -53,6 +54,8 @@ export interface OpenTab {
   showAiPanel?: boolean;
   aiTableContext?: string;
   aiPendingExplain?: { query: string; summary: string };
+  // Branch-specific
+  branchId?: string;
   // Notebook-specific
   notebookPath?: string;
   notebookDirty?: boolean;
@@ -187,6 +190,16 @@ export function createChatTab(): OpenTab {
     id: generateTabId(),
     type: 'chat',
     title: 'Qore AI',
+  };
+}
+
+export function createBranchChangesTab(branch: Branch, title: string): OpenTab {
+  return {
+    id: generateTabId(),
+    type: 'branch-changes',
+    title,
+    connectionId: branch.connection.id,
+    branchId: branch.id,
   };
 }
 

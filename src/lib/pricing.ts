@@ -36,6 +36,7 @@ const FEATURE_ANCHORS: Record<ProFeature, string> = {
   schema_diff: 'migrations',
   query_replay: 'query-replay',
   column_masking: 'column-masking',
+  branches: 'branches',
 };
 
 function getSiteLocale(): string {

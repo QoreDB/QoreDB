@@ -32,6 +32,8 @@ interface ModalState {
   backupTarget: BackupTarget | null;
   restoreTarget: BackupTarget | null;
   importSqlTarget: ImportSqlTarget | null;
+  /** The connection to create a branch of. */
+  branchSource: SavedConnection | null;
 }
 
 export interface BackupTarget {
@@ -71,6 +73,7 @@ let state: ModalState = {
   backupTarget: null,
   restoreTarget: null,
   importSqlTarget: null,
+  branchSource: null,
 };
 
 const listeners = new Set<() => void>();
@@ -150,6 +153,14 @@ export function openBackupDialog(connection: SavedConnection, database?: string 
 
 export function closeBackupDialog() {
   updateState({ backupTarget: null });
+}
+
+export function openCreateBranchDialog(connection: SavedConnection) {
+  updateState({ branchSource: connection });
+}
+
+export function closeCreateBranchDialog() {
+  updateState({ branchSource: null });
 }
 
 export function openRestoreDialog(connection: SavedConnection, database?: string | null) {

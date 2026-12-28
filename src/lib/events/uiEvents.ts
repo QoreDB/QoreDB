@@ -7,6 +7,7 @@ export const UI_EVENT_TOGGLE_SANDBOX = 'qoredb:toggle-sandbox';
 export const UI_EVENT_AI_INLINE_EDIT = 'qoredb:ai-inline-edit';
 export const UI_EVENT_EXPORT_DATA = 'qoredb:export-data';
 export const UI_EVENT_CONNECTIONS_CHANGED = 'qoredb:connections-changed';
+export const UI_EVENT_BRANCHES_CHANGED = 'qoredb:branches-changed';
 export const UI_EVENT_WORKSPACE_CHANGED = 'qoredb:workspace-changed';
 
 export type ExportDataDetail = {

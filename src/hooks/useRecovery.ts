@@ -11,7 +11,7 @@ import {
   saveCrashRecoverySnapshot,
 } from '@/lib/diagnostics/crashRecovery';
 import type { OpenTab } from '@/lib/tabs';
-import { connectSavedConnection, listSavedConnections, type SavedConnection } from '@/lib/tauri';
+import { connectSavedConnection, findConnection, type SavedConnection } from '@/lib/tauri';
 import { useWorkspace } from '@/providers/WorkspaceProvider';
 
 function sanitizeTableBrowserTabs(input?: Record<string, string>): Record<string, TableBrowserTab> {
@@ -76,9 +76,8 @@ export function useRecovery() {
 
     const isOtherWorkspace = snapshot.projectId !== projectId;
 
-    listSavedConnections(projectId)
-      .then(saved => {
-        const match = saved.find(conn => conn.id === snapshot.connectionId);
+    findConnection(projectId, snapshot.connectionId)
+      .then(match => {
         setState(prev => ({
           ...prev,
           connectionName: match?.name ?? null,
@@ -101,8 +100,7 @@ export function useRecovery() {
     setState(prev => ({ ...prev, isLoading: true, error: null }));
 
     try {
-      const saved = await listSavedConnections(projectId);
-      const match = saved.find(conn => conn.id === state.snapshot?.connectionId);
+      const match = await findConnection(projectId, state.snapshot.connectionId);
 
       if (!match) {
         const isOtherWorkspace = state.snapshot?.projectId !== projectId;

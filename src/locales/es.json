@@ -972,7 +972,8 @@
         "index_suggestions": "Sugerencias de índice",
         "schema_diff": "Diferencias de esquema",
         "query_replay": "Reproducción de consultas",
-        "column_masking": "Enmascaramiento de columnas"
+        "column_masking": "Enmascaramiento de columnas",
+        "branches": "Ramas locales ilimitadas"
       },
       "devOverrideTitle": "Anulación de licencia de desarrollo",
       "devOverrideDescription": "Anula el nivel de licencia para pruebas de desarrollo. Se restablece al reiniciar la aplicación.",
@@ -1196,6 +1197,10 @@
         "ai_models": {
           "title": "Modelos y runtime de IA local",
           "description": "Binarios y modelos GGUF descargados de Qore AI Local (ai-local/)."
+        },
+        "branches": {
+          "title": "Ramas locales",
+          "description": "Copias de bases de datos SQLite y DuckDB (branches/), conservadas hasta que las elimine. La purga elimina todas las ramas de todos los proyectos."
         }
       }
     }
@@ -2905,6 +2910,13 @@
           "bullet1": "Valores ocultos, parciales o con hash, con detección automática de columnas sensibles",
           "bullet2": "Se aplica en todas las rutas que devuelven filas, incluidos MCP y la CLI",
           "bullet3": "Los agentes no pueden filtrar, ordenar ni renombrar una columna enmascarada para leerla"
+        },
+        "branches": {
+          "title": "Llegue más lejos con las ramas",
+          "description": "Conserve tantas ramas como necesite, elija qué enmascaran y traslade sus cambios a la base de datos original.",
+          "bullet1": "Ramas ilimitadas de bases SQLite y DuckDB",
+          "bullet2": "Reglas de enmascaramiento columna por columna",
+          "bullet3": "Una migración y un script de datos, sin conflictos ni valores enmascarados"
         }
       }
     },
@@ -2922,7 +2934,8 @@
       "virtual_relations_auto_suggest": "La auto-sugerencia de relaciones virtuales requiere una licencia Pro.",
       "federation": "La federación entre bases de datos requiere una licencia Pro.",
       "query_replay": "La reproducción de consultas requiere una licencia Pro.",
-      "column_masking": "El enmascaramiento de columnas requiere una licencia Pro."
+      "column_masking": "El enmascaramiento de columnas requiere una licencia Pro.",
+      "branches": "Tener más de una rama a la vez requiere una licencia Pro."
     }
   },
   "proDiscovery": {
@@ -3315,6 +3328,164 @@
     "connectFailed": "No se pudo conectar para comparar: {{detail}}",
     "incomplete": "Algunas tablas no se pudieron describir; el diff puede estar incompleto.",
     "identical": "Los esquemas son idénticos."
+  },
+  "branches": {
+    "menuItem": "Crear una rama…",
+    "orphans": "Ramas sin conexión",
+    "createTitle": "Nueva rama de {{name}}",
+    "createDescription": "Una rama es una copia local de la base de datos en la que puede cambiarlo todo. La original solo se lee.",
+    "dataDescription": "Los valores sensibles se sustituyen durante la copia: nunca se escriben en la rama.",
+    "name": "Nombre",
+    "duration": "Caducidad",
+    "durationNever": "Nunca",
+    "durationDays_one": "Tras {{count}} día",
+    "durationDays_many": "Tras {{count}} días",
+    "durationDays_other": "Tras {{count}} días",
+    "durationHint": "Una rama caducada solo se señala. Nunca se elimina sin usted.",
+    "next": "Siguiente",
+    "create": "Crear la rama",
+    "retry": "Reintentar",
+    "creating": "Preparando la copia…",
+    "copying": "Copiando {{table}} ({{done}} de {{total}} tablas listas)",
+    "createdPartially": "{{name}} se creó sin algunos objetos",
+    "analyzing": "Buscando columnas sensibles…",
+    "maskedColumns": "Columnas sensibles",
+    "nothingDetected": "Ningún nombre de columna parece sensible. Revise las columnas copiadas tal cual.",
+    "clearColumns": "Columnas copiadas tal cual ({{count}})",
+    "filterColumns": "Filtrar columnas",
+    "linkedColumns": "vinculadas por una clave foránea, tratadas juntas",
+    "acknowledgeClear": "Acepto que los valores reales de las columnas detectadas en «Tal cual» se escriban en esta rama.",
+    "treatmentOf": "Tratamiento de {{column}}",
+    "treatment": {
+      "substitute": "Sustituir",
+      "null": "Vaciar",
+      "clear": "Tal cual"
+    },
+    "reason": {
+      "detected": "Detectada por su nombre",
+      "rule": "Su elección",
+      "connection": "Enmascarada por la conexión"
+    },
+    "problem": {
+      "unsupported": "Este tipo no se puede sustituir y la columna no puede estar vacía. Cópiela tal cual o no cree la rama.",
+      "computed": "Esta columna se calcula a partir de otras copiadas tal cual. Enmascare esas."
+    },
+    "createdOn": "Creada el {{date}}",
+    "expiresOn": "caduca el {{date}}",
+    "expired": "Caducada",
+    "actionsOf": "Acciones de {{name}}",
+    "showChanges": "Ver los cambios",
+    "changesTitle": "Cambios: {{name}}",
+    "reset": "Restablecer…",
+    "resetTitle": "Restablecer la rama",
+    "resetDescription": "{{name}} vuelve a su estado de creación. Se pierden todos los cambios hechos en ella.",
+    "resetDone": "{{name}} se ha restablecido",
+    "resetFailed": "No se pudo restablecer la rama",
+    "deleteTitle": "Eliminar la rama",
+    "deleteDescription": "Se eliminan {{name}} y todos sus cambios. La base de datos original no se toca.",
+    "deleteDone": "{{name}} se ha eliminado",
+    "deleteFailed": "No se pudo eliminar la rama",
+    "changesSince": "Comparada con {{source}}, copiada el {{date}}",
+    "refresh": "Actualizar",
+    "comparing": "Comparando…",
+    "sections": {
+      "rows": "Filas",
+      "schema": "Esquema",
+      "return": "Trasladar"
+    },
+    "noRowChange": "Ninguna fila cambió en esta rama.",
+    "noSchemaChange": "El esquema no cambió en esta rama.",
+    "tables": "Tablas",
+    "change": "Cambio",
+    "kind": {
+      "inserted": "Añadida",
+      "updated": "Modificada",
+      "deleted": "Eliminada"
+    },
+    "keyColumn": "Clave",
+    "maskedColumn": "Enmascarada en esta rama",
+    "conflict": {
+      "changedInSource": "También cambió en la original",
+      "deletedInSource": "Eliminada en la original",
+      "keyTaken": "Clave ya usada en la original",
+      "alreadyApplied": "Ya está en la original"
+    },
+    "tableRemoved": "Esta tabla ya no existe en la rama.",
+    "keyless": {
+      "noKey": "Sin clave primaria, no se pueden distinguir las filas de esta tabla.",
+      "keyChanged": "La clave de esta tabla cambió en la rama: sus filas no se comparan.",
+      "virtual": "Esta tabla la gestiona una extensión: sus filas no se comparan."
+    },
+    "contentDiffers": "Su contenido cambió.",
+    "uncomparedColumns": "No comparadas porque su tipo cambió: {{columns}}",
+    "source": {
+      "newTable": "Esta tabla es nueva: no hay nada que comparar en la original.",
+      "unreachable": "No se pudo abrir la base de datos original: no se muestran los conflictos.",
+      "schemaChanged": "Esta tabla cambió en la base de datos original: no se muestran los conflictos.",
+      "keyMasked": "La clave de esta tabla está enmascarada: sus filas no se pueden encontrar en la original."
+    },
+    "shownRows": "{{shown}} de {{total}} filas cambiadas",
+    "loadMore": "Cargar más",
+    "return": {
+      "description": "QoreDB escribe los scripts que trasladan esta rama a la base de datos original. No se ejecuta nada: revíselos y ejecute la migración antes que los datos.",
+      "write": "Escribir los scripts",
+      "rewrite": "Volver a escribir",
+      "migration": "Migración",
+      "data": "Datos",
+      "copy": "Copiar",
+      "saveMigration": "Guardar como migración",
+      "saveData": "Guardar el archivo",
+      "saved": "Script guardado",
+      "noData": "No hay filas que trasladar.",
+      "included": "Añadidas: {{inserted}} · Modificadas: {{updated}} · Eliminadas: {{deleted}}",
+      "alreadyApplied": "· Ya en la original: {{count}}",
+      "sourceSchemaChanged": "El esquema de la original cambió desde que se creó la rama. Compruebe que la migración sigue siendo aplicable.",
+      "unmarkedMasks": "Los números y fechas enmascarados parecen reales. Si copió alguno a mano en otra columna, quítelo del script.",
+      "excluded": "Excluido",
+      "typeChanged": "Tipo cambiado: no comparadas",
+      "moreRows": "y {{count}} más",
+      "table": {
+        "noKey": "Sin clave primaria",
+        "keyChanged": "Su clave cambió",
+        "keyMasked": "Su clave está enmascarada",
+        "sourceSchemaChanged": "Cambió en la original"
+      },
+      "row": {
+        "changedInSource": "también cambió en la original",
+        "deletedInSource": "eliminada en la original",
+        "keyTaken": "clave ya usada en la original",
+        "maskedValue": "contiene un valor enmascarado",
+        "unwritable": "contiene un valor que SQL no puede expresar",
+        "emptyKey": "su clave está vacía"
+      }
+    },
+    "errors": {
+      "branch_busy": "La rama está en uso. Cierre sus pestañas o espere a que termine la consulta y vuelva a intentarlo.",
+      "branch_cancelled": "Se canceló la creación.",
+      "branch_creation_running": "Se está creando otra rama. Espere a que termine.",
+      "branch_disk_full": "No hay suficiente espacio en disco para la rama.",
+      "branch_key_missing": "La clave de enmascaramiento de esta rama ya no está en el llavero del sistema. Vuelva a crear la rama.",
+      "branch_keyring": "No se pudo guardar la clave de enmascaramiento en el llavero del sistema.",
+      "branch_limit_reached": "La versión gratuita conserva una rama a la vez, entre todos sus proyectos. Elimínela para crear otra.",
+      "branch_mask_refused": "Una restricción de la base de datos rechaza los valores de sustitución",
+      "branch_mask_required": "Las reglas de enmascaramiento de la conexión no se pueden quitar aquí. Cámbielas en la conexión.",
+      "branch_name_invalid": "Elija un nombre de 1 a 80 caracteres.",
+      "branch_name_taken": "Esta conexión ya tiene una rama con ese nombre.",
+      "branch_not_found": "Esta rama ya no existe.",
+      "branch_other_databases": "Hay otras bases de datos adjuntas a esta conexión. Sepárelas y vuelva a intentarlo.",
+      "branch_plan_blocked": "Algunas columnas no se pueden sustituir ni vaciar. Elija qué hacer con ellas.",
+      "branch_plan_changed": "El esquema cambió entretanto. Revise de nuevo las columnas.",
+      "branch_pro_required": "Esta acción requiere una licencia Pro.",
+      "branch_return_masked": "Un valor enmascarado aparece en la definición del esquema. No se escribieron los scripts.",
+      "branch_return_too_large": "Cambiaron demasiadas filas: un script admite 50.000.",
+      "branch_source_missing": "No se encuentra el archivo de la base de datos original.",
+      "branch_table_keyless": "Sin clave, no se pueden listar las filas de esta tabla.",
+      "branch_table_missing": "Esta tabla ya no existe. Actualice los cambios.",
+      "branch_transaction_open": "Hay una transacción abierta en esta conexión. Confírmela o reviértala y vuelva a intentarlo.",
+      "branch_unreadable": "Los archivos de esta rama están dañados o proceden de una versión más reciente de QoreDB.",
+      "branch_unsupported": "Las ramas están disponibles para archivos SQLite y DuckDB.",
+      "schema_capture_incomplete": "No se pudieron leer algunas tablas. No se comparó nada."
+    }
   },
   "migrations": {
     "title": "Migraciones",

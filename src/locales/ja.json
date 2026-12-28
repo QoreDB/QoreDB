@@ -961,7 +961,8 @@
         "index_suggestions": "インデックスの提案",
         "schema_diff": "スキーマ差分",
         "query_replay": "クエリリプレイ",
-        "column_masking": "列のマスキング"
+        "column_masking": "列のマスキング",
+        "branches": "無制限のローカルブランチ"
       },
       "devOverrideTitle": "開発用ライセンスオーバーライド",
       "devOverrideDescription": "開発テスト用にライセンスティアをオーバーライドします。アプリ再起動時にリセットされます。",
@@ -1185,6 +1186,10 @@
         "ai_models": {
           "title": "ローカル AI ランタイムとモデル",
           "description": "ダウンロード済みの Qore AI Local ランタイムと GGUF モデル (ai-local/)。"
+        },
+        "branches": {
+          "title": "ローカルブランチ",
+          "description": "SQLite と DuckDB データベースのコピー（branches/）。削除するまで保持されます。消去すると、全プロジェクトのすべてのブランチが削除されます。"
         }
       }
     }
@@ -2891,6 +2896,13 @@
           "bullet1": "非表示・部分・ハッシュの各モードと、機密列名の自動検出",
           "bullet2": "MCP や CLI を含め、行を返すすべての経路に適用",
           "bullet3": "エージェントはマスクされた列をフィルタ・並べ替え・別名で読み戻せません"
+        },
+        "branches": {
+          "title": "ブランチをさらに活用",
+          "description": "必要なだけブランチを保持し、マスクする内容を選び、変更を元のデータベースに反映できます。",
+          "bullet1": "SQLite・DuckDB データベースの無制限のブランチ",
+          "bullet2": "列ごとのマスク設定",
+          "bullet3": "競合やマスク値を含まないマイグレーションとデータスクリプト"
         }
       }
     },
@@ -2908,7 +2920,8 @@
       "virtual_relations_auto_suggest": "仮想リレーションの自動提案には Pro ライセンスが必要です。",
       "federation": "クロスデータベースフェデレーションには Pro ライセンスが必要です。",
       "query_replay": "クエリリプレイには Pro ライセンスが必要です。",
-      "column_masking": "列のマスキングには Pro ライセンスが必要です。"
+      "column_masking": "列のマスキングには Pro ライセンスが必要です。",
+      "branches": "複数のブランチを同時に使うには Pro ライセンスが必要です。"
     }
   },
   "proDiscovery": {
@@ -3300,6 +3313,162 @@
     "connectFailed": "比較のための接続に失敗しました: {{detail}}",
     "incomplete": "一部のテーブルを記述できませんでした。差分は不完全な可能性があります。",
     "identical": "スキーマは同一です。"
+  },
+  "branches": {
+    "menuItem": "ブランチを作成…",
+    "orphans": "接続のないブランチ",
+    "createTitle": "{{name}} の新しいブランチ",
+    "createDescription": "ブランチはデータベースのローカルコピーで、自由に変更できます。元のデータベースは読み取るだけです。",
+    "dataDescription": "機密性の高い値はコピー中に置き換えられ、ブランチには書き込まれません。",
+    "name": "名前",
+    "duration": "有効期限",
+    "durationNever": "なし",
+    "durationDays_other": "{{count}} 日後",
+    "durationHint": "期限切れのブランチには印が付くだけで、自動的に削除されることはありません。",
+    "next": "次へ",
+    "create": "ブランチを作成",
+    "retry": "再試行",
+    "creating": "コピーを準備しています…",
+    "copying": "{{table}} をコピー中（{{total}} テーブル中 {{done}} 完了）",
+    "createdPartially": "{{name}} は一部のオブジェクトを除いて作成されました",
+    "analyzing": "機密性の高い列を検索しています…",
+    "maskedColumns": "機密性の高い列",
+    "nothingDetected": "機密と思われる列名はありません。そのままコピーされる列を確認してください。",
+    "clearColumns": "そのままコピーされる列（{{count}}）",
+    "filterColumns": "列を絞り込む",
+    "linkedColumns": "外部キーで結ばれているため、まとめて処理",
+    "acknowledgeClear": "「そのまま」に設定した検出済みの列の実際の値が、このブランチに書き込まれることに同意します。",
+    "treatmentOf": "{{column}} の処理",
+    "treatment": {
+      "substitute": "置き換える",
+      "null": "空にする",
+      "clear": "そのまま"
+    },
+    "reason": {
+      "detected": "名前から検出",
+      "rule": "指定した設定",
+      "connection": "接続の設定でマスク"
+    },
+    "problem": {
+      "unsupported": "この型は置き換えられず、列を空にすることもできません。そのままコピーするか、ブランチの作成をやめてください。",
+      "computed": "この列は、そのままコピーされる列から計算されます。元の列をマスクしてください。"
+    },
+    "createdOn": "作成：{{date}}",
+    "expiresOn": "期限：{{date}}",
+    "expired": "期限切れ",
+    "actionsOf": "{{name}} の操作",
+    "showChanges": "変更を表示",
+    "changesTitle": "変更：{{name}}",
+    "reset": "リセット…",
+    "resetTitle": "ブランチをリセット",
+    "resetDescription": "{{name}} は作成時の状態に戻ります。加えた変更はすべて失われます。",
+    "resetDone": "{{name}} をリセットしました",
+    "resetFailed": "ブランチをリセットできませんでした",
+    "deleteTitle": "ブランチを削除",
+    "deleteDescription": "{{name}} とその変更をすべて削除します。元のデータベースには影響しません。",
+    "deleteDone": "{{name}} を削除しました",
+    "deleteFailed": "ブランチを削除できませんでした",
+    "changesSince": "{{date}} にコピーした {{source}} との比較",
+    "refresh": "更新",
+    "comparing": "比較しています…",
+    "sections": {
+      "rows": "行",
+      "schema": "スキーマ",
+      "return": "元へ反映"
+    },
+    "noRowChange": "このブランチで変更された行はありません。",
+    "noSchemaChange": "このブランチでスキーマは変更されていません。",
+    "tables": "テーブル",
+    "change": "変更",
+    "kind": {
+      "inserted": "追加",
+      "updated": "変更",
+      "deleted": "削除"
+    },
+    "keyColumn": "キー",
+    "maskedColumn": "このブランチではマスク済み",
+    "conflict": {
+      "changedInSource": "元のデータベースでも変更",
+      "deletedInSource": "元のデータベースで削除済み",
+      "keyTaken": "キーは元のデータベースで使用済み",
+      "alreadyApplied": "元のデータベースに反映済み"
+    },
+    "tableRemoved": "このテーブルはブランチに存在しません。",
+    "keyless": {
+      "noKey": "主キーがないため、このテーブルの行を区別できません。",
+      "keyChanged": "このテーブルのキーがブランチで変更されたため、行は比較されません。",
+      "virtual": "このテーブルは拡張機能が管理しているため、行は比較されません。"
+    },
+    "contentDiffers": "内容は変更されています。",
+    "uncomparedColumns": "型が変更されたため比較されない列：{{columns}}",
+    "source": {
+      "newTable": "新しいテーブルのため、元のデータベースに比較対象はありません。",
+      "unreachable": "元のデータベースを開けなかったため、競合は表示されません。",
+      "schemaChanged": "元のデータベースでこのテーブルが変更されたため、競合は表示されません。",
+      "keyMasked": "このテーブルのキーはマスクされているため、元のデータベースで行を特定できません。"
+    },
+    "shownRows": "変更された {{total}} 行中 {{shown}} 行",
+    "loadMore": "さらに読み込む",
+    "return": {
+      "description": "このブランチを元のデータベースに反映するスクリプトを作成します。実行はされません。内容を確認し、マイグレーション、データの順に実行してください。",
+      "write": "スクリプトを作成",
+      "rewrite": "作成し直す",
+      "migration": "マイグレーション",
+      "data": "データ",
+      "copy": "コピー",
+      "saveMigration": "マイグレーションとして保存",
+      "saveData": "ファイルを保存",
+      "saved": "スクリプトを保存しました",
+      "noData": "反映する行はありません。",
+      "included": "追加：{{inserted}} · 変更：{{updated}} · 削除：{{deleted}}",
+      "alreadyApplied": "· 反映済み：{{count}}",
+      "sourceSchemaChanged": "ブランチの作成後に元のスキーマが変更されました。マイグレーションがまだ適用できるか確認してください。",
+      "unmarkedMasks": "マスクされた数値や日付は本物のように見えます。手作業で別の列にコピーした場合は、スクリプトから取り除いてください。",
+      "excluded": "対象外",
+      "typeChanged": "型の変更により未比較",
+      "moreRows": "ほか {{count}} 件",
+      "table": {
+        "noKey": "主キーなし",
+        "keyChanged": "キーが変更された",
+        "keyMasked": "キーがマスクされている",
+        "sourceSchemaChanged": "元のデータベースで変更された"
+      },
+      "row": {
+        "changedInSource": "元のデータベースでも変更",
+        "deletedInSource": "元のデータベースで削除済み",
+        "keyTaken": "キーは使用済み",
+        "maskedValue": "マスクされた値を含む",
+        "unwritable": "SQL で表せない値を含む",
+        "emptyKey": "キーが空"
+      }
+    },
+    "errors": {
+      "branch_busy": "ブランチは使用中です。タブを閉じるか、実行中のクエリの完了を待ってから再試行してください。",
+      "branch_cancelled": "作成はキャンセルされました。",
+      "branch_creation_running": "別のブランチを作成中です。完了するまでお待ちください。",
+      "branch_disk_full": "ブランチを作成するためのディスク容量が不足しています。",
+      "branch_key_missing": "このブランチのマスク用キーがシステムのキーチェーンにありません。ブランチを作り直してください。",
+      "branch_keyring": "マスク用キーをシステムのキーチェーンに保存できませんでした。",
+      "branch_limit_reached": "無料版で保持できるブランチは、全プロジェクトを通じて 1 つです。別のブランチを作成するには削除してください。",
+      "branch_mask_refused": "データベースの制約により置き換え後の値が拒否されました",
+      "branch_mask_required": "接続のマスク設定はここでは解除できません。接続の設定で変更してください。",
+      "branch_name_invalid": "1~80 文字の名前を指定してください。",
+      "branch_name_taken": "この接続には同じ名前のブランチがすでにあります。",
+      "branch_not_found": "このブランチは存在しません。",
+      "branch_other_databases": "この接続には他のデータベースがアタッチされています。デタッチしてから再試行してください。",
+      "branch_plan_blocked": "置き換えることも空にすることもできない列があります。処理方法を選択してください。",
+      "branch_plan_changed": "その間にスキーマが変更されました。列をもう一度確認してください。",
+      "branch_pro_required": "この操作には Pro ライセンスが必要です。",
+      "branch_return_masked": "スキーマの定義にマスクされた値が含まれているため、スクリプトは作成されませんでした。",
+      "branch_return_too_large": "変更された行が多すぎます。1 つのスクリプトに含められるのは 50,000 行までです。",
+      "branch_source_missing": "元のデータベースファイルが見つかりません。",
+      "branch_table_keyless": "キーがないため、このテーブルの行を一覧表示できません。",
+      "branch_table_missing": "このテーブルは存在しません。変更を更新してください。",
+      "branch_transaction_open": "この接続でトランザクションが開いています。コミットまたはロールバックしてから再試行してください。",
+      "branch_unreadable": "このブランチのファイルが破損しているか、新しいバージョンの QoreDB で作成されています。",
+      "branch_unsupported": "ブランチは SQLite と DuckDB のファイルで利用できます。",
+      "schema_capture_incomplete": "一部のテーブルを読み取れなかったため、比較は行われませんでした。"
+    }
   },
   "migrations": {
     "title": "マイグレーション",

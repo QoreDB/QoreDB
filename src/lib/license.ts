@@ -35,7 +35,8 @@ export type ProFeature =
   | 'index_suggestions'
   | 'schema_diff'
   | 'query_replay'
-  | 'column_masking';
+  | 'column_masking'
+  | 'branches';
 
 const TIER_LEVELS: Record<LicenseTier, number> = {
   core: 0,
@@ -65,6 +66,8 @@ const FEATURE_REQUIRED_TIER: Record<ProFeature, LicenseTier> = {
   schema_diff: 'pro',
   query_replay: 'pro',
   column_masking: 'pro',
+  // One branch at a time is free: this is about the others.
+  branches: 'pro',
 };
 
 export const PRO_FEATURES = (

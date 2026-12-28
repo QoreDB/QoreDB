@@ -1001,7 +1001,8 @@
         "index_suggestions": "Suggestions d'index",
         "schema_diff": "Diff de schéma",
         "query_replay": "Rejeu de requêtes",
-        "column_masking": "Masquage des colonnes"
+        "column_masking": "Masquage des colonnes",
+        "branches": "Branches locales illimitées"
       },
       "devOverrideTitle": "Override licence (dev)",
       "devOverrideDescription": "Changer le tier de licence pour le développement. Réinitialisé au redémarrage.",
@@ -1225,6 +1226,10 @@
         "ai_models": {
           "title": "Exécutable & modèles IA locaux",
           "description": "Binaire Qore AI Local et poids GGUF téléchargés (ai-local/), vérifiés par empreinte SHA-256."
+        },
+        "branches": {
+          "title": "Branches locales",
+          "description": "Copies de bases SQLite et DuckDB (branches/), conservées jusqu’à leur suppression. La purge supprime toutes les branches de tous les projets."
         }
       }
     }
@@ -2944,6 +2949,13 @@
           "bullet1": "Valeurs masquées, partielles ou en empreinte, avec détection automatique des colonnes sensibles",
           "bullet2": "Appliqué sur tous les chemins qui renvoient des lignes, MCP et CLI compris",
           "bullet3": "Un agent ne peut ni filtrer, ni trier, ni renommer une colonne masquée pour la relire"
+        },
+        "branches": {
+          "title": "Aller plus loin avec les branches",
+          "description": "Gardez autant de branches que nécessaire, choisissez ce qu’elles masquent et rapportez leurs changements dans la base d’origine.",
+          "bullet1": "Branches illimitées de bases SQLite et DuckDB",
+          "bullet2": "Règles de masquage colonne par colonne",
+          "bullet3": "Une migration et un script de données, sans conflit ni valeur masquée"
         }
       }
     },
@@ -2961,7 +2973,8 @@
       "virtual_relations_auto_suggest": "La suggestion automatique de relations virtuelles nécessite une licence Pro.",
       "federation": "La fédération inter-bases nécessite une licence Pro.",
       "query_replay": "Le rejeu de requêtes nécessite une licence Pro.",
-      "column_masking": "Le masquage des colonnes nécessite une licence Pro."
+      "column_masking": "Le masquage des colonnes nécessite une licence Pro.",
+      "branches": "Avoir plus d’une branche à la fois nécessite une licence Pro."
     }
   },
   "proDiscovery": {
@@ -3354,6 +3367,164 @@
     "connectFailed": "Connexion impossible pour comparer : {{detail}}",
     "incomplete": "Certaines tables n'ont pas pu être décrites ; le diff peut être incomplet.",
     "identical": "Les schémas sont identiques."
+  },
+  "branches": {
+    "menuItem": "Créer une branche…",
+    "orphans": "Branches sans connexion",
+    "createTitle": "Nouvelle branche de {{name}}",
+    "createDescription": "Une branche est une copie locale de la base, où vous pouvez tout modifier. L’originale est seulement lue.",
+    "dataDescription": "Les valeurs sensibles sont remplacées pendant la copie : elles ne sont jamais écrites dans la branche.",
+    "name": "Nom",
+    "duration": "Expiration",
+    "durationNever": "Jamais",
+    "durationDays_one": "Après {{count}} jour",
+    "durationDays_many": "Après {{count}} jours",
+    "durationDays_other": "Après {{count}} jours",
+    "durationHint": "Une branche expirée est seulement signalée. Elle n’est jamais supprimée sans vous.",
+    "next": "Suivant",
+    "create": "Créer la branche",
+    "retry": "Réessayer",
+    "creating": "Préparation de la copie…",
+    "copying": "Copie de {{table}} ({{done}} tables sur {{total}} terminées)",
+    "createdPartially": "{{name}} a été créée sans certains objets",
+    "analyzing": "Recherche des colonnes sensibles…",
+    "maskedColumns": "Colonnes sensibles",
+    "nothingDetected": "Aucun nom de colonne ne paraît sensible. Vérifiez les colonnes copiées telles quelles.",
+    "clearColumns": "Colonnes copiées telles quelles ({{count}})",
+    "filterColumns": "Filtrer les colonnes",
+    "linkedColumns": "liées par une clé étrangère, traitées ensemble",
+    "acknowledgeClear": "J’accepte que les vraies valeurs des colonnes détectées réglées sur « Telle quelle » soient écrites dans cette branche.",
+    "treatmentOf": "Traitement de {{column}}",
+    "treatment": {
+      "substitute": "Remplacer",
+      "null": "Vider",
+      "clear": "Telle quelle"
+    },
+    "reason": {
+      "detected": "Détectée par son nom",
+      "rule": "Votre choix",
+      "connection": "Masquée par la connexion"
+    },
+    "problem": {
+      "unsupported": "Ce type ne peut pas être remplacé et la colonne ne peut pas être vide. Copiez-la telle quelle ou renoncez à la branche.",
+      "computed": "Cette colonne est calculée à partir d’autres copiées telles quelles. Masquez plutôt celles-ci."
+    },
+    "createdOn": "Créée le {{date}}",
+    "expiresOn": "expire le {{date}}",
+    "expired": "Expirée",
+    "actionsOf": "Actions de {{name}}",
+    "showChanges": "Voir les changements",
+    "changesTitle": "Changements : {{name}}",
+    "reset": "Réinitialiser…",
+    "resetTitle": "Réinitialiser la branche",
+    "resetDescription": "{{name}} revient à son état de création. Toutes les modifications qui y ont été faites sont perdues.",
+    "resetDone": "{{name}} a été réinitialisée",
+    "resetFailed": "La branche n’a pas pu être réinitialisée",
+    "deleteTitle": "Supprimer la branche",
+    "deleteDescription": "{{name}} et toutes ses modifications sont supprimées. La base d’origine n’est pas touchée.",
+    "deleteDone": "{{name}} a été supprimée",
+    "deleteFailed": "La branche n’a pas pu être supprimée",
+    "changesSince": "Comparée à {{source}}, copiée le {{date}}",
+    "refresh": "Actualiser",
+    "comparing": "Comparaison…",
+    "sections": {
+      "rows": "Lignes",
+      "schema": "Structure",
+      "return": "Rapporter"
+    },
+    "noRowChange": "Aucune ligne modifiée dans cette branche.",
+    "noSchemaChange": "La structure n’a pas changé dans cette branche.",
+    "tables": "Tables",
+    "change": "Changement",
+    "kind": {
+      "inserted": "Ajoutée",
+      "updated": "Modifiée",
+      "deleted": "Supprimée"
+    },
+    "keyColumn": "Clé",
+    "maskedColumn": "Masquée dans cette branche",
+    "conflict": {
+      "changedInSource": "Aussi modifiée dans l’originale",
+      "deletedInSource": "Supprimée dans l’originale",
+      "keyTaken": "Clé déjà prise dans l’originale",
+      "alreadyApplied": "Déjà dans l’originale"
+    },
+    "tableRemoved": "Cette table n’existe plus dans la branche.",
+    "keyless": {
+      "noKey": "Sans clé primaire, les lignes de cette table ne peuvent pas être distinguées.",
+      "keyChanged": "La clé de cette table a changé dans la branche : ses lignes ne sont pas comparées.",
+      "virtual": "Cette table est gérée par une extension : ses lignes ne sont pas comparées."
+    },
+    "contentDiffers": "Son contenu a changé.",
+    "uncomparedColumns": "Non comparées, car leur type a changé : {{columns}}",
+    "source": {
+      "newTable": "Cette table est nouvelle : rien à comparer dans l’originale.",
+      "unreachable": "La base d’origine n’a pas pu être ouverte : les conflits ne sont pas affichés.",
+      "schemaChanged": "Cette table a changé dans la base d’origine : les conflits ne sont pas affichés.",
+      "keyMasked": "La clé de cette table est masquée : ses lignes ne peuvent pas être retrouvées dans l’originale."
+    },
+    "shownRows": "{{shown}} lignes modifiées sur {{total}}",
+    "loadMore": "Charger la suite",
+    "return": {
+      "description": "QoreDB écrit les scripts qui rapportent cette branche dans la base d’origine. Rien n’est exécuté : relisez-les, puis lancez la migration avant les données.",
+      "write": "Écrire les scripts",
+      "rewrite": "Réécrire",
+      "migration": "Migration",
+      "data": "Données",
+      "copy": "Copier",
+      "saveMigration": "Enregistrer comme migration",
+      "saveData": "Enregistrer le fichier",
+      "saved": "Script enregistré",
+      "noData": "Aucune ligne à rapporter.",
+      "included": "Ajoutées : {{inserted}} · Modifiées : {{updated}} · Supprimées : {{deleted}}",
+      "alreadyApplied": "· Déjà dans l’originale : {{count}}",
+      "sourceSchemaChanged": "La structure de l’originale a changé depuis la création de la branche. Vérifiez que la migration s’y applique toujours.",
+      "unmarkedMasks": "Les nombres et dates masqués ressemblent à des vrais. Si vous en avez recopié à la main dans une autre colonne, retirez-les du script.",
+      "excluded": "Laissé de côté",
+      "typeChanged": "Type modifié : non comparées",
+      "moreRows": "et {{count}} de plus",
+      "table": {
+        "noKey": "Pas de clé primaire",
+        "keyChanged": "Sa clé a changé",
+        "keyMasked": "Sa clé est masquée",
+        "sourceSchemaChanged": "Elle a changé dans l’originale"
+      },
+      "row": {
+        "changedInSource": "aussi modifiée dans l’originale",
+        "deletedInSource": "supprimée dans l’originale",
+        "keyTaken": "clé déjà prise dans l’originale",
+        "maskedValue": "contient une valeur masquée",
+        "unwritable": "contient une valeur que le SQL ne peut pas écrire",
+        "emptyKey": "sa clé est vide"
+      }
+    },
+    "errors": {
+      "branch_busy": "La branche est en cours d’utilisation. Fermez ses onglets ou attendez la fin de la requête, puis réessayez.",
+      "branch_cancelled": "La création a été annulée.",
+      "branch_creation_running": "Une autre branche est en cours de création. Attendez qu’elle soit terminée.",
+      "branch_disk_full": "L’espace disque est insuffisant pour la branche.",
+      "branch_key_missing": "La clé de masquage de cette branche n’est plus dans le trousseau du système. Recréez la branche.",
+      "branch_keyring": "La clé de masquage n’a pas pu être enregistrée dans le trousseau du système.",
+      "branch_limit_reached": "La version gratuite garde une branche à la fois, tous projets confondus. Supprimez-la pour en créer une autre.",
+      "branch_mask_refused": "Une contrainte de la base refuse les valeurs de remplacement",
+      "branch_mask_required": "Les règles de masquage de la connexion ne peuvent pas être levées ici. Modifiez-les dans la connexion.",
+      "branch_name_invalid": "Choisissez un nom de 1 à 80 caractères.",
+      "branch_name_taken": "Cette connexion a déjà une branche de ce nom.",
+      "branch_not_found": "Cette branche n’existe plus.",
+      "branch_other_databases": "D’autres bases sont attachées à cette connexion. Détachez-les, puis réessayez.",
+      "branch_plan_blocked": "Certaines colonnes ne peuvent être ni remplacées ni vidées. Choisissez leur traitement.",
+      "branch_plan_changed": "La structure a changé entre-temps. Vérifiez à nouveau les colonnes.",
+      "branch_pro_required": "Cette action nécessite une licence Pro.",
+      "branch_return_masked": "Une valeur masquée figure dans la définition de la structure. Les scripts n’ont pas été écrits.",
+      "branch_return_too_large": "Trop de lignes ont changé : un script peut en contenir 50 000.",
+      "branch_source_missing": "Le fichier de la base d’origine est introuvable.",
+      "branch_table_keyless": "Sans clé, les lignes de cette table ne peuvent pas être listées.",
+      "branch_table_missing": "Cette table n’existe plus. Actualisez les changements.",
+      "branch_transaction_open": "Une transaction est ouverte sur cette connexion. Validez-la ou annulez-la, puis réessayez.",
+      "branch_unreadable": "Les fichiers de cette branche sont abîmés ou viennent d’une version plus récente de QoreDB.",
+      "branch_unsupported": "Les branches sont disponibles pour les fichiers SQLite et DuckDB.",
+      "schema_capture_incomplete": "Certaines tables n’ont pas pu être lues. Rien n’a été comparé."
+    }
   },
   "migrations": {
     "title": "Migrations",

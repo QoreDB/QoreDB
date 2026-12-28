@@ -376,6 +376,22 @@ pub async fn delete(
         .map_err(|error| ServiceError::Message(error.to_string()))?
 }
 
+/// Deletes every branch, whatever its workspace, even unreadable ones.
+pub async fn delete_all(
+    store: &Arc<BranchStore>,
+    sessions: &SessionManager,
+) -> Result<(), ServiceError> {
+    for id in store.ids()? {
+        let _guard = store.enter(&id).await;
+        close_sessions(sessions, &id).await?;
+        let store = Arc::clone(store);
+        tokio::task::spawn_blocking(move || store.delete(&id))
+            .await
+            .map_err(|error| ServiceError::Message(error.to_string()))??;
+    }
+    Ok(())
+}
+
 async fn close_sessions(sessions: &SessionManager, id: &str) -> Result<(), ServiceError> {
     for session in sessions.sessions_of_connection(&connection_id(id)).await {
         sessions.disconnect(session).await?;

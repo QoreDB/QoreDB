@@ -9,6 +9,7 @@ import {
   ExternalLink,
   EyeOff,
   FileSpreadsheet,
+  GitBranch,
   GitCompare,
   History,
   Layers,
@@ -55,6 +56,7 @@ const PRO_FEATURES: FeatureEntry[] = [
   { id: 'er_diagram', icon: Network },
   { id: 'query_replay', icon: Repeat2 },
   { id: 'column_masking', icon: EyeOff },
+  { id: 'branches', icon: GitBranch },
 ];
 
 interface ProDiscoveryPanelProps {

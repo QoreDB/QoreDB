@@ -961,7 +961,8 @@
         "index_suggestions": "索引建议",
         "schema_diff": "架构差异",
         "query_replay": "查询重放",
-        "column_masking": "列脱敏"
+        "column_masking": "列脱敏",
+        "branches": "无限本地分支"
       },
       "devOverrideTitle": "开发许可证覆盖",
       "devOverrideDescription": "覆盖许可证等级以进行开发测试。应用重启后重置。",
@@ -1185,6 +1186,10 @@
         "ai_models": {
           "title": "本地 AI 运行时与模型",
           "description": "已下载并经 SHA-256 校验的 Qore AI Local 运行时与 GGUF 模型权重 (ai-local/)。"
+        },
+        "branches": {
+          "title": "本地分支",
+          "description": "SQLite 和 DuckDB 数据库的副本（branches/），保留到您删除为止。清除会删除所有项目的所有分支。"
         }
       }
     }
@@ -2891,6 +2896,13 @@
           "bullet1": "隐藏、部分或哈希模式，并自动检测敏感列名",
           "bullet2": "作用于所有返回行的路径，包括 MCP 和 CLI",
           "bullet3": "代理无法通过过滤、排序或别名读回脱敏列"
+        },
+        "branches": {
+          "title": "充分利用分支",
+          "description": "保留任意数量的分支，选择要屏蔽的内容，并将更改带回原数据库。",
+          "bullet1": "SQLite 和 DuckDB 数据库的无限分支",
+          "bullet2": "逐列屏蔽规则",
+          "bullet3": "不含冲突或屏蔽值的迁移和数据脚本"
         }
       }
     },
@@ -2908,7 +2920,8 @@
       "virtual_relations_auto_suggest": "自动建议虚拟关系需要 Pro 许可证。",
       "federation": "跨数据库联合查询需要 Pro 许可证。",
       "query_replay": "查询重放需要 Pro 许可证。",
-      "column_masking": "列脱敏需要 Pro 许可证。"
+      "column_masking": "列脱敏需要 Pro 许可证。",
+      "branches": "同时拥有多个分支需要 Pro 许可证。"
     }
   },
   "proDiscovery": {
@@ -3300,6 +3313,162 @@
     "connectFailed": "无法连接以进行对比：{{detail}}",
     "incomplete": "部分表无法描述，差异可能不完整。",
     "identical": "架构完全相同。"
+  },
+  "branches": {
+    "menuItem": "创建分支…",
+    "orphans": "无对应连接的分支",
+    "createTitle": "{{name}} 的新分支",
+    "createDescription": "分支是数据库的本地副本，可以随意修改。原数据库只会被读取。",
+    "dataDescription": "敏感值在复制过程中被替换，绝不会写入分支。",
+    "name": "名称",
+    "duration": "到期",
+    "durationNever": "永不",
+    "durationDays_other": "{{count}} 天后",
+    "durationHint": "过期的分支仅会被标记，绝不会自动删除。",
+    "next": "下一步",
+    "create": "创建分支",
+    "retry": "重试",
+    "creating": "正在准备复制…",
+    "copying": "正在复制 {{table}}（已完成 {{done}}/{{total}} 个表）",
+    "createdPartially": "{{name}} 已创建，但缺少部分对象",
+    "analyzing": "正在查找敏感列…",
+    "maskedColumns": "敏感列",
+    "nothingDetected": "没有看起来敏感的列名。请检查将原样复制的列。",
+    "clearColumns": "原样复制的列（{{count}}）",
+    "filterColumns": "筛选列",
+    "linkedColumns": "由外键关联，一并处理",
+    "acknowledgeClear": "我同意将设为“原样”的已检测列的真实值写入此分支。",
+    "treatmentOf": "{{column}} 的处理方式",
+    "treatment": {
+      "substitute": "替换",
+      "null": "清空",
+      "clear": "原样"
+    },
+    "reason": {
+      "detected": "根据名称检测",
+      "rule": "您的选择",
+      "connection": "由连接设置屏蔽"
+    },
+    "problem": {
+      "unsupported": "此类型无法替换，且该列不能为空。请原样复制，或放弃创建分支。",
+      "computed": "此列由原样复制的列计算得出。请改为屏蔽那些列。"
+    },
+    "createdOn": "创建于 {{date}}",
+    "expiresOn": "到期于 {{date}}",
+    "expired": "已过期",
+    "actionsOf": "{{name}} 的操作",
+    "showChanges": "查看更改",
+    "changesTitle": "更改：{{name}}",
+    "reset": "重置…",
+    "resetTitle": "重置分支",
+    "resetDescription": "{{name}} 将恢复到创建时的状态，其中的所有更改都会丢失。",
+    "resetDone": "已重置 {{name}}",
+    "resetFailed": "无法重置分支",
+    "deleteTitle": "删除分支",
+    "deleteDescription": "将删除 {{name}} 及其中的所有更改。原数据库不受影响。",
+    "deleteDone": "已删除 {{name}}",
+    "deleteFailed": "无法删除分支",
+    "changesSince": "与 {{date}} 复制的 {{source}} 相比",
+    "refresh": "刷新",
+    "comparing": "正在比较…",
+    "sections": {
+      "rows": "行",
+      "schema": "架构",
+      "return": "带回"
+    },
+    "noRowChange": "此分支中没有行被更改。",
+    "noSchemaChange": "此分支中的架构没有更改。",
+    "tables": "表",
+    "change": "更改",
+    "kind": {
+      "inserted": "新增",
+      "updated": "修改",
+      "deleted": "删除"
+    },
+    "keyColumn": "键",
+    "maskedColumn": "在此分支中已屏蔽",
+    "conflict": {
+      "changedInSource": "原数据库中也已更改",
+      "deletedInSource": "已从原数据库删除",
+      "keyTaken": "该键在原数据库中已被使用",
+      "alreadyApplied": "原数据库中已存在"
+    },
+    "tableRemoved": "此表在分支中已不存在。",
+    "keyless": {
+      "noKey": "没有主键，无法区分此表中的行。",
+      "keyChanged": "此表的键在分支中已更改：不比较其中的行。",
+      "virtual": "此表由扩展管理：不比较其中的行。"
+    },
+    "contentDiffers": "其内容已更改。",
+    "uncomparedColumns": "因类型更改而未比较的列：{{columns}}",
+    "source": {
+      "newTable": "这是新表：原数据库中没有可比较的内容。",
+      "unreachable": "无法打开原数据库：不显示冲突。",
+      "schemaChanged": "此表在原数据库中已更改：不显示冲突。",
+      "keyMasked": "此表的键已屏蔽：无法在原数据库中找到对应的行。"
+    },
+    "shownRows": "已显示 {{shown}}/{{total}} 个更改的行",
+    "loadMore": "加载更多",
+    "return": {
+      "description": "QoreDB 会编写将此分支带回原数据库的脚本。不会执行任何操作：请先检查，然后先运行迁移，再运行数据脚本。",
+      "write": "编写脚本",
+      "rewrite": "重新编写",
+      "migration": "迁移",
+      "data": "数据",
+      "copy": "复制",
+      "saveMigration": "保存为迁移",
+      "saveData": "保存文件",
+      "saved": "脚本已保存",
+      "noData": "没有需要带回的行。",
+      "included": "新增：{{inserted}} · 修改：{{updated}} · 删除：{{deleted}}",
+      "alreadyApplied": "· 原数据库中已存在：{{count}}",
+      "sourceSchemaChanged": "自创建分支以来，原数据库的架构已更改。请确认迁移仍然适用。",
+      "unmarkedMasks": "被屏蔽的数字和日期看起来像真实值。如果您曾手动将其复制到其他列，请从脚本中删除。",
+      "excluded": "未包含",
+      "typeChanged": "类型已更改：未比较",
+      "moreRows": "以及另外 {{count}} 项",
+      "table": {
+        "noKey": "没有主键",
+        "keyChanged": "键已更改",
+        "keyMasked": "键已屏蔽",
+        "sourceSchemaChanged": "原数据库中已更改"
+      },
+      "row": {
+        "changedInSource": "原数据库中也已更改",
+        "deletedInSource": "已从原数据库删除",
+        "keyTaken": "该键已被使用",
+        "maskedValue": "包含被屏蔽的值",
+        "unwritable": "包含 SQL 无法表示的值",
+        "emptyKey": "键为空"
+      }
+    },
+    "errors": {
+      "branch_busy": "分支正在使用中。请关闭其标签页或等待查询完成后重试。",
+      "branch_cancelled": "创建已取消。",
+      "branch_creation_running": "正在创建另一个分支。请等待其完成。",
+      "branch_disk_full": "磁盘空间不足，无法创建分支。",
+      "branch_key_missing": "系统钥匙串中已没有此分支的屏蔽密钥。请重新创建分支。",
+      "branch_keyring": "无法将屏蔽密钥保存到系统钥匙串。",
+      "branch_limit_reached": "免费版在所有项目中同时只保留一个分支。请先删除它再创建新的。",
+      "branch_mask_refused": "数据库约束拒绝了替换值",
+      "branch_mask_required": "无法在此处取消连接的屏蔽规则。请在连接中修改。",
+      "branch_name_invalid": "请选择 1 到 80 个字符的名称。",
+      "branch_name_taken": "此连接已有同名分支。",
+      "branch_not_found": "此分支已不存在。",
+      "branch_other_databases": "此连接附加了其他数据库。请分离后重试。",
+      "branch_plan_blocked": "某些列既不能替换也不能清空。请选择处理方式。",
+      "branch_plan_changed": "架构在此期间已更改。请重新检查各列。",
+      "branch_pro_required": "此操作需要 Pro 许可证。",
+      "branch_return_masked": "架构定义中出现被屏蔽的值。未编写脚本。",
+      "branch_return_too_large": "更改的行过多：一个脚本最多包含 50,000 行。",
+      "branch_source_missing": "找不到原数据库文件。",
+      "branch_table_keyless": "没有键，无法列出此表的行。",
+      "branch_table_missing": "此表已不存在。请刷新更改。",
+      "branch_transaction_open": "此连接上有未结束的事务。请提交或回滚后重试。",
+      "branch_unreadable": "此分支的文件已损坏，或来自较新版本的 QoreDB。",
+      "branch_unsupported": "分支适用于 SQLite 和 DuckDB 文件。",
+      "schema_capture_incomplete": "部分表无法读取。未进行任何比较。"
+    }
   },
   "migrations": {
     "title": "迁移",

@@ -30,6 +30,11 @@ const GAP_LABELS: Record<SchemaGapKind, string> = {
   unavailable: '',
 };
 
+/** `database.schema.table`, whose schema is empty where the engine has none. */
+function tableName(key: string): string {
+  return key.replace('..', '.');
+}
+
 function changeTone(kind: ChangeKind): string {
   if (kind === 'added') return 'text-emerald-600 dark:text-emerald-400';
   if (kind === 'removed') return 'text-red-600 dark:text-red-400';
@@ -109,7 +114,7 @@ function UncomparedList({ delta }: { delta: SchemaDelta }) {
       <ul className="mt-1 max-h-40 overflow-y-auto font-mono">
         {delta.uncompared.map(table => (
           <li key={table.key} className="truncate">
-            {table.key}:{' '}
+            {tableName(table.key)}:{' '}
             {table.gaps.map(gap => `${GAP_LABELS[gap.kind]} ${gap.name}`.trim()).join(', ')}
           </li>
         ))}
@@ -142,7 +147,7 @@ function TableChangeRow({
         >
           {statusLabel}
         </span>
-        <span className="font-mono text-xs truncate">{change.key}</span>
+        <span className="font-mono text-xs truncate">{tableName(change.key)}</span>
       </div>
       {change.status === 'modified' && (
         <div className="px-3 py-2 flex flex-col gap-1 text-xs font-mono">

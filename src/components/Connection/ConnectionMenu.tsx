@@ -3,6 +3,7 @@
 import {
   BookOpen,
   Copy,
+  GitBranch,
   Loader2,
   LogOut,
   MoreVertical,
@@ -29,7 +30,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import type { SavedConnection } from '../../lib/tauri';
+import { openCreateBranchDialog } from '../../lib/stores/modalStore';
+import { type SavedConnection, supportsBranches } from '../../lib/tauri';
 import { useConnectionActions } from './useConnectionActions';
 
 interface ConnectionMenuProps {
@@ -145,6 +147,12 @@ export function ConnectionMenu({
             {t('connection.menu.duplicate')}
           </DropdownMenuItem>
 
+          {supportsBranches(connection) && (
+            <DropdownMenuItem onSelect={() => openCreateBranchDialog(connection)}>
+              <GitBranch size={14} />
+              {t('branches.menuItem')}
+            </DropdownMenuItem>
+          )}
           {onToggleFavorite && (
             <DropdownMenuItem onSelect={onToggleFavorite}>
               <Star size={14} className={isFavorite ? 'fill-current text-yellow-500' : ''} />

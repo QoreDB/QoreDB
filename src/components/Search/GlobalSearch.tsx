@@ -7,6 +7,7 @@ import { QoreAiMonoMark } from '@/components/Brand/QoreAiMark';
 import { ModalShell } from '@/components/ui/modal-shell';
 import { useSavedConnections } from '@/hooks/useSavedConnections';
 import { cn } from '@/lib/utils';
+import { useSessionContext } from '@/providers/SessionProvider';
 import { useWorkspace } from '@/providers/WorkspaceProvider';
 import { getFavorites, type HistoryEntry, searchHistory } from '../../lib/query/history';
 import {
@@ -64,7 +65,12 @@ export function GlobalSearch({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const { connections } = useSavedConnections(0, isOpen);
+  const { connections: savedConnections } = useSavedConnections(0, isOpen);
+  const { branches } = useSessionContext();
+  const connections = useMemo(
+    () => [...savedConnections, ...branches.map(branch => branch.connection)],
+    [savedConnections, branches]
+  );
   const [libraryItems, setLibraryItems] = useState<QueryLibraryItem[]>([]);
   const [libraryFolders, setLibraryFolders] = useState<QueryFolder[]>([]);
   const [tipIndex, setTipIndex] = useState(0);

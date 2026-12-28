@@ -221,8 +221,20 @@ async fn two_branches_of_a_database_live_apart() {
         assert_eq!(changes.tables.len(), 2);
         assert_eq!(changes.tables[1].keyless, Some(KeylessReason::NoKey));
         assert_eq!(changes.tables[1].content_differs, Some(true));
+        bench
+            .change(
+                &second,
+                "CREATE TABLE empty (id INTEGER PRIMARY KEY); CREATE TABLE filled (id INTEGER PRIMARY KEY); INSERT INTO filled VALUES (1)",
+            )
+            .await;
         let changes = bench.changes(&second).await;
-        assert_eq!((changes.total.updated, changes.total.total()), (1, 1));
+        assert_eq!((changes.total.updated, changes.total.inserted), (1, 1));
+        let listed: Vec<_> = changes
+            .tables
+            .iter()
+            .map(|t| t.table.name.as_str())
+            .collect();
+        assert_eq!(listed, ["customers", "filled"]);
 
         reset(&bench.store, &bench.sessions, &first.id, WORKSPACE)
             .await
@@ -233,7 +245,7 @@ async fn two_branches_of_a_database_live_apart() {
             .unwrap();
         assert_eq!(bench.entries(), [second.id.clone()]);
         assert!(!bench.has_key(&first.id) && bench.has_key(&second.id));
-        assert_eq!(bench.changes(&second).await.total.total(), 1);
+        assert_eq!(bench.changes(&second).await.total.total(), 2);
     }
 }
 

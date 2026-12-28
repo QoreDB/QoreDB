@@ -153,7 +153,13 @@ export async function duplicateSavedConnection(
   return invoke('duplicate_saved_connection', { projectId, connectionId });
 }
 
-export type LocalDataCategory = 'time_travel' | 'replay' | 'snapshots' | 'audit_logs' | 'ai_models';
+export type LocalDataCategory =
+  | 'time_travel'
+  | 'replay'
+  | 'snapshots'
+  | 'audit_logs'
+  | 'ai_models'
+  | 'branches';
 
 export interface LocalDataCategoryUsage {
   category: LocalDataCategory;

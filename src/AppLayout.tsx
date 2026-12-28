@@ -44,6 +44,11 @@ const SchemaDiffViewer = lazy(() =>
     default: m.SchemaDiffViewer,
   }))
 );
+const BranchChangesView = lazy(() =>
+  import('./components/Branches/BranchChangesView').then(m => ({
+    default: m.BranchChangesView,
+  }))
+);
 const TimeTravelViewer = lazy(() =>
   import('./components/TimeTravel/TimeTravelViewer').then(m => ({
     default: m.TimeTravelViewer,
@@ -92,11 +97,13 @@ import { TabBar } from './components/Tabs/TabBar';
 import { FeatureTour } from './components/Tour/FeatureTour';
 import { ErrorBoundary } from './components/ui/error-boundary';
 import { SkipLink } from './components/ui/skip-link';
+import { useBranchActions } from './hooks/useBranchActions';
 import type { useRecovery } from './hooks/useRecovery';
 import { useResizableSidebar } from './hooks/useResizableSidebar';
 import { useTheme } from './hooks/useTheme';
 import { useTourManager } from './hooks/useTourManager';
 import { useWebviewGuards } from './hooks/useWebviewGuards';
+import { describeBranchError } from './lib/branches';
 import { Driver, getDriverMetadata } from './lib/connection/drivers';
 import { buildQualifiedTableName } from './lib/ddl';
 import { getDocsUrl, getDriverDocsPath, getSiteUrl } from './lib/externalLinks';
@@ -106,6 +113,7 @@ import type { HistoryEntry } from './lib/query/history';
 import type { QueryLibraryItem } from './lib/query/queryLibrary';
 import {
   handleEditConnection,
+  openCreateBranchDialog,
   openSettingsSection,
   setConnectionModalOpen,
   setFulltextSearchOpen,
@@ -149,6 +157,7 @@ import {
   type SavedConnection,
   type SearchFilter,
   type Sequence,
+  supportsBranches,
   type Trigger,
 } from './lib/tauri';
 import { getRoutineTemplate } from './lib/templates/routineTemplates';
@@ -203,6 +212,7 @@ export function AppLayout() {
     connectionHealth,
     hasConnections,
     savedConnections,
+    branches,
     schemaRefreshTrigger,
     recovery,
     handleConnected,
@@ -215,6 +225,8 @@ export function AppLayout() {
     scheduleRecoverySave,
   } = useSessionContext();
 
+  const { showChanges: showBranchChanges } = useBranchActions();
+  const activeBranch = branches.find(branch => branch.connection.id === activeConnection?.id);
   const { projectId } = useWorkspace();
   const [sandboxActive, setSandboxActive] = useState(false);
 
@@ -732,6 +744,10 @@ export function AppLayout() {
         : []),
       { id: 'cmd_open_snapshots', label: t('snapshots.openManager') },
       { id: 'cmd_open_migrations', label: t('migrations.openManager') },
+      ...(activeConnection && supportsBranches(activeConnection)
+        ? [{ id: 'cmd_new_branch', label: t('branches.menuItem') }]
+        : []),
+      ...(activeBranch ? [{ id: 'cmd_branch_changes', label: t('branches.showChanges') }] : []),
       ...(sessionId ? [{ id: 'cmd_open_replay', label: t('replay.openLab') }] : []),
       {
         id: 'cmd_open_settings',
@@ -768,7 +784,17 @@ export function AppLayout() {
         return { id: cmd.id, label: `${pluginName}: ${cmd.label}` };
       }),
     ],
-    [activeTabId, activeTab?.type, sessionId, driver, t, contributions.commands, plugins]
+    [
+      activeTabId,
+      activeTab?.type,
+      sessionId,
+      driver,
+      t,
+      contributions.commands,
+      plugins,
+      activeConnection,
+      activeBranch,
+    ]
   );
 
   const handleRunPluginCommand = useCallback(
@@ -819,6 +845,12 @@ export function AppLayout() {
             return;
           case 'cmd_open_migrations':
             openTab(createMigrationsTab(activeTab?.namespace));
+            return;
+          case 'cmd_new_branch':
+            if (activeConnection) openCreateBranchDialog(activeConnection);
+            return;
+          case 'cmd_branch_changes':
+            if (activeBranch) void showBranchChanges(activeBranch);
             return;
           case 'cmd_open_replay':
             if (sessionId) openTab(createReplayTab());
@@ -879,7 +911,10 @@ export function AppLayout() {
             });
             refreshSidebar();
           } else {
-            notify.error(t('sidebar.connectionToFailed', { name: conn.name }), r.error);
+            notify.error(
+              t('sidebar.connectionToFailed', { name: conn.name }),
+              r.error && describeBranchError(t, r.error)
+            );
           }
         } catch {
           notify.error(t('sidebar.connectError'));
@@ -947,6 +982,9 @@ export function AppLayout() {
       projectId,
       handleRunPluginCommand,
       driver,
+      activeConnection,
+      activeBranch,
+      showBranchChanges,
     ]
   );
 
@@ -1069,7 +1107,8 @@ export function AppLayout() {
                         const conn =
                           activeConnection?.id === id
                             ? activeConnection
-                            : savedConnections.find(c => c.id === id);
+                            : (savedConnections.find(c => c.id === id) ??
+                              branches.find(b => b.connection.id === id)?.connection);
                         return conn
                           ? { name: conn.name, environment: conn.environment }
                           : undefined;
@@ -1383,6 +1422,10 @@ function AppContent({
         <PluginOutputView key={activeTab.id} />
       </div>
     );
+  }
+
+  if (activeTab?.type === 'branch-changes' && activeTab.branchId) {
+    return <BranchChangesView key={activeTab.branchId} branchId={activeTab.branchId} />;
   }
 
   if (activeTab?.type === 'migrations') {

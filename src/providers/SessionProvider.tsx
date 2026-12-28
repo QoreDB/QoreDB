@@ -14,8 +14,10 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { DatabaseBrowserTab } from '@/components/Browser/DatabaseBrowser';
 import type { TableBrowserTab } from '@/components/Browser/TableBrowser';
+import { useBranches } from '@/hooks/useBranches';
 import { useRecovery } from '@/hooks/useRecovery';
 import { useSavedConnections } from '@/hooks/useSavedConnections';
+import { describeBranchError } from '@/lib/branches';
 import { Driver } from '@/lib/connection/drivers';
 import {
   type CrashRecoverySnapshot,
@@ -32,13 +34,14 @@ import {
 import { setUpdateAvailable } from '@/lib/stores/updateStore';
 import type { OpenTab } from '@/lib/tabs';
 import {
+  type Branch,
   type ConnectionHealth,
   type ConnectionHealthEvent,
   connectSavedConnection,
   type DriverCapabilities,
   disconnect,
+  findConnection,
   getDriverInfo,
-  listSavedConnections,
   type SavedConnection,
 } from '@/lib/tauri';
 import { isWeb, listen, type UnlistenFn } from '@/lib/transport';
@@ -104,6 +107,7 @@ export interface SessionContextValue {
   connectionHealth: ConnectionHealth;
   hasConnections: boolean;
   savedConnections: SavedConnection[];
+  branches: Branch[];
   sidebarRefreshTrigger: number;
   schemaRefreshTrigger: number;
   recovery: ReturnType<typeof useRecovery>;
@@ -164,6 +168,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const recovery = useRecovery();
 
   const { connections: savedConnections } = useSavedConnections(sidebarRefreshTrigger);
+  const branches = useBranches();
   const hasConnections = savedConnections.length > 0;
 
   useEffect(() => {
@@ -286,7 +291,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       tabs: tabs.flatMap(tab => {
         // schema-diff tabs hold two connection ids that aren't persisted here, so
         // they can't be meaningfully restored — treat them as transient like plugin-output.
-        if (tab.type === 'plugin-output' || tab.type === 'schema-diff') return [];
+        // A branch-changes tab reopens from its branch.
+        if (
+          tab.type === 'plugin-output' ||
+          tab.type === 'schema-diff' ||
+          tab.type === 'branch-changes'
+        ) {
+          return [];
+        }
         return [
           {
             id: tab.id,
@@ -443,16 +455,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return true;
       }
       try {
-        const cached = savedConnections.find(c => c.id === connectionId);
         const connection =
-          cached ?? (await listSavedConnections(projectId)).find(c => c.id === connectionId);
+          savedConnections.find(c => c.id === connectionId) ??
+          (await findConnection(projectId, connectionId));
         if (!connection) {
           notify.error(t('sidebar.connectError'));
           return false;
         }
         const result = await connectSavedConnection(projectId, connection.id);
         if (!result.success || !result.session_id) {
-          notify.error(t('sidebar.connectionToFailed', { name: connection.name }), result.error);
+          notify.error(
+            t('sidebar.connectionToFailed', { name: connection.name }),
+            result.error && describeBranchError(t, result.error)
+          );
           return false;
         }
         const previousSessionId = sessionId;
@@ -575,6 +590,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       connectionHealth,
       hasConnections,
       savedConnections,
+      branches,
       sidebarRefreshTrigger,
       schemaRefreshTrigger,
       recovery,
@@ -595,6 +611,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       connectionHealth,
       hasConnections,
       savedConnections,
+      branches,
       sidebarRefreshTrigger,
       schemaRefreshTrigger,
       recovery,

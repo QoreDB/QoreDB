@@ -1001,7 +1001,8 @@
         "index_suggestions": "Index Suggestions",
         "schema_diff": "Schema Diff",
         "query_replay": "Query Replay Lab",
-        "column_masking": "Column masking"
+        "column_masking": "Column masking",
+        "branches": "Unlimited local branches"
       },
       "devOverrideTitle": "Dev License Override",
       "devOverrideDescription": "Override license tier for development testing. Resets on app restart.",
@@ -1225,6 +1226,10 @@
         "ai_models": {
           "title": "Local AI Runtime & Models",
           "description": "Downloaded Qore AI Local runtime binaries and GGUF weights (ai-local/) verified by SHA-256."
+        },
+        "branches": {
+          "title": "Local branches",
+          "description": "Copies of SQLite and DuckDB databases (branches/), kept until you delete them. Purging deletes every branch of every project."
         }
       }
     }
@@ -2943,6 +2948,13 @@
           "bullet1": "Hidden, partial or hashed values, with automatic detection of sensitive column names",
           "bullet2": "Applied on every path that returns rows, including MCP and the CLI",
           "bullet3": "Agents cannot filter, sort or alias a masked column to read it back"
+        },
+        "branches": {
+          "title": "Go further with branches",
+          "description": "Keep as many branches as you need, choose what they mask, and bring their changes back to the original database.",
+          "bullet1": "Unlimited branches of SQLite and DuckDB databases",
+          "bullet2": "Masking rules column by column",
+          "bullet3": "A migration and a data script, without conflicts or masked values"
         }
       }
     },
@@ -2960,7 +2972,8 @@
       "virtual_relations_auto_suggest": "Auto-suggest virtual relations requires a Pro license.",
       "federation": "Cross-database federation requires a Pro license.",
       "query_replay": "Query Replay Lab requires a Pro license.",
-      "column_masking": "Column masking requires a Pro license."
+      "column_masking": "Column masking requires a Pro license.",
+      "branches": "More than one branch at a time requires a Pro license."
     }
   },
   "proDiscovery": {
@@ -3353,6 +3366,163 @@
     "connectFailed": "Could not connect to compare: {{detail}}",
     "incomplete": "Some tables could not be described; the diff may be incomplete.",
     "identical": "Schemas are identical."
+  },
+  "branches": {
+    "menuItem": "Create a branch…",
+    "orphans": "Branches without a connection",
+    "createTitle": "New branch of {{name}}",
+    "createDescription": "A branch is a local copy of the database in which you can change anything. The original is only read.",
+    "dataDescription": "Sensitive values are replaced while copying: they are never written to the branch.",
+    "name": "Name",
+    "duration": "Expires",
+    "durationNever": "Never",
+    "durationDays_one": "After {{count}} day",
+    "durationDays_other": "After {{count}} days",
+    "durationHint": "An expired branch is only marked as such. It is never deleted without you.",
+    "next": "Next",
+    "create": "Create the branch",
+    "retry": "Retry",
+    "creating": "Preparing the copy…",
+    "copying": "Copying {{table}} ({{done}} of {{total}} tables done)",
+    "createdPartially": "{{name}} was created without some objects",
+    "analyzing": "Looking for sensitive columns…",
+    "maskedColumns": "Sensitive columns",
+    "nothingDetected": "No column name looks sensitive. Check the columns copied as they are.",
+    "clearColumns": "Columns copied as they are ({{count}})",
+    "filterColumns": "Filter columns",
+    "linkedColumns": "linked by a foreign key, treated together",
+    "acknowledgeClear": "I agree that the real values of the detected columns set to “As it is” are written to this branch.",
+    "treatmentOf": "What to do with {{column}}",
+    "treatment": {
+      "substitute": "Replace",
+      "null": "Empty",
+      "clear": "As it is"
+    },
+    "reason": {
+      "detected": "Detected from its name",
+      "rule": "Your choice",
+      "connection": "Masked by the connection"
+    },
+    "problem": {
+      "unsupported": "This type cannot be replaced and the column cannot be empty. Copy it as it is, or do not create the branch.",
+      "computed": "This column is computed from others copied as they are. Mask those instead."
+    },
+    "createdOn": "Created {{date}}",
+    "expiresOn": "expires {{date}}",
+    "expired": "Expired",
+    "actionsOf": "Actions for {{name}}",
+    "showChanges": "Show changes",
+    "changesTitle": "Changes: {{name}}",
+    "reset": "Reset…",
+    "resetTitle": "Reset the branch",
+    "resetDescription": "{{name}} goes back to its state at creation. Every change made in it is lost.",
+    "resetDone": "{{name}} was reset",
+    "resetFailed": "The branch could not be reset",
+    "deleteTitle": "Delete the branch",
+    "deleteDescription": "{{name}} and every change made in it are deleted. The original database is not touched.",
+    "deleteDone": "{{name}} was deleted",
+    "deleteFailed": "The branch could not be deleted",
+    "changesSince": "Compared with {{source}} as it was copied on {{date}}",
+    "refresh": "Refresh",
+    "comparing": "Comparing…",
+    "sections": {
+      "rows": "Rows",
+      "schema": "Schema",
+      "return": "Bring back"
+    },
+    "noRowChange": "No row changed in this branch.",
+    "noSchemaChange": "The schema did not change in this branch.",
+    "tables": "Tables",
+    "change": "Change",
+    "kind": {
+      "inserted": "Added",
+      "updated": "Modified",
+      "deleted": "Deleted"
+    },
+    "keyColumn": "Key",
+    "maskedColumn": "Masked in this branch",
+    "conflict": {
+      "changedInSource": "Also changed in the original",
+      "deletedInSource": "Deleted in the original",
+      "keyTaken": "Key already used in the original",
+      "alreadyApplied": "Already in the original"
+    },
+    "tableRemoved": "This table no longer exists in the branch.",
+    "keyless": {
+      "noKey": "Without a primary key, the rows of this table cannot be told apart.",
+      "keyChanged": "The key of this table changed in the branch: its rows are not compared.",
+      "virtual": "This table is managed by an extension: its rows are not compared."
+    },
+    "contentDiffers": "Its content changed.",
+    "uncomparedColumns": "Not compared, because their type changed: {{columns}}",
+    "source": {
+      "newTable": "This table is new: the original has nothing to compare.",
+      "unreachable": "The original database could not be opened: conflicts are not shown.",
+      "schemaChanged": "This table changed in the original database: conflicts are not shown.",
+      "keyMasked": "The key of this table is masked: its rows cannot be found in the original."
+    },
+    "shownRows": "{{shown}} of {{total}} changed rows",
+    "loadMore": "Load more",
+    "return": {
+      "description": "QoreDB writes the scripts that bring this branch back to the original database. Nothing is run: read them, then run the migration before the data.",
+      "write": "Write the scripts",
+      "rewrite": "Write again",
+      "migration": "Migration",
+      "data": "Data",
+      "copy": "Copy",
+      "saveMigration": "Save as migration",
+      "saveData": "Save the file",
+      "saved": "Script saved",
+      "noData": "No row to bring back.",
+      "included": "Added: {{inserted}} · Modified: {{updated}} · Deleted: {{deleted}}",
+      "alreadyApplied": "· Already in the original: {{count}}",
+      "sourceSchemaChanged": "The schema of the original changed since the branch was created. Check that the migration still applies to it.",
+      "unmarkedMasks": "Masked numbers and dates look like real ones. If you copied some by hand to another column, remove them from the script.",
+      "excluded": "Left out",
+      "typeChanged": "Type changed: not compared",
+      "moreRows": "and {{count}} more",
+      "table": {
+        "noKey": "No primary key",
+        "keyChanged": "Its key changed",
+        "keyMasked": "Its key is masked",
+        "sourceSchemaChanged": "It changed in the original"
+      },
+      "row": {
+        "changedInSource": "also changed in the original",
+        "deletedInSource": "deleted in the original",
+        "keyTaken": "key already used in the original",
+        "maskedValue": "contains a masked value",
+        "unwritable": "contains a value that SQL cannot express",
+        "emptyKey": "its key is empty"
+      }
+    },
+    "errors": {
+      "branch_busy": "The branch is in use. Close its tabs or wait for the running query, then try again.",
+      "branch_cancelled": "The creation was cancelled.",
+      "branch_creation_running": "Another branch is being created. Wait for it to finish.",
+      "branch_disk_full": "There is not enough disk space for the branch.",
+      "branch_key_missing": "The masking key of this branch is no longer in the system keychain. Recreate the branch.",
+      "branch_keyring": "The masking key could not be saved in the system keychain.",
+      "branch_limit_reached": "The free version keeps one branch at a time, across all your projects. Delete it to create another.",
+      "branch_mask_refused": "A constraint of the database refuses the replacement values",
+      "branch_mask_required": "The masking rules of the connection cannot be lifted here. Change them in the connection.",
+      "branch_name_invalid": "Choose a name of 1 to 80 characters.",
+      "branch_name_taken": "This connection already has a branch with this name.",
+      "branch_not_found": "This branch no longer exists.",
+      "branch_other_databases": "Other databases are attached to this connection. Detach them, then try again.",
+      "branch_plan_blocked": "Some columns can be neither replaced nor emptied. Choose what to do with them.",
+      "branch_plan_changed": "The schema changed in the meantime. Check the columns again.",
+      "branch_pro_required": "This action requires a Pro license.",
+      "branch_return_masked": "A masked value appears in the definition of the schema. The scripts were not written.",
+      "branch_return_too_large": "Too many rows changed: a script can hold 50,000 of them.",
+      "branch_source_missing": "The original database file cannot be found.",
+      "branch_table_keyless": "Without a key, the rows of this table cannot be listed.",
+      "branch_table_missing": "This table no longer exists. Refresh the changes.",
+      "branch_transaction_open": "A transaction is open on this connection. Commit it or roll it back, then try again.",
+      "branch_unreadable": "The files of this branch are damaged, or come from a newer version of QoreDB.",
+      "branch_unsupported": "Branches are available for SQLite and DuckDB files.",
+      "schema_capture_incomplete": "Some tables could not be read. Nothing was compared."
+    }
   },
   "migrations": {
     "title": "Migrations",

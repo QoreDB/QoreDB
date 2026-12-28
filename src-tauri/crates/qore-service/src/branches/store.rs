@@ -259,24 +259,30 @@ impl BranchStore {
         Ok(record)
     }
 
-    /// Every branch, oldest first.
-    pub fn list(&self) -> Result<Vec<BranchRecord>, ServiceError> {
+    /// Once what was abandoned is removed.
+    pub fn ids(&self) -> Result<Vec<String>, ServiceError> {
         if !self.root.exists() {
             return Ok(Vec::new());
         }
         if let Some(lock) = self.lock()? {
             self.sweep(&lock);
         }
+        Ok(fs::read_dir(&self.root)
+            .map_err(io_failed)?
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| self.dir(name).is_ok())
+            .collect())
+    }
+
+    /// Every branch, oldest first.
+    pub fn list(&self) -> Result<Vec<BranchRecord>, ServiceError> {
         let mut records = Vec::new();
-        for entry in fs::read_dir(&self.root).map_err(io_failed)?.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if self.dir(&name).is_err() {
-                continue;
-            }
-            match self.read(&name) {
+        for id in self.ids()? {
+            match self.read(&id) {
                 Ok(record) => records.push(record),
                 Err(error) => {
-                    tracing::warn!(id = %name, error = %error.sanitized(), "Unreadable branch");
+                    tracing::warn!(%id, error = %error.sanitized(), "Unreadable branch");
                 }
             }
         }

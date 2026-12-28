@@ -413,10 +413,11 @@ impl OpenBranch {
                     };
                 }
             }
-            let is_unchanged = found.status == TableStatus::Kept
-                && found.counts.is_none_or(|counts| counts.total() == 0)
-                && found.content_differs != Some(true)
-                && found.uncompared_columns.is_empty();
+            // The rows of a new table without a key cannot be counted: it stays listed.
+            let is_unchanged = match found.counts {
+                Some(counts) => counts.total() == 0 && found.uncompared_columns.is_empty(),
+                None => found.content_differs == Some(false),
+            };
             if !is_unchanged {
                 changes.tables.push(found);
             }

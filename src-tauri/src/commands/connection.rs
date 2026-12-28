@@ -15,6 +15,7 @@ use crate::engine::types::ConnectionConfig;
 use crate::vault::VaultStorage;
 use crate::vault::backend::KeyringProvider;
 use qore_core::masking::ConnectionMasking;
+use qore_service::branches;
 
 #[derive(Debug, Serialize)]
 pub struct ConnectionResponse {
@@ -27,6 +28,16 @@ pub struct ConnectionResponse {
 pub struct SessionListItem {
     pub id: String,
     pub display_name: String,
+}
+
+/// Keeps the file of a branch as it is while a session opens on it.
+async fn enter_branch(
+    app: &AppHandle,
+    connection_id: &str,
+) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    let id = branches::branch_of_connection(connection_id)?;
+    let store = Arc::clone(&app.state::<crate::SharedState>().lock().await.branches);
+    Some(store.enter(id).await)
 }
 
 /// Resolves configuration, display name, masking and the backend workspace origin.
@@ -42,6 +53,17 @@ pub(crate) async fn resolve_saved_connection(
     connection_id: &str,
 ) -> Result<(ConnectionConfig, String, ConnectionMasking, String), String> {
     let (workspace_id, workspace_store) = get_workspace_context(ws_manager, project_id).await?;
+    if let Some(id) = branches::branch_of_connection(connection_id) {
+        let store = Arc::clone(&app.state::<crate::SharedState>().lock().await.branches);
+        let (record, config) =
+            branches::resolve(&store, id, &workspace_id).map_err(|e| e.sanitized())?;
+        return Ok((
+            config,
+            record.name,
+            ConnectionMasking::default(),
+            workspace_id,
+        ));
+    }
     if let Some(ws_store) = workspace_store {
         let saved = ws_store
             .get_connection(connection_id)
@@ -129,6 +151,7 @@ pub async fn test_saved_connection(
         Arc::clone(&state.session_manager)
     };
 
+    let _branch = enter_branch(&app, &connection_id).await;
     let config =
         match resolve_saved_connection(&app, &ws_manager, &project_id, &connection_id).await {
             Ok((cfg, _name, _masking, _workspace_id)) => cfg,
@@ -223,6 +246,7 @@ pub async fn connect_saved_connection(
         Arc::clone(&state.session_manager)
     };
 
+    let _branch = enter_branch(&app, &connection_id).await;
     let (config, connection_name, masking, workspace_id) =
         match resolve_saved_connection(&app, &ws_manager, &project_id, &connection_id).await {
             Ok(resolved) => resolved,

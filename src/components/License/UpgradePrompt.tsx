@@ -10,6 +10,7 @@ import {
   ExternalLink,
   EyeOff,
   FileSpreadsheet,
+  GitBranch,
   GitCompare,
   History,
   Layers,
@@ -62,6 +63,7 @@ const FEATURE_ICONS: Record<ProFeature, LucideIcon> = {
   schema_diff: GitCompare,
   query_replay: Repeat2,
   column_masking: EyeOff,
+  branches: GitBranch,
 };
 
 const FEATURE_FALLBACK_ICON: LucideIcon = Bug;

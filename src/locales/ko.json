@@ -98,7 +98,9 @@
       "grantCta": "권한 부여",
       "cellActions": "셀 작업",
       "cellRenderers": "셀 렌더러",
-      "allColumns": "모든 열"
+      "allColumns": "모든 열",
+      "signed": "서명됨",
+      "unsigned": "서명 없음"
     },
     "themes": {
       "title": "플러그인 테마",
@@ -147,7 +149,8 @@
           "title": "프로비저닝된 비밀 읽기",
           "description": "플러그인 상세에서 프로비저닝한 명명된 비밀을 읽습니다."
         }
-      }
+      },
+      "privateNetworksWarning": "⚠ 이 플러그인은 내부 주소(루프백, 사설 네트워크, 클라우드 메타데이터)에 대한 접근을 요청합니다."
     },
     "secrets": {
       "saved": "비밀이 저장되었습니다",
@@ -299,7 +302,8 @@
       "backup": "데이터베이스 백업…",
       "restore": "백업에서 복원…",
       "credentialLoadFail": "연결 정보를 불러오지 못했습니다",
-      "testTitleSuccess": "{{name}} 연결 성공!"
+      "testTitleSuccess": "{{name}} 연결 성공!",
+      "disconnect": "연결 해제"
     },
     "url": {
       "useUrl": "URL/DSN으로 연결",
@@ -458,7 +462,8 @@
       "clientCertHint": "서버에 제시할 PEM 인증서(sslcert).",
       "clientKey": "클라이언트 개인 키",
       "clientKeyHint": "클라이언트 인증서에 대응하는 암호화되지 않은 PEM 키(sslkey)."
-    }
+    },
+    "createFile": "새 데이터베이스 파일 만들기"
   },
   "sidebar": {
     "connections": "연결",
@@ -1269,7 +1274,13 @@
     "diagramShowColumns": "+{{count}}개 컬럼 표시",
     "diagramHideColumns": "컬럼 줄여 표시",
     "diagramEmpty": "다이어그램에 사용할 수 있는 테이블이 없습니다",
-    "diagramNoRelations": "감지된 관계가 없습니다"
+    "diagramNoRelations": "감지된 관계가 없습니다",
+    "actions": "작업",
+    "browseTables": "모든 테이블 보기",
+    "createFirstTable": "첫 테이블 만들기",
+    "emptyHint": "테이블을 만들거나 SQL 편집기를 열어 시작하세요.",
+    "quickActions": "빠른 작업",
+    "recentTables": "최근에 연 테이블"
   },
   "connectionDashboard": {
     "title": "{{name}}에 연결됨",
@@ -1375,7 +1386,8 @@
         "date": "날짜",
         "null": "NULL"
       }
-    }
+    },
+    "success": "쿼리를 {{time}}ms 만에 실행했습니다"
   },
   "results": {
     "affectedRows": "{{time}}ms 동안 {{count}}개 행 영향 받음",
@@ -1536,7 +1548,8 @@
       "order_changedTooltip": "정렬 열 값이 변경되었으며 다음 새로고침 전까지 현재 위치에 고정됩니다.",
       "inserted": "삽입됨",
       "insertedTooltip": "로컬에 삽입된 행이 다음 새로고침 전까지 상단에 고정됩니다."
-    }
+    },
+    "copySuccess": "클립보드에 복사했습니다"
   },
   "export": {
     "dialogTitle": "스트리밍 내보내기",
@@ -1644,7 +1657,9 @@
     "addCustomField": "사용자 정의 필드 추가",
     "fieldName": "필드 이름",
     "fieldType": "필드 타입",
-    "fieldNamePlaceholder": "새 필드"
+    "fieldNamePlaceholder": "새 필드",
+    "customFields": "사용자 정의 필드",
+    "fieldExists": "같은 이름의 필드가 이미 있습니다."
   },
   "database": {
     "newTitle": "새 데이터베이스",
@@ -1671,7 +1686,9 @@
     "charsetPlaceholder": "서버 기본값",
     "collationLabel": "정렬 순서",
     "collationPlaceholder": "문자 집합 기본값",
-    "loadingOptions": "옵션 로딩 중..."
+    "loadingOptions": "옵션 로딩 중...",
+    "permissionDenied": "권한이 거부되었습니다",
+    "permissionDeniedHint": "데이터베이스를 만들 권한이 필요합니다. 관리자에게 요청하거나 다른 사용자로 연결하세요."
   },
   "common": {
     "contextChanged": "컨텍스트가 변경되었습니다. 작업을 다시 시도하세요.",
@@ -1706,7 +1723,12 @@
     "noResults": "결과를 찾을 수 없습니다",
     "copied": "복사됨",
     "none": "없음",
-    "remove": "제거"
+    "remove": "제거",
+    "edit": "편집",
+    "refresh": "새로 고침",
+    "retry": "다시 시도",
+    "search": "검색",
+    "next": "다음"
   },
   "environment": {
     "label": "환경",
@@ -1736,7 +1758,8 @@
     "session": "세션",
     "noSession": "활성 세션 없음",
     "transactionActive": "트랜잭션 활성",
-    "transactionStatements": "{{count}}개 문 보류 중"
+    "transactionStatements": "{{count}}개 문 보류 중",
+    "disconnectedAfterIdle": "30분 동안 활동이 없어 연결이 해제되었습니다."
   },
   "help": {
     "keepResults": "활성화하면 이전 쿼리 결과가 편집기 아래의 별도 탭에 보존됩니다. 여러 쿼리의 결과를 비교할 때 유용합니다.",
@@ -1875,7 +1898,10 @@
     "exportDiagnostic": "진단 로그 내보내기 (전체)",
     "exportSuccess": "로그 내보내기 완료: {{name}}",
     "exportScrubbed": "자격 증명, 토큰, 홈 경로는 파일 저장 전에 제거되었습니다.",
-    "exportError": "로그 내보내기에 실패했습니다"
+    "exportError": "로그 내보내기에 실패했습니다",
+    "noLogsHint": "네이티브 진단과 충돌 정보는 계속 디스크에 기록되며 진단 내보내기에 포함됩니다.",
+    "openFolder": "로그 폴더 열기",
+    "openFolderError": "로그 폴더를 열 수 없습니다"
   },
   "paginationDiagnostics": {
     "title": "페이지네이션 진단",
@@ -1947,7 +1973,8 @@
       "empty": "매핑된 필드 없음",
       "failed": "매핑을 불러올 수 없습니다",
       "subfield": "{{type}} 하위 필드"
-    }
+    },
+    "sequences": "시퀀스"
   },
   "createTable": {
     "title": "테이블 만들기",
@@ -4294,5 +4321,30 @@
     "dropAfter": "{{value}} 후 삭제",
     "noPolicy": "정책 없음",
     "chunks_other": "청크 {{count}}개"
+  },
+  "marketplaceSection": {
+    "title": "플러그인 둘러보기",
+    "description": "공개 QoreDB 레지스트리에서 플러그인을 찾아 설치하세요. 설치 전에 각 아카이브의 sha256을 카탈로그와 대조합니다.",
+    "empty": "필터와 일치하는 플러그인이 없습니다.",
+    "error": "마켓플레이스에 연결할 수 없습니다. 인터넷 연결을 확인하거나 다시 시도하세요.",
+    "filter": {
+      "all": "전체",
+      "declarative": "선언형",
+      "executable": "실행형"
+    },
+    "kind": {
+      "declarative": "선언형",
+      "executable": "실행형"
+    },
+    "install": "설치",
+    "installed": "설치됨",
+    "installing": "설치 중…",
+    "loading": "카탈로그 불러오는 중…",
+    "openOnWeb": "웹에서 열기",
+    "searchPlaceholder": "플러그인 검색…",
+    "toast": {
+      "installed": "플러그인 “{{name}}” 설치됨"
+    },
+    "unsigned": "서명 없음"
   }
 }

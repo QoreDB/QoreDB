@@ -104,7 +104,7 @@ export function DataGeneratorDialog({
       for (const stmt of statements) {
         const resp = await executeQuery(sessionId, stmt, { namespace });
         if (!resp.success) {
-          throw new Error(resp.error ?? t('query.unknownError'));
+          throw new Error(resp.error ?? t('common.unknownError'));
         }
       }
       toast.success(t('dataGenerator.executed', { count: result.rowCount }));

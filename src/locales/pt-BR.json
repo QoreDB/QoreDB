@@ -98,7 +98,9 @@
       "grantCta": "Conceder permissões",
       "cellActions": "Ações de célula",
       "cellRenderers": "Renderizadores de célula",
-      "allColumns": "todas as colunas"
+      "allColumns": "todas as colunas",
+      "signed": "Assinado",
+      "unsigned": "Não assinado"
     },
     "themes": {
       "title": "Temas de plugins",
@@ -147,7 +149,8 @@
           "title": "Ler segredos provisionados",
           "description": "Lê segredos nomeados que você provisiona no detalhe do plugin."
         }
-      }
+      },
+      "privateNetworksWarning": "⚠ Este plugin solicita acesso a endereços internos (loopback, redes privadas, metadados da nuvem)."
     },
     "secrets": {
       "saved": "Segredo salvo",
@@ -299,7 +302,8 @@
       "backup": "Fazer backup do banco…",
       "restore": "Restaurar do backup…",
       "credentialLoadFail": "Falha ao carregar detalhes da conexão",
-      "testTitleSuccess": "Conexão com {{name}} bem-sucedida!"
+      "testTitleSuccess": "Conexão com {{name}} bem-sucedida!",
+      "disconnect": "Desconectar"
     },
     "url": {
       "useUrl": "Conectar usando URL/DSN",
@@ -458,7 +462,8 @@
       "clientCertHint": "Certificado PEM apresentado ao servidor (sslcert).",
       "clientKey": "Chave privada do cliente",
       "clientKeyHint": "Chave PEM não criptografada do certificado do cliente (sslkey)."
-    }
+    },
+    "createFile": "Criar um novo arquivo de banco de dados"
   },
   "sidebar": {
     "connections": "Conexões",
@@ -1280,7 +1285,13 @@
     "diagramShowColumns": "Mostrar +{{count}} colunas",
     "diagramHideColumns": "Mostrar menos colunas",
     "diagramEmpty": "Nenhuma tabela disponível para o diagrama",
-    "diagramNoRelations": "Nenhuma relação detectada"
+    "diagramNoRelations": "Nenhuma relação detectada",
+    "actions": "Ações",
+    "browseTables": "Explorar todas as tabelas",
+    "createFirstTable": "Criar a primeira tabela",
+    "emptyHint": "Crie uma tabela ou abra o editor SQL para começar.",
+    "quickActions": "Ações rápidas",
+    "recentTables": "Abertas recentemente"
   },
   "connectionDashboard": {
     "title": "Conectado a {{name}}",
@@ -1388,7 +1399,8 @@
         "date": "Data",
         "null": "NULL"
       }
-    }
+    },
+    "success": "Consulta executada em {{time}} ms"
   },
   "results": {
     "affectedRows": "{{count}} linha(s) afetada(s) em {{time}}ms",
@@ -1549,7 +1561,8 @@
       "order_changedTooltip": "O valor de ordenação mudou; a linha permanece ancorada até recarregar.",
       "inserted": "Inserida",
       "insertedTooltip": "Linha inserida ancorada localmente até o próximo recarregamento."
-    }
+    },
+    "copySuccess": "Copiado para a área de transferência"
   },
   "export": {
     "dialogTitle": "Exportação em streaming",
@@ -1657,7 +1670,9 @@
     "addCustomField": "Adicionar campo personalizado",
     "fieldName": "Nome do campo",
     "fieldType": "Tipo do campo",
-    "fieldNamePlaceholder": "Meu novo campo"
+    "fieldNamePlaceholder": "Meu novo campo",
+    "customFields": "Campos personalizados",
+    "fieldExists": "Já existe um campo com este nome."
   },
   "database": {
     "newTitle": "Novo Banco de Dados",
@@ -1684,7 +1699,9 @@
     "charsetPlaceholder": "Padrão do servidor",
     "collationLabel": "Ordenação",
     "collationPlaceholder": "Padrão para o charset",
-    "loadingOptions": "Carregando opções..."
+    "loadingOptions": "Carregando opções...",
+    "permissionDenied": "Permissão negada",
+    "permissionDeniedHint": "O usuário precisa de permissão para criar bancos de dados. Peça a um administrador ou conecte-se com outro usuário."
   },
   "common": {
     "contextChanged": "O contexto mudou. Tente realizar a ação novamente.",
@@ -1719,7 +1736,12 @@
     "noResults": "Nenhum resultado encontrado",
     "copied": "Copiado",
     "none": "Nenhum",
-    "remove": "Remover"
+    "remove": "Remover",
+    "edit": "Editar",
+    "refresh": "Atualizar",
+    "retry": "Tentar novamente",
+    "search": "Buscar",
+    "next": "Avançar"
   },
   "environment": {
     "label": "Ambiente",
@@ -1749,7 +1771,8 @@
     "session": "Sessão",
     "noSession": "Nenhuma sessão ativa",
     "transactionActive": "Transação ativa",
-    "transactionStatements": "{{count}} instrução(ões) pendente(s)"
+    "transactionStatements": "{{count}} instrução(ões) pendente(s)",
+    "disconnectedAfterIdle": "Desconectado após 30 minutos de inatividade."
   },
   "help": {
     "keepResults": "Quando ativado, os resultados anteriores das consultas são preservados em abas separadas abaixo do editor. Útil para comparar resultados entre várias consultas.",
@@ -1889,7 +1912,10 @@
     "exportDiagnostic": "Exportar logs de diagnóstico (completo)",
     "exportSuccess": "Logs exportados: {{name}}",
     "exportScrubbed": "Credenciais, tokens e seu caminho pessoal foram removidos antes de gravar o arquivo.",
-    "exportError": "Falha ao exportar logs"
+    "exportError": "Falha ao exportar logs",
+    "noLogsHint": "Os diagnósticos nativos e de falhas continuam sendo gravados em disco e são incluídos na exportação de diagnóstico.",
+    "openFolder": "Abrir a pasta de logs",
+    "openFolderError": "Não foi possível abrir a pasta de logs"
   },
   "paginationDiagnostics": {
     "title": "Diagnóstico de paginação",
@@ -1961,7 +1987,8 @@
       "empty": "Nenhum campo mapeado",
       "failed": "Não foi possível carregar o mapping",
       "subfield": "subcampo {{type}}"
-    }
+    },
+    "sequences": "Sequências"
   },
   "createTable": {
     "title": "Criar Tabela",
@@ -4317,5 +4344,30 @@
     "noPolicy": "sem política",
     "chunks_one": "{{count}} chunk",
     "chunks_other": "{{count}} chunks"
+  },
+  "marketplaceSection": {
+    "title": "Explorar plugins",
+    "description": "Explore e instale plugins do registro público do QoreDB. Antes da instalação, o sha256 de cada arquivo é conferido com o catálogo.",
+    "empty": "Nenhum plugin corresponde aos filtros.",
+    "error": "Não foi possível acessar o marketplace. Verifique sua conexão com a internet ou tente novamente.",
+    "filter": {
+      "all": "Todos",
+      "declarative": "Declarativos",
+      "executable": "Executáveis"
+    },
+    "kind": {
+      "declarative": "Declarativo",
+      "executable": "Executável"
+    },
+    "install": "Instalar",
+    "installed": "Instalado",
+    "installing": "Instalando…",
+    "loading": "Carregando o catálogo…",
+    "openOnWeb": "Abrir na web",
+    "searchPlaceholder": "Buscar plugins…",
+    "toast": {
+      "installed": "Plugin “{{name}}” instalado"
+    },
+    "unsigned": "Não assinado"
   }
 }

@@ -487,7 +487,8 @@
       "clientCertHint": "PEM certificate presented to the server (sslcert).",
       "clientKey": "Client private key",
       "clientKeyHint": "Unencrypted PEM key matching the client certificate (sslkey)."
-    }
+    },
+    "createFile": "Create a new database file"
   },
   "sidebar": {
     "connections": "Connections",
@@ -1422,7 +1423,8 @@
         "date": "Date",
         "null": "NULL"
       }
-    }
+    },
+    "success": "Query executed in {{time}} ms"
   },
   "results": {
     "affectedRows": "{{count}} row(s) affected in {{time}}ms",
@@ -1583,7 +1585,8 @@
       "order_changedTooltip": "Sort column value changed; row kept anchored at its current position until next reload.",
       "inserted": "Inserted",
       "insertedTooltip": "Locally inserted row anchored at the top of loaded pages until next reload."
-    }
+    },
+    "copySuccess": "Copied to clipboard"
   },
   "export": {
     "dialogTitle": "Streaming export",
@@ -1691,7 +1694,9 @@
     "addCustomField": "Add custom field",
     "fieldName": "Field name",
     "fieldType": "Field type",
-    "fieldNamePlaceholder": "My new field"
+    "fieldNamePlaceholder": "My new field",
+    "customFields": "Custom fields",
+    "fieldExists": "A field with this name already exists."
   },
   "database": {
     "newTitle": "New Database",
@@ -1718,7 +1723,9 @@
     "charsetPlaceholder": "Server default",
     "collationLabel": "Collation",
     "collationPlaceholder": "Default for charset",
-    "loadingOptions": "Loading options..."
+    "loadingOptions": "Loading options...",
+    "permissionDenied": "Permission denied",
+    "permissionDeniedHint": "The database user needs the right to create databases. Ask an administrator for it, or connect as another user."
   },
   "common": {
     "contextChanged": "The context changed. Please try the action again.",
@@ -1753,7 +1760,12 @@
     "noResults": "No results found",
     "copied": "Copied",
     "none": "None",
-    "remove": "Remove"
+    "remove": "Remove",
+    "edit": "Edit",
+    "refresh": "Refresh",
+    "retry": "Retry",
+    "search": "Search",
+    "next": "Next"
   },
   "environment": {
     "label": "Environment",
@@ -1999,7 +2011,8 @@
       "empty": "No mapped fields",
       "failed": "Could not load the mapping",
       "subfield": "{{type}} sub-field"
-    }
+    },
+    "sequences": "Sequences"
   },
   "createTable": {
     "title": "Create Table",

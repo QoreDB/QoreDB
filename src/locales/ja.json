@@ -98,7 +98,9 @@
       "grantCta": "権限を付与",
       "cellActions": "セルアクション",
       "cellRenderers": "セルレンダラー",
-      "allColumns": "すべての列"
+      "allColumns": "すべての列",
+      "signed": "署名済み",
+      "unsigned": "署名なし"
     },
     "themes": {
       "title": "プラグインテーマ",
@@ -147,7 +149,8 @@
           "title": "プロビジョニング済みシークレットの読み取り",
           "description": "プラグイン詳細でプロビジョニングした名前付きシークレットを読み取ります。"
         }
-      }
+      },
+      "privateNetworksWarning": "⚠ このプラグインは内部アドレス（ループバック、プライベートネットワーク、クラウドのメタデータ）へのアクセスを求めています。"
     },
     "secrets": {
       "saved": "シークレットを保存しました",
@@ -299,7 +302,8 @@
       "backup": "データベースをバックアップ…",
       "restore": "バックアップから復元…",
       "credentialLoadFail": "接続情報の読み込みに失敗しました",
-      "testTitleSuccess": "{{name}} への接続に成功しました！"
+      "testTitleSuccess": "{{name}} への接続に成功しました！",
+      "disconnect": "切断"
     },
     "url": {
       "useUrl": "URL/DSN で接続",
@@ -458,7 +462,8 @@
       "clientCertHint": "サーバーに提示する PEM 証明書（sslcert）。",
       "clientKey": "クライアント秘密鍵",
       "clientKeyHint": "クライアント証明書に対応する暗号化されていない PEM 鍵（sslkey）。"
-    }
+    },
+    "createFile": "新しいデータベースファイルを作成"
   },
   "sidebar": {
     "connections": "接続",
@@ -1269,7 +1274,13 @@
     "diagramShowColumns": "+{{count}} カラムを表示",
     "diagramHideColumns": "カラムを少なく表示",
     "diagramEmpty": "図に表示できるテーブルがありません",
-    "diagramNoRelations": "リレーションが検出されませんでした"
+    "diagramNoRelations": "リレーションが検出されませんでした",
+    "actions": "操作",
+    "browseTables": "すべてのテーブルを表示",
+    "createFirstTable": "最初のテーブルを作成",
+    "emptyHint": "テーブルを作成するか、SQL エディターを開いて始めてください。",
+    "quickActions": "クイック操作",
+    "recentTables": "最近開いたテーブル"
   },
   "connectionDashboard": {
     "title": "{{name}} に接続中",
@@ -1375,7 +1386,8 @@
         "date": "日付",
         "null": "NULL"
       }
-    }
+    },
+    "success": "クエリを {{time}} ミリ秒で実行しました"
   },
   "results": {
     "affectedRows": "{{count}} 行が {{time}}ms で影響を受けました",
@@ -1536,7 +1548,8 @@
       "order_changedTooltip": "ソート列の値が変更されました。再読み込みまで現在の位置に固定されます。",
       "inserted": "挿入済み",
       "insertedTooltip": "挿入された行は次回の再読み込みまで先頭に固定表示されます。"
-    }
+    },
+    "copySuccess": "クリップボードにコピーしました"
   },
   "export": {
     "dialogTitle": "ストリーミングエクスポート",
@@ -1644,7 +1657,9 @@
     "addCustomField": "カスタムフィールドを追加",
     "fieldName": "フィールド名",
     "fieldType": "フィールドの型",
-    "fieldNamePlaceholder": "新しいフィールド"
+    "fieldNamePlaceholder": "新しいフィールド",
+    "customFields": "カスタムフィールド",
+    "fieldExists": "同じ名前のフィールドがすでにあります。"
   },
   "database": {
     "newTitle": "新しいデータベース",
@@ -1671,7 +1686,9 @@
     "charsetPlaceholder": "サーバーのデフォルト",
     "collationLabel": "照合順序",
     "collationPlaceholder": "文字セットのデフォルト",
-    "loadingOptions": "オプションを読み込み中..."
+    "loadingOptions": "オプションを読み込み中...",
+    "permissionDenied": "権限がありません",
+    "permissionDeniedHint": "データベースを作成する権限が必要です。管理者に依頼するか、別のユーザーで接続してください。"
   },
   "common": {
     "contextChanged": "コンテキストが変更されました。操作をやり直してください。",
@@ -1706,7 +1723,12 @@
     "noResults": "結果が見つかりません",
     "copied": "コピーしました",
     "none": "なし",
-    "remove": "削除"
+    "remove": "削除",
+    "edit": "編集",
+    "refresh": "更新",
+    "retry": "再試行",
+    "search": "検索",
+    "next": "次へ"
   },
   "environment": {
     "label": "環境",
@@ -1736,7 +1758,8 @@
     "session": "セッション",
     "noSession": "アクティブなセッションがありません",
     "transactionActive": "トランザクション実行中",
-    "transactionStatements": "{{count}} 件のステートメントが保留中"
+    "transactionStatements": "{{count}} 件のステートメントが保留中",
+    "disconnectedAfterIdle": "30 分間操作がなかったため切断しました。"
   },
   "help": {
     "keepResults": "有効にすると、以前のクエリ結果がエディタの下に別タブとして保持されます。複数のクエリ結果を比較するのに便利です。",
@@ -1875,7 +1898,10 @@
     "exportDiagnostic": "診断ログをエクスポート（完全版）",
     "exportSuccess": "ログをエクスポートしました: {{name}}",
     "exportScrubbed": "認証情報、トークン、ホームパスはファイル書き出し前に削除されました。",
-    "exportError": "ログのエクスポートに失敗しました"
+    "exportError": "ログのエクスポートに失敗しました",
+    "noLogsHint": "ネイティブの診断情報とクラッシュ情報は引き続きディスクに記録され、診断のエクスポートに含まれます。",
+    "openFolder": "ログフォルダーを開く",
+    "openFolderError": "ログフォルダーを開けませんでした"
   },
   "paginationDiagnostics": {
     "title": "ページネーション診断",
@@ -1947,7 +1973,8 @@
       "empty": "マッピングされたフィールドはありません",
       "failed": "マッピングを読み込めませんでした",
       "subfield": "{{type}} サブフィールド"
-    }
+    },
+    "sequences": "シーケンス"
   },
   "createTable": {
     "title": "テーブルを作成",
@@ -4294,5 +4321,30 @@
     "dropAfter": "{{value}} 後に削除",
     "noPolicy": "ポリシーなし",
     "chunks_other": "{{count}} チャンク"
+  },
+  "marketplaceSection": {
+    "title": "プラグインを探す",
+    "description": "QoreDB の公開レジストリからプラグインを探してインストールできます。インストール前に、各アーカイブの sha256 をカタログと照合します。",
+    "empty": "条件に一致するプラグインはありません。",
+    "error": "マーケットプレイスに接続できません。インターネット接続を確認するか、再試行してください。",
+    "filter": {
+      "all": "すべて",
+      "declarative": "宣言型",
+      "executable": "実行型"
+    },
+    "kind": {
+      "declarative": "宣言型",
+      "executable": "実行型"
+    },
+    "install": "インストール",
+    "installed": "インストール済み",
+    "installing": "インストール中…",
+    "loading": "カタログを読み込んでいます…",
+    "openOnWeb": "Web で開く",
+    "searchPlaceholder": "プラグインを検索…",
+    "toast": {
+      "installed": "プラグイン「{{name}}」をインストールしました"
+    },
+    "unsigned": "署名なし"
   }
 }

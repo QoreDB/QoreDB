@@ -98,7 +98,9 @@
       "grantCta": "授予权限",
       "cellActions": "单元格操作",
       "cellRenderers": "单元格渲染器",
-      "allColumns": "所有列"
+      "allColumns": "所有列",
+      "signed": "已签名",
+      "unsigned": "未签名"
     },
     "themes": {
       "title": "插件主题",
@@ -147,7 +149,8 @@
           "title": "读取已配置的密钥",
           "description": "读取你在插件详情中配置的命名密钥。"
         }
-      }
+      },
+      "privateNetworksWarning": "⚠ 此插件请求访问内部地址（环回、专用网络、云元数据）。"
     },
     "secrets": {
       "saved": "密钥已保存",
@@ -299,7 +302,8 @@
       "backup": "备份数据库…",
       "restore": "从备份恢复…",
       "credentialLoadFail": "加载连接详情失败",
-      "testTitleSuccess": "连接到 {{name}} 成功！"
+      "testTitleSuccess": "连接到 {{name}} 成功！",
+      "disconnect": "断开连接"
     },
     "url": {
       "useUrl": "使用 URL/DSN 连接",
@@ -458,7 +462,8 @@
       "clientCertHint": "提交给服务器的 PEM 证书（sslcert）。",
       "clientKey": "客户端私钥",
       "clientKeyHint": "与客户端证书匹配的未加密 PEM 私钥（sslkey）。"
-    }
+    },
+    "createFile": "新建数据库文件"
   },
   "sidebar": {
     "connections": "连接",
@@ -1269,7 +1274,13 @@
     "diagramShowColumns": "显示另外 {{count}} 列",
     "diagramHideColumns": "显示更少列",
     "diagramEmpty": "没有可用于图表的表",
-    "diagramNoRelations": "未检测到关系"
+    "diagramNoRelations": "未检测到关系",
+    "actions": "操作",
+    "browseTables": "浏览所有表",
+    "createFirstTable": "创建第一个表",
+    "emptyHint": "创建表或打开 SQL 编辑器即可开始。",
+    "quickActions": "快捷操作",
+    "recentTables": "最近打开"
   },
   "connectionDashboard": {
     "title": "已连接到 {{name}}",
@@ -1375,7 +1386,8 @@
         "date": "日期",
         "null": "NULL"
       }
-    }
+    },
+    "success": "查询已执行，用时 {{time}} 毫秒"
   },
   "results": {
     "affectedRows": "{{count}} 行受影响，耗时 {{time}}毫秒",
@@ -1536,7 +1548,8 @@
       "order_changedTooltip": "排序列值已更改；在下次刷新前保持当前位置固定显示。",
       "inserted": "新插入",
       "insertedTooltip": "本地新插入的行在下次刷新前固定在已加载页面顶部。"
-    }
+    },
+    "copySuccess": "已复制到剪贴板"
   },
   "export": {
     "dialogTitle": "流式导出",
@@ -1644,7 +1657,9 @@
     "addCustomField": "添加自定义字段",
     "fieldName": "字段名",
     "fieldType": "字段类型",
-    "fieldNamePlaceholder": "我的新字段"
+    "fieldNamePlaceholder": "我的新字段",
+    "customFields": "自定义字段",
+    "fieldExists": "已存在同名字段。"
   },
   "database": {
     "newTitle": "新建数据库",
@@ -1671,7 +1686,9 @@
     "charsetPlaceholder": "服务器默认",
     "collationLabel": "排序规则",
     "collationPlaceholder": "字符集默认",
-    "loadingOptions": "正在加载选项…"
+    "loadingOptions": "正在加载选项…",
+    "permissionDenied": "权限不足",
+    "permissionDeniedHint": "该用户需要创建数据库的权限。请联系管理员，或使用其他用户连接。"
   },
   "common": {
     "contextChanged": "上下文已更改。请重新执行操作。",
@@ -1706,7 +1723,12 @@
     "noResults": "未找到结果",
     "copied": "已复制",
     "none": "无",
-    "remove": "移除"
+    "remove": "移除",
+    "edit": "编辑",
+    "refresh": "刷新",
+    "retry": "重试",
+    "search": "搜索",
+    "next": "下一步"
   },
   "environment": {
     "label": "环境",
@@ -1736,7 +1758,8 @@
     "session": "会话",
     "noSession": "无活动会话",
     "transactionActive": "事务进行中",
-    "transactionStatements": "{{count}} 条语句待处理"
+    "transactionStatements": "{{count}} 条语句待处理",
+    "disconnectedAfterIdle": "闲置 30 分钟后已断开连接。"
   },
   "help": {
     "keepResults": "启用后，之前的查询结果将保留在编辑器下方的单独标签页中。适用于比较多个查询的结果。",
@@ -1875,7 +1898,10 @@
     "exportDiagnostic": "导出诊断日志（完整）",
     "exportSuccess": "日志已导出：{{name}}",
     "exportScrubbed": "凭据、令牌和您的主目录路径已在写入文件前移除。",
-    "exportError": "导出日志失败"
+    "exportError": "导出日志失败",
+    "noLogsHint": "本机诊断和崩溃信息仍会记录到磁盘，并包含在诊断导出中。",
+    "openFolder": "打开日志文件夹",
+    "openFolderError": "无法打开日志文件夹"
   },
   "paginationDiagnostics": {
     "title": "分页诊断",
@@ -1947,7 +1973,8 @@
       "empty": "没有映射字段",
       "failed": "无法加载映射",
       "subfield": "{{type}} 子字段"
-    }
+    },
+    "sequences": "序列"
   },
   "createTable": {
     "title": "创建表",
@@ -4294,5 +4321,30 @@
     "dropAfter": "{{value}} 后删除",
     "noPolicy": "无策略",
     "chunks_other": "{{count}} 个分块"
+  },
+  "marketplaceSection": {
+    "title": "浏览插件",
+    "description": "浏览并安装 QoreDB 公共注册表中的插件。安装前会将每个归档的 sha256 与目录核对。",
+    "empty": "没有符合筛选条件的插件。",
+    "error": "无法访问插件市场。请检查网络连接或重试。",
+    "filter": {
+      "all": "全部",
+      "declarative": "声明式",
+      "executable": "可执行"
+    },
+    "kind": {
+      "declarative": "声明式",
+      "executable": "可执行"
+    },
+    "install": "安装",
+    "installed": "已安装",
+    "installing": "正在安装…",
+    "loading": "正在加载目录…",
+    "openOnWeb": "在网页中打开",
+    "searchPlaceholder": "搜索插件…",
+    "toast": {
+      "installed": "已安装插件“{{name}}”"
+    },
+    "unsigned": "未签名"
   }
 }

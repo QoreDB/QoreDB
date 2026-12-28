@@ -98,7 +98,9 @@
       "grantCta": "Conceder permisos",
       "cellActions": "Acciones de celda",
       "cellRenderers": "Renderizadores de celda",
-      "allColumns": "todas las columnas"
+      "allColumns": "todas las columnas",
+      "signed": "Firmado",
+      "unsigned": "Sin firmar"
     },
     "themes": {
       "title": "Temas de complementos",
@@ -147,7 +149,8 @@
           "title": "Leer secretos provisionados",
           "description": "Lee secretos nombrados que provisiones en el detalle del complemento."
         }
-      }
+      },
+      "privateNetworksWarning": "⚠ Este plugin solicita acceso a direcciones internas (loopback, redes privadas, metadatos de la nube)."
     },
     "secrets": {
       "saved": "Secreto guardado",
@@ -299,7 +302,8 @@
       "backup": "Respaldar base de datos…",
       "restore": "Restaurar desde copia de seguridad…",
       "credentialLoadFail": "Error al cargar los detalles de la conexión",
-      "testTitleSuccess": "¡Conexión a {{name}} exitosa!"
+      "testTitleSuccess": "¡Conexión a {{name}} exitosa!",
+      "disconnect": "Desconectar"
     },
     "url": {
       "useUrl": "Conectar usando URL/DSN",
@@ -458,7 +462,8 @@
       "clientCertHint": "Certificado PEM presentado al servidor (sslcert).",
       "clientKey": "Clave privada de cliente",
       "clientKeyHint": "Clave PEM sin cifrar del certificado de cliente (sslkey)."
-    }
+    },
+    "createFile": "Crear un nuevo archivo de base de datos"
   },
   "sidebar": {
     "connections": "Conexiones",
@@ -1280,7 +1285,13 @@
     "diagramShowColumns": "Mostrar +{{count}} columnas",
     "diagramHideColumns": "Mostrar menos columnas",
     "diagramEmpty": "No hay tablas disponibles para el diagrama",
-    "diagramNoRelations": "No se detectaron relaciones"
+    "diagramNoRelations": "No se detectaron relaciones",
+    "actions": "Acciones",
+    "browseTables": "Explorar todas las tablas",
+    "createFirstTable": "Crear la primera tabla",
+    "emptyHint": "Cree una tabla o abra el editor SQL para empezar.",
+    "quickActions": "Acciones rápidas",
+    "recentTables": "Abiertas recientemente"
   },
   "connectionDashboard": {
     "title": "Conectado a {{name}}",
@@ -1388,7 +1399,8 @@
         "date": "Fecha",
         "null": "NULL"
       }
-    }
+    },
+    "success": "Consulta ejecutada en {{time}} ms"
   },
   "results": {
     "affectedRows": "{{count}} fila(s) afectada(s) en {{time}}ms",
@@ -1549,7 +1561,8 @@
       "order_changedTooltip": "El valor de ordenación cambió; la fila permanece anclada hasta recargar.",
       "inserted": "Insertada",
       "insertedTooltip": "Fila insertada anclada localmente hasta la próxima recarga."
-    }
+    },
+    "copySuccess": "Copiado al portapapeles"
   },
   "export": {
     "dialogTitle": "Exportación en streaming",
@@ -1657,7 +1670,9 @@
     "addCustomField": "Agregar campo personalizado",
     "fieldName": "Nombre del campo",
     "fieldType": "Tipo de campo",
-    "fieldNamePlaceholder": "Mi nuevo campo"
+    "fieldNamePlaceholder": "Mi nuevo campo",
+    "customFields": "Campos personalizados",
+    "fieldExists": "Ya existe un campo con este nombre."
   },
   "database": {
     "newTitle": "Nueva base de datos",
@@ -1684,7 +1699,9 @@
     "charsetPlaceholder": "Predeterminado del servidor",
     "collationLabel": "Collation",
     "collationPlaceholder": "Predeterminado para el charset",
-    "loadingOptions": "Cargando opciones..."
+    "loadingOptions": "Cargando opciones...",
+    "permissionDenied": "Permiso denegado",
+    "permissionDeniedHint": "El usuario necesita permiso para crear bases de datos. Pídalo a un administrador o conéctese con otro usuario."
   },
   "common": {
     "contextChanged": "El contexto ha cambiado. Vuelve a iniciar la acción.",
@@ -1719,7 +1736,12 @@
     "noResults": "No se encontraron resultados",
     "copied": "Copiado",
     "none": "Ninguno",
-    "remove": "Eliminar"
+    "remove": "Eliminar",
+    "edit": "Editar",
+    "refresh": "Actualizar",
+    "retry": "Reintentar",
+    "search": "Buscar",
+    "next": "Siguiente"
   },
   "environment": {
     "label": "Entorno",
@@ -1749,7 +1771,8 @@
     "session": "Sesión",
     "noSession": "Sin sesión activa",
     "transactionActive": "Transacción activa",
-    "transactionStatements": "{{count}} sentencia(s) pendiente(s)"
+    "transactionStatements": "{{count}} sentencia(s) pendiente(s)",
+    "disconnectedAfterIdle": "Desconectado tras 30 minutos de inactividad."
   },
   "help": {
     "keepResults": "Cuando está activado, los resultados de consultas anteriores se conservan en pestañas separadas debajo del editor. Útil para comparar resultados de múltiples consultas.",
@@ -1889,7 +1912,10 @@
     "exportDiagnostic": "Exportar registros de diagnóstico (completos)",
     "exportSuccess": "Registros exportados: {{name}}",
     "exportScrubbed": "Se eliminaron credenciales, tokens y tu ruta personal antes de escribir el archivo.",
-    "exportError": "Error al exportar los registros"
+    "exportError": "Error al exportar los registros",
+    "noLogsHint": "Los diagnósticos nativos y de fallos se siguen guardando en disco y se incluyen en la exportación de diagnóstico.",
+    "openFolder": "Abrir la carpeta de registros",
+    "openFolderError": "No se pudo abrir la carpeta de registros"
   },
   "paginationDiagnostics": {
     "title": "Diagnóstico de paginación",
@@ -1961,7 +1987,8 @@
       "empty": "Ningún campo mapeado",
       "failed": "No se pudo cargar el mapping",
       "subfield": "subcampo {{type}}"
-    }
+    },
+    "sequences": "Secuencias"
   },
   "createTable": {
     "title": "Crear tabla",
@@ -4317,5 +4344,30 @@
     "noPolicy": "sin política",
     "chunks_one": "{{count}} chunk",
     "chunks_other": "{{count}} chunks"
+  },
+  "marketplaceSection": {
+    "title": "Explorar plugins",
+    "description": "Explore e instale plugins del registro público de QoreDB. Antes de instalar, se comprueba el sha256 de cada archivo con el catálogo.",
+    "empty": "Ningún plugin coincide con los filtros.",
+    "error": "No se puede acceder al marketplace. Compruebe su conexión a Internet o vuelva a intentarlo.",
+    "filter": {
+      "all": "Todos",
+      "declarative": "Declarativos",
+      "executable": "Ejecutables"
+    },
+    "kind": {
+      "declarative": "Declarativo",
+      "executable": "Ejecutable"
+    },
+    "install": "Instalar",
+    "installed": "Instalado",
+    "installing": "Instalando…",
+    "loading": "Cargando el catálogo…",
+    "openOnWeb": "Abrir en la web",
+    "searchPlaceholder": "Buscar plugins…",
+    "toast": {
+      "installed": "Plugin «{{name}}» instalado"
+    },
+    "unsigned": "Sin firmar"
   }
 }

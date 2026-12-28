@@ -54,6 +54,12 @@ export const CHANGELOG: ChangelogEntry[] = [
           'The total shown for a SQLite database left out its views while the list showed them.',
         type: 'fix',
       },
+      {
+        title: 'Missing translations',
+        description:
+          'A few buttons and messages showed an internal name such as common.refresh, and seven languages kept some texts in English. All languages are now complete.',
+        type: 'fix',
+      },
     ],
   },
   {

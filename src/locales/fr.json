@@ -487,7 +487,8 @@
       "clientCertHint": "Certificat PEM présenté au serveur (sslcert).",
       "clientKey": "Clé privée client",
       "clientKeyHint": "Clé PEM non chiffrée du certificat client (sslkey)."
-    }
+    },
+    "createFile": "Créer un nouveau fichier de base de données"
   },
   "sidebar": {
     "connections": "Connexions",
@@ -1423,7 +1424,8 @@
         "date": "Date",
         "null": "NULL"
       }
-    }
+    },
+    "success": "Requête exécutée en {{time}} ms"
   },
   "results": {
     "affectedRows": "{{count}} ligne(s) affectée(s) en {{time}}ms",
@@ -1584,7 +1586,8 @@
       "order_changedTooltip": "La colonne de tri a changé ; la ligne reste ancrée à sa position jusqu’au prochain rechargement.",
       "inserted": "Insérée",
       "insertedTooltip": "Ligne insérée ancrée localement en tête des pages chargées jusqu’au prochain rechargement."
-    }
+    },
+    "copySuccess": "Copié dans le presse-papiers"
   },
   "export": {
     "dialogTitle": "Export en continu",
@@ -1692,7 +1695,9 @@
     "addCustomField": "Ajouter un champ personnalisé",
     "fieldName": "Nom du champ",
     "fieldType": "Type du champ",
-    "fieldNamePlaceholder": "Mon nouveau champ"
+    "fieldNamePlaceholder": "Mon nouveau champ",
+    "customFields": "Champs personnalisés",
+    "fieldExists": "Un champ de ce nom existe déjà."
   },
   "database": {
     "newTitle": "Nouvelle base de données",
@@ -1719,7 +1724,9 @@
     "charsetPlaceholder": "Valeur par défaut du serveur",
     "collationLabel": "Interclassement",
     "collationPlaceholder": "Valeur par défaut",
-    "loadingOptions": "Chargement des options..."
+    "loadingOptions": "Chargement des options...",
+    "permissionDenied": "Permission refusée",
+    "permissionDeniedHint": "L’utilisateur doit avoir le droit de créer des bases. Demandez-le à un administrateur ou connectez-vous avec un autre utilisateur."
   },
   "common": {
     "contextChanged": "Le contexte a changé. Relancez l’action.",
@@ -1754,7 +1761,12 @@
     "noResults": "Aucun résultat",
     "copied": "Copié",
     "none": "Aucun",
-    "remove": "Supprimer"
+    "remove": "Supprimer",
+    "edit": "Modifier",
+    "refresh": "Actualiser",
+    "retry": "Réessayer",
+    "search": "Rechercher",
+    "next": "Suivant"
   },
   "environment": {
     "label": "Environnement",
@@ -2000,7 +2012,8 @@
       "empty": "Aucun champ mappé",
       "failed": "Impossible de charger le mapping",
       "subfield": "sous-champ {{type}}"
-    }
+    },
+    "sequences": "Séquences"
   },
   "createTable": {
     "title": "Créer une table",

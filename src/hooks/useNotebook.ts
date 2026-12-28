@@ -529,14 +529,14 @@ export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
             ...c,
             lastResult: {
               type: 'error',
-              error: response.error ?? t('query.unknownError'),
+              error: response.error ?? t('common.unknownError'),
             },
             executionState: 'error',
             executionCount: (c.executionCount ?? 0) + 1,
             executedAt: new Date().toISOString(),
             executionTimeMs: totalTimeMs,
           }));
-          throw new Error(response.error ?? t('query.unknownError'));
+          throw new Error(response.error ?? t('common.unknownError'));
         }
       } catch (err) {
         if (!isCurrent()) return;

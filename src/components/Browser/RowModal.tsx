@@ -373,7 +373,7 @@ export function RowModal({
                 fieldNameLabel={t('rowModal.fieldName')}
                 fieldTypeLabel={t('rowModal.fieldType')}
                 addLabel={t('common.add')}
-                fieldNamePlaceholder={t('fieldNamePlaceholder')}
+                fieldNamePlaceholder={t('rowModal.fieldNamePlaceholder')}
                 newFieldName={newFieldName}
                 newFieldType={newFieldType}
                 readOnly={readOnly}

@@ -1,9 +1,9 @@
 # Plan v0.2.0 — Des branches locales pour vos bases
 
-Statut : proposition révisée le 2026-12-27. Correctifs, prototype et socle réalisés, non
-publiés ; les branches (v0.1.45 et suivantes) ne sont pas commencées. Établie sur `main`
-(`352dd34`, v0.1.42 publiée le 2026-12-08). La première version de ce plan prenait le
-changement vérifié comme thème ; il devient ici l'étape de retour vers la base d'origine.
+Statut : plan révisé le 2026-12-28. Correctifs et socle publiés ensemble en v0.1.44 le
+2026-12-28 ; la v0.1.45 est en cours. Établi à l'origine sur `main` (`352dd34`, v0.1.42).
+La première version de ce plan prenait le changement vérifié comme thème ; il devient ici
+l'étape de retour vers la base d'origine.
 
 ## Idée directrice
 
@@ -124,6 +124,8 @@ Quatre versions, chacune utile seule. Tailles relatives : S, M, L.
 
 ### v0.1.43 — Correctifs
 
+Publiés avec la v0.1.44, sans version séparée.
+
 | Sujet | Taille | Critère d'acceptation |
 | --- | --- | --- |
 | [#89](https://github.com/QoreDB/QoreDB/issues/89) : crash SIGILL au lancement | S | Les binaires Linux et Windows x86-64, `qore` et `qore-mcp` compris, démarrent en CI sous un CPU émulé x86-64-v2 |
@@ -137,8 +139,7 @@ forme du JSON doit figurer dans les notes de version.
 
 ### v0.1.44 — Socle
 
-Réalisé et vérifié sous Linux ; reste à passer en CI sur macOS et Windows, puis en recette
-dans l'application. PostgreSQL y gagne aussi un correctif de corruption : une cellule
+Publié le 2026-12-28, vérifié en CI sur Linux, macOS et Windows. PostgreSQL y gagne aussi un correctif de corruption : une cellule
 `numeric` modifiée pouvait recevoir une valeur fausse. Deux écarts avec le plan ci-dessous :
 les tests TypeScript n'ont pas servi de fixtures communes, chaque moteur rejouant
 directement le DDL produit ; et le correctif de `vendor/sqlx-mysql` a disparu, sqlx 0.9 le
@@ -175,6 +176,24 @@ Accepté si : deux branches d'une même base évoluent séparément ; une ligne 
 deux côtés apparaît en conflit ; une valeur masquée ne figure dans aucun script de retour ;
 un arrêt brutal pendant la création ne laisse ni branche inutilisable ni fichier orphelin.
 
+Choix de réalisation :
+
+- La copie reconstruit la base table par table, en lecture seule sur la source, et masque
+  chaque valeur avant qu'elle ne soit écrite. Une copie du fichier suivie d'une mise à jour
+  laisserait les valeurs d'origine dans les pages libérées, les statistiques et les index.
+  Pour DuckDB, `COPY FROM DATABASE` ne convient pas : il échoue dès qu'une FK ne suit pas
+  l'ordre des tables.
+- Une substitution est une fonction de la clé de la branche et de la valeur. Les nombres et
+  les dates passent par une permutation : deux valeurs distinctes le restent. Les textes
+  portent une marque reconnaissable, ce qui permet de les bloquer au retour même recopiés
+  dans une autre colonne.
+- Un entier ou un UUID qui sert de clé ou de FK n'est pas masqué sur son seul nom :
+  `address_id` désigne une ligne, pas une personne.
+- Lever le masque d'une colonne détectée reste gratuit, avec confirmation nominative. Sans
+  cela, un faux positif rendrait la branche impossible à créer hors Pro.
+- Une branche expirée est signalée, jamais supprimée seule : elle peut contenir du travail.
+- Les recettes partagées et l'accès des agents restent en v0.2.0.
+
 ### v0.2.0 — PostgreSQL et agents
 
 - Extraction cohérente (L) : lecture dans une même transaction, parents toujours inclus,
@@ -191,10 +210,25 @@ un arrêt brutal pendant la création ne laisse ni branche inutilisable ni fichi
   par défaut, branche par branche.
 - Recettes partagées (S) : création depuis `.qoredb/branches/`, dans l'application et par
   `qore branch create`.
+- Refonte visuelle et conception de l'interface (L) : voir ci-dessous.
 
 Accepté si, sur une base PostgreSQL d'exemple publique, un agent MCP réussit la séparation
 nom et prénom après au moins un échec, sans qu'aucune écriture n'atteigne la source, et si
 la migration obtenue passe ensuite sur une base de préproduction.
+
+### Refonte de l'interface en v0.2.0
+
+Demandée le 2026-12-28, à cadrer avant de coder. Deux chantiers distincts, livrables
+séparément pour ne pas retarder les branches PostgreSQL.
+
+| Chantier | Contenu | Accepté si |
+| --- | --- | --- |
+| Conception de l'application | Découper les composants devenus trop gros (`AppLayout.tsx`, `DBTree.tsx`), unifier l'état des onglets et des connexions, réduire ce qui passe de parent en parent | Comportement identique, tests d'interface verts, aucun écran perdu |
+| Refonte visuelle | Hiérarchie de la barre latérale, densité, états vides, dialogues, thème clair et sombre revus ensemble | Maquettes validées avant développement, contrastes et navigation au clavier vérifiés sur chaque écran |
+
+Ordre proposé : captures de référence de tous les écrans, maquettes sur trois écrans
+représentatifs, validation, puis application écran par écran derrière les mêmes composants
+`src/components/ui/`. Les branches de la v0.1.45 servent de premier écran témoin.
 
 ## Limites assumées en v0.2.0
 
@@ -206,7 +240,9 @@ la migration obtenue passe ensuite sur une base de préproduction.
 - Les fichiers d'une branche ne sont pas chiffrés par QoreDB ; la documentation renvoie au
   chiffrement du disque.
 
-## Répartition proposée des offres
+## Répartition des offres
+
+Décidée le 2026-12-28.
 
 | Offre | Contenu |
 | --- | --- |
@@ -251,11 +287,12 @@ Sans télémétrie, le retour d'usage vient de quelques pilotes recrutés sur Di
 les issues dès la v0.1.45. Question à leur poser : ont-ils recréé une branche d'eux-mêmes
 la semaine suivante ? Si la réponse est non, revoir le périmètre avant la v0.2.0.
 
-## Décisions à prendre
+## Décisions
 
-1. Offres : une branche gratuite avec masquage par défaut (recommandé), ou fonction Pro
-   entière.
-2. PostgreSQL local : binaires téléchargés par QoreDB si le prototype réussit
-   (recommandé), ou serveur de l'utilisateur seulement.
-3. Socle CPU : `x86-64-v2` pour tous (recommandé), ou deux binaires par plateforme.
-4. Nom public : « branches locales » (recommandé), ou un terme sans référence à Git.
+| Sujet | Décision |
+| --- | --- |
+| Offres | Prise le 2026-12-28 : une branche gratuite avec masquage par défaut et vue des changements ; branches illimitées, règles de masquage et retour en Pro |
+| Socle CPU | Prise : `x86-64-v2` pour tous, publié en v0.1.44 |
+| PostgreSQL local | À prendre : binaires téléchargés par QoreDB si le prototype réussit sur macOS et Windows (recommandé), ou serveur de l'utilisateur seulement |
+| Nom public | À prendre : « branches locales » (recommandé), ou un terme sans référence à Git |
+| Refonte visuelle | À prendre : direction graphique, sur maquettes |

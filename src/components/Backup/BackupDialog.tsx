@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { open as openDialog, save } from '@tauri-apps/plugin-dialog';
-import { Loader2, Play, X } from 'lucide-react';
+import { AlertTriangle, Loader2, Play, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
@@ -29,10 +29,12 @@ import {
   type BackupMode,
   type BackupOptions,
   cancelBackup,
+  describeBackupError,
   listenBackupProgress,
   PG_BACKUP_DRIVERS,
   startBackup,
 } from '@/lib/tauri/backup';
+import { useWorkspace } from '@/providers/WorkspaceProvider';
 
 interface BackupDialogProps {
   connection: SavedConnection | null;
@@ -51,6 +53,7 @@ function defaultExtension(driver: string, format: BackupFormat): string {
 
 export function BackupDialog({ connection, database, open, onClose }: BackupDialogProps) {
   const { t } = useTranslation();
+  const { projectId } = useWorkspace();
   const [mode, setMode] = useState<BackupMode>('full');
   const [format, setFormat] = useState<BackupFormat>('sql');
   const [password, setPassword] = useState('');
@@ -88,9 +91,13 @@ export function BackupDialog({ connection, database, open, onClose }: BackupDial
   const driver = connection?.driver ?? 'postgres';
   const isPostgres = PG_BACKUP_DRIVERS.has(driver);
   const isDuckdb = driver === 'duckdb';
-  // File-based engines store a path in `database`, unfit for a title.
-  const titleName =
-    driver === 'sqlite' || isDuckdb ? connection?.name : (database ?? connection?.name);
+  const isFileDatabase = driver === 'sqlite' || isDuckdb;
+  // The other tools only make complete dumps.
+  const hasDumpFilters = !isFileDatabase && driver !== 'mongodb' && driver !== 'documentdb';
+  const titleName = database ?? connection?.name;
+  const isMasked =
+    !!connection?.masking &&
+    (connection.masking.rules.length > 0 || connection.masking.mask_detected_columns);
 
   const pickOutput = useCallback(async () => {
     if (!connection) return;
@@ -122,12 +129,8 @@ export function BackupDialog({ connection, database, open, onClose }: BackupDial
       .filter(Boolean);
 
     const options: BackupOptions = {
-      driver,
       mode,
       format,
-      host: connection.host,
-      port: connection.port,
-      username: connection.username || null,
       password: password || null,
       database: database ?? null,
       tables,
@@ -147,7 +150,7 @@ export function BackupDialog({ connection, database, open, onClose }: BackupDial
         }
       });
 
-      const outcome = await startBackup(options, connection.id, connection.project_id);
+      const outcome = await startBackup(options, connection.id, projectId);
       if (unlistenAll) unlistenAll();
 
       const finalUnlisten = await listenBackupProgress(outcome.job_id, () => {});
@@ -164,9 +167,9 @@ export function BackupDialog({ connection, database, open, onClose }: BackupDial
       setPhase('done');
       setJobId(null);
       setCancelling(false);
-      setError(e instanceof Error ? e.message : String(e));
+      setError(describeBackupError(t, e));
     }
-  }, [connection, database, driver, format, mode, outputPath, password, tablesRaw, t]);
+  }, [connection, database, format, mode, outputPath, password, projectId, tablesRaw, t]);
 
   const handleCancel = useCallback(async () => {
     if (!jobId || cancelling) return;
@@ -189,45 +192,54 @@ export function BackupDialog({ connection, database, open, onClose }: BackupDial
         </DialogHeader>
 
         <div className="space-y-4 py-2">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <Label className="text-xs text-muted-foreground">{t('backup.mode')}</Label>
-              <Select
-                value={mode}
-                onValueChange={v => setMode(v as BackupMode)}
-                disabled={phase !== 'idle'}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="full">{t('backup.modeFull')}</SelectItem>
-                  <SelectItem value="data_only">{t('backup.modeDataOnly')}</SelectItem>
-                </SelectContent>
-              </Select>
+          {isMasked && (
+            <div className="flex items-start gap-2 p-3 rounded-md bg-warning/10 border border-warning/40 text-xs">
+              <AlertTriangle size={14} className="text-warning shrink-0 mt-0.5" />
+              <span className="text-warning-foreground">{t('backup.maskingWarning')}</span>
             </div>
+          )}
 
-            {isPostgres && (
+          {hasDumpFilters && (
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label className="text-xs text-muted-foreground">{t('backup.format')}</Label>
+                <Label className="text-xs text-muted-foreground">{t('backup.mode')}</Label>
                 <Select
-                  value={format}
-                  onValueChange={v => setFormat(v as BackupFormat)}
+                  value={mode}
+                  onValueChange={v => setMode(v as BackupMode)}
                   disabled={phase !== 'idle'}
                 >
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="sql">SQL plain</SelectItem>
-                    <SelectItem value="postgres_custom">pg_dump custom</SelectItem>
+                    <SelectItem value="full">{t('backup.modeFull')}</SelectItem>
+                    <SelectItem value="data_only">{t('backup.modeDataOnly')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
-            )}
-          </div>
 
-          {driver !== 'sqlite' && (
+              {isPostgres && (
+                <div>
+                  <Label className="text-xs text-muted-foreground">{t('backup.format')}</Label>
+                  <Select
+                    value={format}
+                    onValueChange={v => setFormat(v as BackupFormat)}
+                    disabled={phase !== 'idle'}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="sql">SQL plain</SelectItem>
+                      <SelectItem value="postgres_custom">pg_dump custom</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!isFileDatabase && (
             <div>
               <Label className="text-xs text-muted-foreground">{t('backup.password')}</Label>
               <Input
@@ -240,15 +252,17 @@ export function BackupDialog({ connection, database, open, onClose }: BackupDial
             </div>
           )}
 
-          <div>
-            <Label className="text-xs text-muted-foreground">{t('backup.tablesOptional')}</Label>
-            <Input
-              value={tablesRaw}
-              onChange={e => setTablesRaw(e.target.value)}
-              disabled={phase !== 'idle'}
-              placeholder={t('backup.tablesPlaceholder')}
-            />
-          </div>
+          {hasDumpFilters && (
+            <div>
+              <Label className="text-xs text-muted-foreground">{t('backup.tablesOptional')}</Label>
+              <Input
+                value={tablesRaw}
+                onChange={e => setTablesRaw(e.target.value)}
+                disabled={phase !== 'idle'}
+                placeholder={t('backup.tablesPlaceholder')}
+              />
+            </div>
+          )}
 
           <div>
             <Label className="text-xs text-muted-foreground">

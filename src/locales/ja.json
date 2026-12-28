@@ -4074,7 +4074,23 @@
     "cancel": "キャンセル",
     "cancelling": "キャンセル中…",
     "outputDir": "出力ディレクトリ",
-    "duckdbHint": "DuckDB の EXPORT DATABASE は schema.sql とテーブルごとのファイルを含むディレクトリを書き出します。"
+    "duckdbHint": "DuckDB の EXPORT DATABASE は schema.sql とテーブルごとのファイルを含むディレクトリを書き出します。",
+    "maskingWarning": "この接続にはマスキングルールがあります。バックアップには実際の値が含まれます。",
+    "errors": {
+      "backup_blocked_by_policy": "安全ルールにより復元がブロックされました。",
+      "backup_confirmation_required": "この接続への復元には確認が必要です。",
+      "backup_database_required": "この接続にはデータベースが設定されていません。編集して選択してください。",
+      "backup_file_unreadable": "ファイルが存在しないか、空か、読み取れません。",
+      "backup_in_memory": "インメモリデータベースはバックアップも復元もできません。",
+      "backup_incomplete": "データベースを最後まで読み取れませんでした。以前のバックアップは保持されています。",
+      "backup_read_only": "この接続は読み取り専用のため、復元できません。",
+      "backup_tls_not_offered": "この接続には TLS が必要ですが、サーバーが対応していません。",
+      "backup_tls_unsupported": "バックアップツールはこの接続の TLS 設定を適用できません。",
+      "backup_tool_missing": "バックアップツールが見つかりません。インストールするか、設定でパスを指定してください。",
+      "backup_truncated": "このバックアップは不完全です。何も復元されていません。",
+      "backup_secret_option": "この接続オプションには、バックアップツールが他のプログラムに公開してしまう機密情報が含まれています。",
+      "backup_other_databases": "ファイルにこのデータベースは含まれていません。"
+    }
   },
   "contracts": {
     "title": "データ契約",
@@ -4291,7 +4307,8 @@
     "confirmLabel": "「{{name}}」と入力して確認してください",
     "start": "リストアを開始",
     "completed": "リストアが正常に完了しました。",
-    "duckdbHint": "以前に EXPORT DATABASE で生成されたディレクトリを選択してください。"
+    "duckdbHint": "以前に EXPORT DATABASE で生成されたディレクトリを選択してください。",
+    "failed": "復元に失敗しました（コード {{code}}）。エラー前に実行された文は適用されたままの可能性があります。"
   },
   "pluginLauncher": {
     "tooltip": "プラグイン",

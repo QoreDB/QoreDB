@@ -4117,7 +4117,23 @@
     "cancel": "Cancel",
     "cancelling": "Cancelling…",
     "outputDir": "Output directory",
-    "duckdbHint": "DuckDB EXPORT DATABASE writes a directory containing schema.sql and one file per table."
+    "duckdbHint": "DuckDB EXPORT DATABASE writes a directory containing schema.sql and one file per table.",
+    "maskingWarning": "This connection has masking rules. The backup will still contain the real values.",
+    "errors": {
+      "backup_blocked_by_policy": "Restore blocked by the safety rules.",
+      "backup_confirmation_required": "Restoring into this connection requires a confirmation.",
+      "backup_database_required": "This connection has no database set. Edit it and choose one.",
+      "backup_file_unreadable": "The file is missing, empty or unreadable.",
+      "backup_in_memory": "An in-memory database cannot be backed up or restored.",
+      "backup_incomplete": "The database could not be read in full. The previous backup was kept.",
+      "backup_read_only": "This connection is read-only: restore refused.",
+      "backup_tls_not_offered": "This connection requires TLS, but the server does not offer it.",
+      "backup_tls_unsupported": "The backup tool cannot apply this connection's TLS setting.",
+      "backup_tool_missing": "Backup tool not found. Install it or set its path in Settings.",
+      "backup_truncated": "This backup is incomplete. Nothing was restored.",
+      "backup_secret_option": "This connection option holds a secret that the backup tool would expose to other programs.",
+      "backup_other_databases": "The file does not contain this database."
+    }
   },
   "contracts": {
     "title": "Data Contracts",
@@ -4334,7 +4350,8 @@
     "confirmLabel": "Type \"{{name}}\" to confirm",
     "start": "Start restore",
     "completed": "Restore completed successfully.",
-    "duckdbHint": "Pick the directory previously produced by EXPORT DATABASE."
+    "duckdbHint": "Pick the directory previously produced by EXPORT DATABASE.",
+    "failed": "Restore failed (code {{code}}). Statements run before the error may remain applied."
   },
   "pluginLauncher": {
     "tooltip": "Plugins",

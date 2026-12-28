@@ -585,7 +585,11 @@ export function DBTree({
                 setSchemaExportOpen(true);
               }}
               onBackup={connection ? () => openBackupDialog(connection, ns.database) : undefined}
-              onRestore={connection ? () => openRestoreDialog(connection, ns.database) : undefined}
+              onRestore={
+                connection && !connection.read_only
+                  ? () => openRestoreDialog(connection, ns.database)
+                  : undefined
+              }
               onImportSql={() =>
                 openImportSqlDialog({
                   sessionId,

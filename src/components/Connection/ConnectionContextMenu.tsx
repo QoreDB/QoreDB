@@ -187,10 +187,12 @@ export function ConnectionContextMenu({
                     <Download size={14} />
                     {t('connection.menu.backup')}
                   </ContextMenuItem>
-                  <ContextMenuItem onSelect={() => openRestoreDialog(connection)}>
-                    <Upload size={14} />
-                    {t('connection.menu.restore')}
-                  </ContextMenuItem>
+                  {!connection.read_only && (
+                    <ContextMenuItem onSelect={() => openRestoreDialog(connection)}>
+                      <Upload size={14} />
+                      {t('connection.menu.restore')}
+                    </ContextMenuItem>
+                  )}
                   {canImportSql && sessionId && (
                     <ContextMenuItem
                       onSelect={() =>

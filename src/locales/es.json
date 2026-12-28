@@ -4096,7 +4096,23 @@
     "cancel": "Cancelar",
     "cancelling": "Cancelando…",
     "outputDir": "Directorio de salida",
-    "duckdbHint": "DuckDB EXPORT DATABASE escribe un directorio con schema.sql y un archivo por tabla."
+    "duckdbHint": "DuckDB EXPORT DATABASE escribe un directorio con schema.sql y un archivo por tabla.",
+    "maskingWarning": "Esta conexión tiene reglas de enmascaramiento. La copia contendrá igualmente los valores reales.",
+    "errors": {
+      "backup_blocked_by_policy": "Restauración bloqueada por las reglas de seguridad.",
+      "backup_confirmation_required": "Restaurar en esta conexión requiere una confirmación.",
+      "backup_database_required": "Esta conexión no tiene base de datos definida. Edítala y elige una.",
+      "backup_file_unreadable": "El archivo no existe, está vacío o no se puede leer.",
+      "backup_in_memory": "Una base de datos en memoria no se puede copiar ni restaurar.",
+      "backup_incomplete": "No se pudo leer la base de datos completa. Se conserva la copia anterior.",
+      "backup_read_only": "Esta conexión es de solo lectura: restauración rechazada.",
+      "backup_tls_not_offered": "Esta conexión exige TLS, pero el servidor no lo ofrece.",
+      "backup_tls_unsupported": "La herramienta de copia no puede aplicar el ajuste TLS de esta conexión.",
+      "backup_tool_missing": "Herramienta de copia no encontrada. Instálala o indica su ruta en los ajustes.",
+      "backup_truncated": "Esta copia está incompleta. No se ha restaurado nada.",
+      "backup_secret_option": "Esta opción de conexión contiene un secreto que la herramienta de copia expondría a otros programas.",
+      "backup_other_databases": "El archivo no contiene esta base de datos."
+    }
   },
   "contracts": {
     "title": "Contratos de datos",
@@ -4313,7 +4329,8 @@
     "confirmLabel": "Escriba \"{{name}}\" para confirmar",
     "start": "Iniciar restauración",
     "completed": "Restauración completada con éxito.",
-    "duckdbHint": "Elige el directorio producido previamente por EXPORT DATABASE."
+    "duckdbHint": "Elige el directorio producido previamente por EXPORT DATABASE.",
+    "failed": "La restauración ha fallado (código {{code}}). Las sentencias ejecutadas antes del error pueden seguir aplicadas."
   },
   "pluginLauncher": {
     "tooltip": "Complementos",

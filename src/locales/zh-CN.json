@@ -4074,7 +4074,23 @@
     "cancel": "取消",
     "cancelling": "取消中…",
     "outputDir": "输出目录",
-    "duckdbHint": "DuckDB EXPORT DATABASE 会写入一个包含 schema.sql 以及每张表对应一个文件的目录。"
+    "duckdbHint": "DuckDB EXPORT DATABASE 会写入一个包含 schema.sql 以及每张表对应一个文件的目录。",
+    "maskingWarning": "此连接设有脱敏规则，但备份仍会包含真实值。",
+    "errors": {
+      "backup_blocked_by_policy": "恢复已被安全规则阻止。",
+      "backup_confirmation_required": "恢复到此连接需要确认。",
+      "backup_database_required": "此连接未设置数据库。请编辑连接并选择一个。",
+      "backup_file_unreadable": "文件不存在、为空或无法读取。",
+      "backup_in_memory": "内存数据库无法备份或恢复。",
+      "backup_incomplete": "未能完整读取数据库，已保留之前的备份。",
+      "backup_read_only": "此连接为只读，已拒绝恢复。",
+      "backup_tls_not_offered": "此连接要求 TLS，但服务器未提供。",
+      "backup_tls_unsupported": "备份工具无法应用此连接的 TLS 设置。",
+      "backup_tool_missing": "未找到备份工具。请安装，或在设置中指定其路径。",
+      "backup_truncated": "此备份不完整。未恢复任何内容。",
+      "backup_secret_option": "此连接选项包含机密信息，备份工具会将其暴露给其他程序。",
+      "backup_other_databases": "文件中不包含此数据库。"
+    }
   },
   "contracts": {
     "title": "数据契约",
@@ -4291,7 +4307,8 @@
     "confirmLabel": "输入 \"{{name}}\" 以确认",
     "start": "开始恢复",
     "completed": "恢复成功完成。",
-    "duckdbHint": "请选择之前由 EXPORT DATABASE 生成的目录。"
+    "duckdbHint": "请选择之前由 EXPORT DATABASE 生成的目录。",
+    "failed": "恢复失败（代码 {{code}}）。出错前执行的语句可能仍然生效。"
   },
   "pluginLauncher": {
     "tooltip": "插件",

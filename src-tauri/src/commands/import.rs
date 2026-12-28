@@ -9,14 +9,16 @@ use tauri::State;
 use tracing::instrument;
 
 use super::parse_session_id;
-use crate::engine::sql_safety::split_sql_statements;
+use crate::engine::sql_safety::{SqlSafetyAnalysis, analyze_statements};
 use crate::engine::types::{Namespace, QueryId, RowData, Value};
-use crate::interceptor::{QueryExecutionResult, SafetyAction, map_environment};
+use crate::interceptor::{Environment, QueryExecutionResult, SafetyAction, map_environment};
 use qore_service::script::Script;
+use qore_sql::script_split::split_script;
 
 const READ_ONLY_BLOCKED: &str = "Operation blocked: read-only mode";
 const MUTATIONS_NOT_SUPPORTED: &str = "Mutations are not supported by this driver";
 const DANGEROUS_BLOCKED: &str = "Dangerous query blocked: confirmation required";
+const DANGEROUS_BLOCKED_POLICY: &str = "Dangerous query blocked by policy";
 const SAFETY_RULE_BLOCKED: &str = "Query blocked by safety rule";
 
 #[derive(Debug, Deserialize)]
@@ -601,11 +603,13 @@ pub async fn import_sql(
         error,
     };
 
-    let (session_manager, interceptor) = {
+    let (session_manager, interceptor, query_cache, policy) = {
         let state = state.lock().await;
         (
             Arc::clone(&state.session_manager),
             Arc::clone(&state.interceptor),
+            Arc::clone(&state.query_cache),
+            state.policy.clone(),
         )
     };
     let session = parse_session_id(&session_id)?;
@@ -636,16 +640,47 @@ pub async fn import_sql(
         Err(e) => return Ok(empty(Some(format!("Cannot read file: {e}")))),
     };
 
-    let statements = match split_sql_statements(driver.driver_id(), &sql) {
-        Ok(s) => s,
-        Err(e) => return Ok(empty(Some(e))),
+    let statements = match split_script(driver.driver_id(), &sql) {
+        Ok(statements) if statements.is_empty() => {
+            return Ok(empty(Some("Empty SQL".to_string())));
+        }
+        Ok(statements) => statements,
+        Err(e) => return Ok(empty(Some(e.to_string()))),
     };
+    let mut analysis = SqlSafetyAnalysis::READ;
+    let mut parse_error = None;
+    for statement in &statements {
+        match analyze_statements(driver.driver_id(), std::slice::from_ref(statement)) {
+            Ok(found) => analysis.merge(found),
+            Err(error) => parse_error = parse_error.or(Some(error)),
+        }
+    }
 
     let environment = session_manager
         .get_environment(session)
         .await
         .unwrap_or_else(|_| "development".to_string());
     let interceptor_env = map_environment(&environment);
+    if matches!(interceptor_env, Environment::Production)
+        && (analysis.is_dangerous || parse_error.is_some())
+    {
+        let needs_confirmation = policy.prod_require_confirmation || parse_error.is_some();
+        let refusal = if policy.prod_block_dangerous_sql {
+            Some(DANGEROUS_BLOCKED_POLICY)
+        } else if needs_confirmation && !acknowledged {
+            Some(DANGEROUS_BLOCKED)
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            let reason =
+                parse_error.map_or_else(String::new, |error| format!(": SQL parse error: {error}"));
+            return Ok(ImportSqlResponse {
+                total_statements: statements.len(),
+                ..empty(Some(format!("{refusal}{reason}")))
+            });
+        }
+    }
     let query_preview = format!("IMPORT SQL ({} statements)", statements.len());
     let interceptor_context = interceptor.build_context(
         &session_id,
@@ -655,7 +690,7 @@ pub async fn import_sql(
         read_only,
         acknowledged,
         Some(&database),
-        None,
+        Some(&analysis),
         true,
     );
 
@@ -697,23 +732,23 @@ pub async fn import_sql(
     let total = statements.len();
     let mut executed = 0usize;
     let mut errors: Vec<ImportSqlError> = Vec::new();
-    let script = Script::new(driver.as_ref(), session);
+    let script = Script::start(
+        Arc::clone(&driver),
+        session,
+        Some(&namespace),
+        QueryId::new(),
+    )
+    .await
+    .map_err(|e| e.sanitized_message())?;
 
-    for (idx, stmt) in statements.iter().enumerate() {
-        let trimmed = stmt.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        match script
-            .run(Some(namespace.clone()), trimmed, QueryId::new())
-            .await
-        {
+    for (idx, statement) in statements.iter().enumerate() {
+        match script.run(Some(namespace.clone()), statement.text).await {
             Ok(_) => executed += 1,
             Err(e) => {
                 errors.push(ImportSqlError {
                     statement_index: idx,
                     message: e.sanitized_message(),
-                    statement_preview: trimmed.chars().take(120).collect(),
+                    statement_preview: statement.text.chars().take(120).collect(),
                 });
                 if stop {
                     break;
@@ -733,6 +768,10 @@ pub async fn import_sql(
             message: error.sanitized_message(),
             statement_preview: String::new(),
         });
+    }
+
+    if let Some(key) = session_manager.connection_key(session).await {
+        query_cache.invalidate_connection(&key);
     }
 
     let failed = errors.len();

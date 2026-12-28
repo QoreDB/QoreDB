@@ -27,10 +27,12 @@ import {
   type BackupEvent,
   type BackupFormat,
   cancelBackup,
+  describeBackupError,
   PG_BACKUP_DRIVERS,
   type RestoreOptions,
   startRestore,
 } from '@/lib/tauri/backup';
+import { useWorkspace } from '@/providers/WorkspaceProvider';
 
 interface RestoreDialogProps {
   connection: SavedConnection | null;
@@ -44,12 +46,12 @@ type Phase = 'idle' | 'running' | 'done';
 function defaultExtensionsForDriver(driver: string): string[] {
   if (PG_BACKUP_DRIVERS.has(driver)) return ['sql', 'dump', 'tar'];
   if (driver === 'mongodb' || driver === 'documentdb') return ['archive', 'gz'];
-  if (driver === 'sqlite') return ['sql', 'sqlite'];
   return ['sql'];
 }
 
 export function RestoreDialog({ connection, database, open: isOpen, onClose }: RestoreDialogProps) {
   const { t } = useTranslation();
+  const { projectId } = useWorkspace();
   const [format, setFormat] = useState<BackupFormat>('sql');
   const [password, setPassword] = useState('');
   const [inputPath, setInputPath] = useState('');
@@ -84,13 +86,9 @@ export function RestoreDialog({ connection, database, open: isOpen, onClose }: R
   const driver = connection?.driver ?? 'postgres';
   const isPostgres = PG_BACKUP_DRIVERS.has(driver);
   const isDuckdb = driver === 'duckdb';
-  const expectedDb = database ?? '';
-  // File-based engines store a path in `database`, unfit for a title.
-  const titleName =
-    driver === 'sqlite' || isDuckdb ? connection?.name : (database ?? connection?.name);
-  // Confirmation only required when actually targeting a named database
-  const requiresConfirm = !!expectedDb;
-  const confirmOk = !requiresConfirm || confirmDb.trim() === expectedDb;
+  const isFileDatabase = driver === 'sqlite' || isDuckdb;
+  const targetName = database ?? connection?.name ?? '';
+  const confirmOk = confirmDb.trim() === targetName.trim();
 
   const pickInput = useCallback(async () => {
     if (isDuckdb) {
@@ -115,10 +113,6 @@ export function RestoreDialog({ connection, database, open: isOpen, onClose }: R
     setError(null);
 
     const options: RestoreOptions = {
-      driver,
-      host: connection.host,
-      port: connection.port,
-      username: connection.username || null,
       password: password || null,
       database: database ?? null,
       input_path: inputPath,
@@ -138,23 +132,23 @@ export function RestoreDialog({ connection, database, open: isOpen, onClose }: R
         }
       });
 
-      const outcome = await startRestore(options, connection.id, connection.project_id);
+      const outcome = await startRestore(options, connection.id, projectId);
       if (unlistenAll) unlistenAll();
 
       setPhase('done');
       setJobId(null);
       setCancelling(false);
       if (!outcome.success) {
-        setError(t('backup.exitedWithCode', { code: outcome.exit_code ?? 'signal' }));
+        setError(t('restore.failed', { code: outcome.exit_code ?? 'signal' }));
       }
     } catch (e) {
       if (unlistenAll) unlistenAll();
       setPhase('done');
       setJobId(null);
       setCancelling(false);
-      setError(e instanceof Error ? e.message : String(e));
+      setError(describeBackupError(t, e));
     }
-  }, [connection, database, confirmOk, driver, format, inputPath, password, t]);
+  }, [connection, database, confirmOk, format, inputPath, password, projectId, t]);
 
   const handleCancel = useCallback(async () => {
     if (!jobId || cancelling) return;
@@ -173,14 +167,17 @@ export function RestoreDialog({ connection, database, open: isOpen, onClose }: R
     <Dialog open={isOpen} onOpenChange={o => !o && onClose()}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{t('restore.dialogTitle', { name: titleName })}</DialogTitle>
+          <DialogTitle>{t('restore.dialogTitle', { name: targetName })}</DialogTitle>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
           <div className="flex items-start gap-2 p-3 rounded-md bg-warning/10 border border-warning/40 text-xs">
             <AlertTriangle size={14} className="text-warning shrink-0 mt-0.5" />
             <span className="text-warning-foreground">
-              {t('restore.destructiveWarning', { name: expectedDb || connection.name })}
+              {connection.environment === 'production' && (
+                <strong className="block">{t('environment.prodWarning')}</strong>
+              )}
+              {t('restore.destructiveWarning', { name: targetName })}
             </span>
           </div>
 
@@ -223,7 +220,7 @@ export function RestoreDialog({ connection, database, open: isOpen, onClose }: R
             </div>
           )}
 
-          {driver !== 'sqlite' && (
+          {!isFileDatabase && (
             <div>
               <Label className="text-xs text-muted-foreground">{t('backup.password')}</Label>
               <Input
@@ -236,20 +233,18 @@ export function RestoreDialog({ connection, database, open: isOpen, onClose }: R
             </div>
           )}
 
-          {requiresConfirm && (
-            <div>
-              <Label className="text-xs text-muted-foreground">
-                {t('restore.confirmLabel', { name: expectedDb })}
-              </Label>
-              <Input
-                value={confirmDb}
-                onChange={e => setConfirmDb(e.target.value)}
-                disabled={phase !== 'idle'}
-                placeholder={expectedDb}
-                className={confirmOk ? '' : 'border-destructive/60'}
-              />
-            </div>
-          )}
+          <div>
+            <Label className="text-xs text-muted-foreground">
+              {t('restore.confirmLabel', { name: targetName })}
+            </Label>
+            <Input
+              value={confirmDb}
+              onChange={e => setConfirmDb(e.target.value)}
+              disabled={phase !== 'idle'}
+              placeholder={targetName}
+              className={confirmOk ? '' : 'border-destructive/60'}
+            />
+          </div>
 
           {(phase === 'running' || phase === 'done') && (
             <div className="space-y-1">

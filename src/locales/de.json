@@ -4092,7 +4092,23 @@
     "cancel": "Abbrechen",
     "cancelling": "Wird abgebrochen…",
     "outputDir": "Ausgabeverzeichnis",
-    "duckdbHint": "DuckDB EXPORT DATABASE schreibt ein Verzeichnis mit schema.sql und einer Datei pro Tabelle."
+    "duckdbHint": "DuckDB EXPORT DATABASE schreibt ein Verzeichnis mit schema.sql und einer Datei pro Tabelle.",
+    "maskingWarning": "Diese Verbindung hat Maskierungsregeln. Das Backup enthält trotzdem die echten Werte.",
+    "errors": {
+      "backup_blocked_by_policy": "Wiederherstellung durch die Sicherheitsregeln blockiert.",
+      "backup_confirmation_required": "Die Wiederherstellung in diese Verbindung erfordert eine Bestätigung.",
+      "backup_database_required": "Für diese Verbindung ist keine Datenbank festgelegt. Bearbeite sie und wähle eine aus.",
+      "backup_file_unreadable": "Die Datei fehlt, ist leer oder nicht lesbar.",
+      "backup_in_memory": "Eine In-Memory-Datenbank kann weder gesichert noch wiederhergestellt werden.",
+      "backup_incomplete": "Die Datenbank konnte nicht vollständig gelesen werden. Das vorherige Backup bleibt erhalten.",
+      "backup_read_only": "Diese Verbindung ist schreibgeschützt: Wiederherstellung abgelehnt.",
+      "backup_tls_not_offered": "Diese Verbindung verlangt TLS, aber der Server bietet es nicht an.",
+      "backup_tls_unsupported": "Das Backup-Tool kann die TLS-Einstellung dieser Verbindung nicht anwenden.",
+      "backup_tool_missing": "Backup-Tool nicht gefunden. Installiere es oder gib seinen Pfad in den Einstellungen an.",
+      "backup_truncated": "Dieses Backup ist unvollständig. Es wurde nichts wiederhergestellt.",
+      "backup_secret_option": "Diese Verbindungsoption enthält ein Geheimnis, das das Backup-Tool für andere Programme sichtbar machen würde.",
+      "backup_other_databases": "Die Datei enthält diese Datenbank nicht."
+    }
   },
   "contracts": {
     "title": "Datenverträge",
@@ -4309,7 +4325,8 @@
     "confirmLabel": "Geben Sie \"{{name}}\" ein, um zu bestätigen",
     "start": "Wiederherstellung starten",
     "completed": "Wiederherstellung erfolgreich abgeschlossen.",
-    "duckdbHint": "Wähle das Verzeichnis, das zuvor von EXPORT DATABASE erzeugt wurde."
+    "duckdbHint": "Wähle das Verzeichnis, das zuvor von EXPORT DATABASE erzeugt wurde.",
+    "failed": "Wiederherstellung fehlgeschlagen (Code {{code}}). Vor dem Fehler ausgeführte Anweisungen können bestehen bleiben."
   },
   "pluginLauncher": {
     "tooltip": "Plugins",

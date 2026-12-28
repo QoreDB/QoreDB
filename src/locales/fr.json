@@ -4120,7 +4120,23 @@
     "cancel": "Annuler",
     "cancelling": "Annulation…",
     "outputDir": "Dossier de sortie",
-    "duckdbHint": "DuckDB EXPORT DATABASE écrit un dossier contenant schema.sql et un fichier par table."
+    "duckdbHint": "DuckDB EXPORT DATABASE écrit un dossier contenant schema.sql et un fichier par table.",
+    "maskingWarning": "Cette connexion a des règles de masquage. La sauvegarde contiendra quand même les vraies valeurs.",
+    "errors": {
+      "backup_blocked_by_policy": "Restauration bloquée par les règles de sécurité.",
+      "backup_confirmation_required": "Restaurer dans cette connexion exige une confirmation.",
+      "backup_database_required": "Aucune base définie pour cette connexion. Modifiez-la pour en choisir une.",
+      "backup_file_unreadable": "Fichier absent, vide ou illisible.",
+      "backup_in_memory": "Une base en mémoire ne peut être ni sauvegardée ni restaurée.",
+      "backup_incomplete": "La base n'a pas pu être lue en entier. La sauvegarde précédente est conservée.",
+      "backup_read_only": "Connexion en lecture seule : restauration refusée.",
+      "backup_tls_not_offered": "Cette connexion exige TLS, mais le serveur ne le propose pas.",
+      "backup_tls_unsupported": "L'outil de sauvegarde ne peut pas appliquer le réglage TLS de cette connexion.",
+      "backup_tool_missing": "Outil de sauvegarde introuvable. Installez-le ou indiquez son chemin dans les réglages.",
+      "backup_truncated": "Cette sauvegarde est incomplète. Rien n'a été restauré.",
+      "backup_secret_option": "Cette option de connexion contient un secret que l'outil de sauvegarde exposerait aux autres programmes.",
+      "backup_other_databases": "Le fichier ne contient pas cette base."
+    }
   },
   "contracts": {
     "title": "Contrats de données",
@@ -4337,7 +4353,8 @@
     "confirmLabel": "Saisissez \"{{name}}\" pour confirmer",
     "start": "Démarrer la restauration",
     "completed": "Restauration terminée avec succès.",
-    "duckdbHint": "Choisissez le dossier précédemment produit par EXPORT DATABASE."
+    "duckdbHint": "Choisissez le dossier précédemment produit par EXPORT DATABASE.",
+    "failed": "Échec de la restauration (code {{code}}). Les instructions exécutées avant l'erreur peuvent rester appliquées."
   },
   "pluginLauncher": {
     "tooltip": "Extensions",

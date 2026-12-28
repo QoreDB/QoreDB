@@ -209,6 +209,13 @@ QOREDB_TEST_POSTGRES_REQUIRED=true cargo test --manifest-path src-tauri/Cargo.to
 QOREDB_TEST_POSTGRES_REQUIRED=true cargo test --manifest-path src-tauri/Cargo.toml -p qoredb --features pro --test integration_databases time_travel_capture -- --nocapture
 ```
 
+Backup round trips use the installed `pg_dump`, `mysqldump` and client binaries,
+which must match the server versions, so they only run on request:
+
+```bash
+QOREDB_TEST_BACKUP_REQUIRED=true cargo test --manifest-path src-tauri/Cargo.toml -p qoredb --lib backup::live_tests -- --nocapture
+```
+
 Wait for readiness before running the test. Read the `Service` mapping and
 connection helpers in the test file for other services; do not derive environment
 variable names from a guessed driver ID. Use disposable local databases: these

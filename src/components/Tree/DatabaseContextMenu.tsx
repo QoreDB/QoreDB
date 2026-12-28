@@ -111,7 +111,7 @@ export function DatabaseContextMenu({
             {t(isHidden ? 'dbtree.unhide' : 'dbtree.hide')}
           </ContextMenuItem>
         )}
-        {canBackup && onBackup && onRestore ? (
+        {canBackup && onBackup ? (
           <>
             <ContextMenuSeparator />
             <ContextMenuSub>
@@ -130,10 +130,12 @@ export function DatabaseContextMenu({
                   <Download size={14} />
                   {t('connection.menu.backup')}
                 </ContextMenuItem>
-                <ContextMenuItem onSelect={onRestore}>
-                  <Upload size={14} />
-                  {t('connection.menu.restore')}
-                </ContextMenuItem>
+                {onRestore && (
+                  <ContextMenuItem onSelect={onRestore}>
+                    <Upload size={14} />
+                    {t('connection.menu.restore')}
+                  </ContextMenuItem>
+                )}
                 {canImportSql && onImportSql && (
                   <ContextMenuItem onSelect={onImportSql}>
                     <FileCode size={14} />

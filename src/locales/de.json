@@ -3465,7 +3465,8 @@
       "included": "Hinzugefügt: {{inserted}} · Geändert: {{updated}} · Gelöscht: {{deleted}}",
       "alreadyApplied": "· Bereits im Original: {{count}}",
       "sourceSchemaChanged": "Das Schema des Originals hat sich seit der Erstellung des Branches geändert. Prüfen Sie, ob die Migration noch passt.",
-      "unmarkedMasks": "Maskierte Zahlen und Daten sehen echt aus. Falls Sie welche von Hand in eine andere Spalte kopiert haben, entfernen Sie sie aus dem Skript.",
+      "unmarkedMasks": "QoreDB lässt die maskierten Werte aus, die es erkennt. Eine kurze Zahl oder eine geleerte Spalte, von Hand in eine andere Spalte kopiert, kann durchrutschen: Prüfen Sie das Skript.",
+      "triggers": "Diese Tabellen haben Trigger im Original: {{tables}}. Sie werden ebenfalls ausgeführt, obwohl der Branch bereits enthält, was seine eigenen geschrieben haben.",
       "excluded": "Ausgelassen",
       "typeChanged": "Typ geändert: nicht verglichen",
       "moreRows": "und {{count}} weitere",
@@ -3473,7 +3474,9 @@
         "noKey": "Kein Primärschlüssel",
         "keyChanged": "Schlüssel geändert",
         "keyMasked": "Schlüssel maskiert",
-        "sourceSchemaChanged": "Im Original geändert"
+        "sourceSchemaChanged": "Im Original geändert",
+        "maskRenamed": "Eine maskierte Spalte oder Tabelle wurde umbenannt oder ersetzt",
+        "virtual": "Virtuelle Tabelle: nicht verglichen"
       },
       "row": {
         "changedInSource": "auch im Original geändert",
@@ -3481,7 +3484,10 @@
         "keyTaken": "Schlüssel im Original vergeben",
         "maskedValue": "enthält einen maskierten Wert",
         "unwritable": "enthält einen in SQL nicht darstellbaren Wert",
-        "emptyKey": "Schlüssel ist leer"
+        "emptyKey": "Schlüssel ist leer",
+        "keyChanged": "ihr Schlüssel wurde geändert, ihre maskierten Werte gingen verloren",
+        "referenced": "andere Zeilen des Originals verweisen noch darauf",
+        "referenceExcluded": "verweist auf eine ausgelassene Zeile"
       }
     },
     "errors": {

@@ -3467,7 +3467,8 @@
       "included": "Adicionadas: {{inserted}} · Modificadas: {{updated}} · Excluídas: {{deleted}}",
       "alreadyApplied": "· Já no original: {{count}}",
       "sourceSchemaChanged": "O esquema do original mudou desde a criação do branch. Verifique se a migração ainda se aplica.",
-      "unmarkedMasks": "Números e datas mascarados parecem reais. Se você copiou algum manualmente para outra coluna, remova-o do script.",
+      "unmarkedMasks": "O QoreDB descarta os valores mascarados que reconhece. Um número curto, ou uma coluna esvaziada, copiado à mão para outra coluna pode passar: confira o script.",
+      "triggers": "Estas tabelas têm gatilhos no original: {{tables}}. Eles também serão executados, embora o branch já contenha o que os dele gravaram.",
       "excluded": "Deixado de fora",
       "typeChanged": "Tipo alterado: não comparadas",
       "moreRows": "e mais {{count}}",
@@ -3475,7 +3476,9 @@
         "noKey": "Sem chave primária",
         "keyChanged": "Sua chave mudou",
         "keyMasked": "Sua chave está mascarada",
-        "sourceSchemaChanged": "Mudou no original"
+        "sourceSchemaChanged": "Mudou no original",
+        "maskRenamed": "Uma coluna ou tabela mascarada foi renomeada ou substituída",
+        "virtual": "Tabela virtual: não comparada"
       },
       "row": {
         "changedInSource": "também alterada no original",
@@ -3483,7 +3486,10 @@
         "keyTaken": "chave já usada no original",
         "maskedValue": "contém um valor mascarado",
         "unwritable": "contém um valor que o SQL não pode expressar",
-        "emptyKey": "sua chave está vazia"
+        "emptyKey": "sua chave está vazia",
+        "keyChanged": "sua chave mudou e seus valores mascarados se perderiam",
+        "referenced": "outras linhas do original ainda fazem referência a ela",
+        "referenceExcluded": "faz referência a uma linha deixada de fora"
       }
     },
     "errors": {

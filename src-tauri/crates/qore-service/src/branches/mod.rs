@@ -5,6 +5,7 @@
 
 mod changes;
 mod plan;
+mod return_rows;
 mod return_script;
 mod rules;
 mod schema;

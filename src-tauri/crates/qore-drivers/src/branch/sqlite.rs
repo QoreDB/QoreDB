@@ -4,11 +4,13 @@
 //! in read-only mode. A copy of the file would carry the original values in its
 //! free pages, its indexes and its statistics.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::TryStreamExt;
 use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqliteRow};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Row, Sqlite, SqliteConnection};
 
@@ -19,8 +21,8 @@ use super::{
 use crate::drivers::sqlite::SqliteDriver;
 use qore_core::branch::{
     BranchEngine, BranchTable, Cell, ChangeCounts, CopyObserver, CopyProgress, CopyReport,
-    CopyRequest, DiffColumn, DiffRequest, MaskKind, MaskStrategy, RowChange, SkippedObject,
-    TableRef,
+    CopyRequest, DiffColumn, DiffRequest, MaskKind, MaskStrategy, RowChange, RowLink,
+    SkippedObject, TableRef,
 };
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::substitution::{decode_hex, encode_hex};
@@ -478,14 +480,18 @@ impl Copy<'_> {
         let declaration: String = table
             .sql
             .chars()
-            .filter(|c| !c.is_whitespace() && !matches!(c, '\'' | '"'))
+            .filter(|c| !c.is_whitespace() && !matches!(c, '\'' | '"' | '`' | '[' | ']'))
             .collect::<String>()
             .to_ascii_lowercase();
         let name = quote_ident(&table.name);
-        if declaration.contains("usingfts") && declaration.contains(",content=") {
-            let without_content =
-                declaration.contains(",content=,") || declaration.contains(",content=)");
-            if without_content {
+        // `content` may be any of the arguments, the first one included.
+        let content = declaration
+            .split_once('(')
+            .into_iter()
+            .flat_map(|(_, arguments)| arguments.split([',', '(', ')']))
+            .find_map(|argument| argument.strip_prefix("content="));
+        if let Some(content) = content.filter(|_| declaration.contains("usingfts")) {
+            if content.is_empty() {
                 self.skip("index", &table.name, "contentless full-text index");
                 return Ok(());
             }
@@ -687,7 +693,7 @@ impl Syntax for SqliteSyntax {
         cell_sql(value)
     }
 
-    fn same_key(&self, left: &str, right: &str) -> String {
+    fn same_key(&self, left: &str, right: &str, _data_type: &str) -> String {
         format!("{left} IS {right}")
     }
 
@@ -880,6 +886,129 @@ impl BranchEngine for SqliteDriver {
         let differs = fetch_number(&mut conn, &sql).await? != 0;
         let _ = conn.close().await;
         Ok(differs)
+    }
+
+    /// SQLite accepts empty values in a primary key, any number of times.
+    async fn has_empty_key(
+        &self,
+        session: SessionId,
+        base: Option<&Path>,
+        table: &TableRef,
+        key: &[String],
+    ) -> EngineResult<bool> {
+        let mut conn = open(&self.database_path(session).await?, false).await?;
+        let mut databases = vec!["main"];
+        if let Some(base) = base {
+            attach(&mut conn, base, BASE).await?;
+            databases.push(BASE);
+        }
+        let empty: Vec<String> = key
+            .iter()
+            .map(|column| format!("{} IS NULL", quote_ident(column)))
+            .collect();
+        let exists: Vec<String> = databases
+            .iter()
+            .map(|database| {
+                format!(
+                    "EXISTS (SELECT 1 FROM {database}.{} WHERE {})",
+                    quote_ident(&table.name),
+                    empty.join(" OR ")
+                )
+            })
+            .collect();
+        let found = fetch_number(&mut conn, &format!("SELECT {}", exists.join(" OR "))).await?;
+        let _ = conn.close().await;
+        Ok(found != 0)
+    }
+
+    async fn held_contents(
+        &self,
+        session: SessionId,
+        table: &TableRef,
+        column: &DiffColumn,
+        wanted: &HashSet<String>,
+    ) -> EngineResult<HashSet<String>> {
+        let mut conn = open(&self.database_path(session).await?, false).await?;
+        let sql = format!(
+            "SELECT {} FROM main.{}",
+            cell_sql(&quote_ident(&column.name)),
+            quote_ident(&table.name)
+        );
+        let mut held = HashSet::new();
+        {
+            let mut rows = sqlx::query(AssertSqlSafe(sql)).fetch(&mut conn);
+            while let Some(row) = rows.try_next().await.map_err(failed)? {
+                held.extend(
+                    read_cell(&row, 0)?
+                        .telling()
+                        .filter(|text| wanted.contains(text)),
+                );
+            }
+        }
+        let _ = conn.close().await;
+        Ok(held)
+    }
+
+    async fn referencing_rows(
+        &self,
+        session: SessionId,
+        link: &RowLink,
+        keys: &[Vec<Cell>],
+    ) -> EngineResult<Vec<(usize, Vec<Cell>)>> {
+        let mut conn = open(&self.database_path(session).await?, false).await?;
+        let names: Vec<String> = (0..link.parent_key.len())
+            .map(|rank| format!("k{rank}"))
+            .collect();
+        let same_key: Vec<String> = link
+            .parent_key
+            .iter()
+            .zip(&names)
+            .map(|(column, name)| format!("p.{} IS q.{name}", quote_ident(&column.name)))
+            .collect();
+        // The collation is that of the referenced column, on the left.
+        let references: Vec<String> = link
+            .columns
+            .iter()
+            .map(|(child, parent)| format!("p.{} = c.{}", quote_ident(parent), quote_ident(child)))
+            .collect();
+        let fields: Vec<String> = link
+            .child_key
+            .iter()
+            .map(|column| {
+                format!(
+                    ", {}",
+                    cell_sql(&format!("c.{}", quote_ident(&column.name)))
+                )
+            })
+            .collect();
+        let mut found = Vec::new();
+        for (chunk, wanted) in keys.chunks(KEYS_AT_ONCE).enumerate() {
+            let values: Vec<String> = wanted
+                .iter()
+                .enumerate()
+                .map(|(rank, cells)| {
+                    let cells: Vec<String> = cells.iter().map(literal).collect();
+                    format!("({}, {})", chunk * KEYS_AT_ONCE + rank, cells.join(", "))
+                })
+                .collect();
+            let sql = format!(
+                "WITH q(rank, {}) AS (VALUES {}) SELECT DISTINCT q.rank{} \
+                 FROM q CROSS JOIN main.{} p ON {} CROSS JOIN main.{} c ON {}",
+                names.join(", "),
+                values.join(", "),
+                fields.concat(),
+                quote_ident(&link.parent.name),
+                same_key.join(" AND "),
+                quote_ident(&link.child.name),
+                references.join(" AND ")
+            );
+            for row in &fetch(&mut conn, &sql).await? {
+                let rank = get::<i64>(row, 0)? as usize;
+                found.push((rank, read_cells(row, 1, link.child_key.len())?));
+            }
+        }
+        let _ = conn.close().await;
+        Ok(found)
     }
 
     async fn read_rows(

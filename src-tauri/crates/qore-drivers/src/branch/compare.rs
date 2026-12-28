@@ -9,7 +9,7 @@ use qore_core::error::EngineResult;
 pub(super) trait Syntax {
     /// The exact content of a value, in a form that [`ChangeRow::cell`] reads.
     fn cell(&self, value: &str, data_type: &str) -> String;
-    fn same_key(&self, left: &str, right: &str) -> String;
+    fn same_key(&self, left: &str, right: &str, data_type: &str) -> String;
     /// Stricter than the equality of the engine.
     fn differs(&self, left: &str, right: &str, data_type: &str) -> String;
     fn differs_from_default(&self, value: &str, default: &str) -> String;
@@ -43,9 +43,10 @@ impl Comparison<'_> {
             .key
             .iter()
             .map(|column| {
+                let data_type = self.key_type(column);
                 let column = quote_ident(column);
                 self.syntax
-                    .same_key(&format!("w.{column}"), &format!("b.{column}"))
+                    .same_key(&format!("w.{column}"), &format!("b.{column}"), data_type)
             })
             .collect::<Vec<_>>()
             .join(" AND ")

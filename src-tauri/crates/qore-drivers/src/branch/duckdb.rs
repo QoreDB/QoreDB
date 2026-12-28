@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use duckdb::Connection;
+use duckdb::types::Value as DuckValue;
 
 use super::compare::{ChangeRow, Comparison, Syntax};
 use super::{
@@ -21,7 +22,7 @@ use crate::create_table_sql;
 use crate::drivers::duckdb::{DuckDbDriver, DuckDbSession};
 use qore_core::branch::{
     BranchEngine, BranchTable, Cell, ChangeCounts, CopyObserver, CopyProgress, CopyReport,
-    CopyRequest, DiffColumn, DiffRequest, MaskKind, MaskStrategy, RowChange, TableRef,
+    CopyRequest, DiffColumn, DiffRequest, MaskKind, MaskStrategy, RowChange, RowLink, TableRef,
 };
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::types::{Namespace, SessionId};
@@ -114,6 +115,8 @@ fn is_number(data_type: &str) -> bool {
     )
 }
 
+/// Written with the functions of the core only: the application is built without
+/// the JSON and ICU extensions, which DuckDB would try to download.
 struct DuckDbSyntax;
 
 impl DuckDbSyntax {
@@ -145,22 +148,37 @@ impl Syntax for DuckDbSyntax {
     fn cell(&self, value: &str, data_type: &str) -> String {
         match data_type {
             "BLOB" => format!("lower(hex({value}))"),
-            // The text of an instant otherwise depends on the session.
-            "TIMESTAMP WITH TIME ZONE" => {
-                format!("CAST({value} AT TIME ZONE 'UTC' AS VARCHAR) || '+00'")
-            }
+            // The text of an instant otherwise depends on the session. `AT TIME
+            // ZONE` belongs to an extension.
+            "TIMESTAMP WITH TIME ZONE" => format!(
+                "CASE WHEN isfinite({value}) \
+                 THEN CAST(make_timestamp(epoch_us({value})) AS VARCHAR) || '+00' \
+                 ELSE CAST({value} AS VARCHAR) END"
+            ),
             _ => format!("CAST({value} AS VARCHAR)"),
         }
     }
 
-    fn same_key(&self, left: &str, right: &str) -> String {
-        format!("{left} = {right}")
+    /// With a collation, a primary key accepts `a` and `A`, which `=` then holds
+    /// as one.
+    fn same_key(&self, left: &str, right: &str, data_type: &str) -> String {
+        if is_text(data_type) {
+            format!(
+                "{left} = {right} AND \
+                 encode(CAST({left} AS VARCHAR)) = encode(CAST({right} AS VARCHAR))"
+            )
+        } else {
+            format!("{left} = {right}")
+        }
     }
 
     /// A collation may hold `a` and `A` as equal.
     fn differs(&self, left: &str, right: &str, data_type: &str) -> String {
         if is_text(data_type) {
-            format!("encode({left}) IS DISTINCT FROM encode({right})")
+            // Without its extension, JSON does not become text on its own.
+            format!(
+                "encode(CAST({left} AS VARCHAR)) IS DISTINCT FROM encode(CAST({right} AS VARCHAR))"
+            )
         } else {
             format!("{left} IS DISTINCT FROM {right}")
         }
@@ -286,17 +304,25 @@ fn source_tables(conn: &Connection, database: &str) -> EngineResult<Vec<SourceTa
     )? {
         columns.entry(table).or_default().push(column);
     }
-    // Names of columns as a JSON list: any character may appear in them.
     let references = rows(
         conn,
         &format!(
             "SELECT schema_name, table_name, referenced_table, \
-             to_json(constraint_column_names)::VARCHAR, to_json(referenced_column_names)::VARCHAR \
+             constraint_column_names, referenced_column_names \
              FROM duckdb_constraints() WHERE {filter} AND constraint_type = 'FOREIGN KEY'"
         ),
         |row| {
             let list = |index| -> Outcome<Vec<String>> {
-                Ok(serde_json::from_str(&row.get::<_, String>(index)?).unwrap_or_default())
+                let DuckValue::List(names) = row.get(index)? else {
+                    return Ok(Vec::new());
+                };
+                Ok(names
+                    .into_iter()
+                    .filter_map(|name| match name {
+                        DuckValue::Text(name) => Some(name),
+                        _ => None,
+                    })
+                    .collect())
             };
             Ok((
                 reference(row)?,
@@ -688,6 +714,12 @@ fn copy(
         .unwrap_or_default();
     detach(conn, COPY);
     detach(conn, MASKS);
+    // It would otherwise write original values beside the source when it runs
+    // out of memory.
+    let spill = request.target.with_file_name("spill");
+    if let Some(spill) = spill.to_str() {
+        execute(conn, &format!("SET temp_directory = {}", quote_text(spill)))?;
+    }
     let copied = execute(
         conn,
         &format!(
@@ -712,6 +744,24 @@ fn copy(
     detach(conn, MASKS);
     detach(conn, COPY);
     copied
+}
+
+/// Rows of `VALUES`, each with its rank.
+fn key_values(first: usize, keys: &[Vec<Cell>], types: &[&str]) -> EngineResult<Vec<String>> {
+    keys.iter()
+        .enumerate()
+        .map(|(rank, cells)| {
+            let cells: Option<Vec<String>> = cells
+                .iter()
+                .zip(types)
+                .map(|(cell, data_type)| literal(cell, data_type))
+                .collect();
+            let cells = cells.ok_or_else(|| {
+                EngineError::not_supported("This type of key cannot be looked up")
+            })?;
+            Ok(format!("({}, {})", first + rank, cells.join(", ")))
+        })
+        .collect()
 }
 
 fn comparison<'a>(request: &'a DiffRequest, database: &str) -> Comparison<'a> {
@@ -934,6 +984,106 @@ impl BranchEngine for DuckDbDriver {
         .await
     }
 
+    async fn held_contents(
+        &self,
+        session: SessionId,
+        table: &TableRef,
+        column: &DiffColumn,
+        wanted: &HashSet<String>,
+    ) -> EngineResult<HashSet<String>> {
+        let session = self.get_session(session).await?;
+        let (table, column, wanted) = (table.clone(), column.clone(), wanted.clone());
+        Self::alone(&session, move |conn, path| {
+            let sql = format!(
+                "SELECT {} FROM {}",
+                DuckDbSyntax.cell(&quote_ident(&column.name), &column.data_type),
+                qualified(&main_database(conn, path)?, &table)
+            );
+            let mut statement = conn.prepare(&sql).map_err(failed)?;
+            let mut rows = statement.query([]).map_err(failed)?;
+            let mut held = HashSet::new();
+            while let Some(row) = rows.next().map_err(failed)? {
+                held.extend(
+                    read_cell(row, 0, &column.data_type)?
+                        .telling()
+                        .filter(|text| wanted.contains(text)),
+                );
+            }
+            Ok(held)
+        })
+        .await
+    }
+
+    async fn referencing_rows(
+        &self,
+        session: SessionId,
+        link: &RowLink,
+        keys: &[Vec<Cell>],
+    ) -> EngineResult<Vec<(usize, Vec<Cell>)>> {
+        let session = self.get_session(session).await?;
+        let (link, keys) = (link.clone(), keys.to_vec());
+        Self::alone(&session, move |conn, path| {
+            let database = main_database(conn, path)?;
+            let types: Vec<&str> = link
+                .parent_key
+                .iter()
+                .map(|column| column.data_type.as_str())
+                .collect();
+            let names: Vec<String> = (0..types.len()).map(|rank| format!("k{rank}")).collect();
+            let same_key: Vec<String> = link
+                .parent_key
+                .iter()
+                .zip(&names)
+                .map(|(column, name)| {
+                    let value = format!("p.{}", quote_ident(&column.name));
+                    DuckDbSyntax.same_key(&value, &format!("q.{name}"), &column.data_type)
+                })
+                .collect();
+            let references: Vec<String> = link
+                .columns
+                .iter()
+                .map(|(child, parent)| {
+                    format!("p.{} = c.{}", quote_ident(parent), quote_ident(child))
+                })
+                .collect();
+            let fields: Vec<String> = link
+                .child_key
+                .iter()
+                .map(|column| {
+                    let value = format!("c.{}", quote_ident(&column.name));
+                    format!(", {}", DuckDbSyntax.cell(&value, &column.data_type))
+                })
+                .collect();
+            let mut found = Vec::new();
+            for (chunk, wanted) in keys.chunks(KEYS_AT_ONCE).enumerate() {
+                let sql = format!(
+                    "SELECT DISTINCT q.rank{} FROM (VALUES {}) q(rank, {}) \
+                     JOIN {} p ON {} JOIN {} c ON {}",
+                    fields.concat(),
+                    key_values(chunk * KEYS_AT_ONCE, wanted, &types)?.join(", "),
+                    names.join(", "),
+                    qualified(&database, &link.parent),
+                    same_key.join(" AND "),
+                    qualified(&database, &link.child),
+                    references.join(" AND ")
+                );
+                let mut statement = conn.prepare(&sql).map_err(failed)?;
+                let mut rows = statement.query([]).map_err(failed)?;
+                while let Some(row) = rows.next().map_err(failed)? {
+                    let key = link
+                        .child_key
+                        .iter()
+                        .enumerate()
+                        .map(|(index, column)| read_cell(row, index + 1, &column.data_type))
+                        .collect::<EngineResult<Vec<Cell>>>()?;
+                    found.push((row.get::<_, i64>(0).map_err(failed)? as usize, key));
+                }
+            }
+            Ok(found)
+        })
+        .await
+    }
+
     async fn read_rows(
         &self,
         session: SessionId,
@@ -954,36 +1104,28 @@ impl BranchEngine for DuckDbDriver {
                     format!(", {}", DuckDbSyntax.cell(&value, &column.data_type))
                 })
                 .collect();
-            let key_type = |name: &String| {
-                columns
-                    .iter()
-                    .find(|column| column.name == *name)
-                    .map_or("VARCHAR", |column| column.data_type.as_str())
-            };
+            let key_types: Vec<&str> = key
+                .iter()
+                .map(|name| {
+                    columns
+                        .iter()
+                        .find(|column| column.name == *name)
+                        .map_or("VARCHAR", |column| column.data_type.as_str())
+                })
+                .collect();
             let names: Vec<String> = (0..key.len()).map(|rank| format!("k{rank}")).collect();
             let same_key: Vec<String> = key
                 .iter()
                 .zip(&names)
-                .map(|(column, name)| format!("t.{} = q.{name}", quote_ident(column)))
+                .zip(&key_types)
+                .map(|((column, name), data_type)| {
+                    let column = format!("t.{}", quote_ident(column));
+                    DuckDbSyntax.same_key(&column, &format!("q.{name}"), data_type)
+                })
                 .collect();
             let mut found = vec![None; keys.len()];
             for (chunk, wanted) in keys.chunks(KEYS_AT_ONCE).enumerate() {
-                let mut values = Vec::with_capacity(wanted.len());
-                for (rank, cells) in wanted.iter().enumerate() {
-                    let cells: Option<Vec<String>> = cells
-                        .iter()
-                        .zip(&key)
-                        .map(|(cell, name)| literal(cell, key_type(name)))
-                        .collect();
-                    let cells = cells.ok_or_else(|| {
-                        EngineError::not_supported("This type of key cannot be looked up")
-                    })?;
-                    values.push(format!(
-                        "({}, {})",
-                        chunk * KEYS_AT_ONCE + rank,
-                        cells.join(", ")
-                    ));
-                }
+                let values = key_values(chunk * KEYS_AT_ONCE, wanted, &key_types)?;
                 let sql = format!(
                     "SELECT q.rank{} FROM (VALUES {}) q(rank, {}) JOIN {} t ON {}",
                     fields.concat(),
@@ -1011,6 +1153,10 @@ impl BranchEngine for DuckDbDriver {
 
     fn literal(&self, cell: &Cell, data_type: &str) -> Option<String> {
         literal(cell, data_type)
+    }
+
+    fn key_condition(&self, column: &str, literal: &str, data_type: &str) -> String {
+        DuckDbSyntax.same_key(column, literal, data_type)
     }
 
     fn quote_table(&self, table: &TableRef) -> String {

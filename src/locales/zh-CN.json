@@ -3450,7 +3450,8 @@
       "included": "新增：{{inserted}} · 修改：{{updated}} · 删除：{{deleted}}",
       "alreadyApplied": "· 原数据库中已存在：{{count}}",
       "sourceSchemaChanged": "自创建分支以来，原数据库的架构已更改。请确认迁移仍然适用。",
-      "unmarkedMasks": "被屏蔽的数字和日期看起来像真实值。如果您曾手动将其复制到其他列，请从脚本中删除。",
+      "unmarkedMasks": "QoreDB 会排除它能识别的被屏蔽的值。手动复制到其他列的短数字或被清空的列可能会漏过，请检查脚本。",
+      "triggers": "原数据库中的这些表带有触发器：{{tables}}。它们也会执行，而分支中已包含其自身触发器写入的内容。",
       "excluded": "未包含",
       "typeChanged": "类型已更改：未比较",
       "moreRows": "以及另外 {{count}} 项",
@@ -3458,7 +3459,9 @@
         "noKey": "没有主键",
         "keyChanged": "键已更改",
         "keyMasked": "键已屏蔽",
-        "sourceSchemaChanged": "原数据库中已更改"
+        "sourceSchemaChanged": "原数据库中已更改",
+        "maskRenamed": "被屏蔽的列或表已被重命名或替换",
+        "virtual": "虚拟表：不比较"
       },
       "row": {
         "changedInSource": "原数据库中也已更改",
@@ -3466,7 +3469,10 @@
         "keyTaken": "该键已被使用",
         "maskedValue": "包含被屏蔽的值",
         "unwritable": "包含 SQL 无法表示的值",
-        "emptyKey": "键为空"
+        "emptyKey": "键为空",
+        "keyChanged": "其键已更改，被屏蔽的值会丢失",
+        "referenced": "原数据库中仍有其他行引用它",
+        "referenceExcluded": "引用了被排除的行"
       }
     },
     "errors": {

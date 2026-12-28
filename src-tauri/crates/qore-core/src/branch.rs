@@ -3,6 +3,7 @@
 //! What an engine provides so that a database can have local branches: a masked
 //! copy, and the comparison of two copies.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -48,6 +49,26 @@ pub enum Cell {
     RawText(String),
 }
 
+/// Shorter contents are equal by chance.
+const TELLING_LENGTH: usize = 3;
+
+impl Cell {
+    /// Its content in a form that columns of different types share: `1.50` and
+    /// `1.5` are one number. `None` when it is too short to tell where it comes
+    /// from, or when it is not written as text.
+    pub fn telling(&self) -> Option<String> {
+        let text = match self {
+            Cell::Text(text) => text.as_str(),
+            Cell::Number(text) if text.contains('.') && !text.contains(['e', 'E']) => {
+                text.trim_end_matches('0').trim_end_matches('.')
+            }
+            Cell::Number(text) => text.as_str(),
+            Cell::Null | Cell::Blob(_) | Cell::RawText(_) => return None,
+        };
+        (text.trim_start_matches('-').len() >= TELLING_LENGTH).then(|| text.to_string())
+    }
+}
+
 /// How a masked column is replaced, from its type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,7 +107,8 @@ pub struct ColumnMask {
 }
 
 pub struct CopyRequest {
-    /// Must not exist yet.
+    /// Must not exist yet. The engine may leave temporary files beside it, that
+    /// the caller deletes.
     pub target: std::path::PathBuf,
     pub masks: Vec<ColumnMask>,
     pub substitution: Substitution,
@@ -143,6 +165,18 @@ pub struct DiffRequest {
     pub columns: Vec<DiffColumn>,
     /// Names of the masked columns among `columns`.
     pub masked: Vec<String>,
+}
+
+/// A foreign key, seen from the rows that it references.
+#[derive(Debug, Clone)]
+pub struct RowLink {
+    pub parent: TableRef,
+    pub parent_key: Vec<DiffColumn>,
+    pub child: TableRef,
+    /// Empty when the rows of the child need not be told apart.
+    pub child_key: Vec<DiffColumn>,
+    /// Columns of the child, each with the one that it references.
+    pub columns: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -230,6 +264,37 @@ pub trait BranchEngine: Send + Sync {
         columns: &[String],
     ) -> EngineResult<bool>;
 
+    /// Whether a row of the database, or of `base`, has an empty column in its
+    /// key. Most engines refuse one.
+    async fn has_empty_key(
+        &self,
+        session: SessionId,
+        base: Option<&Path>,
+        table: &TableRef,
+        key: &[String],
+    ) -> EngineResult<bool> {
+        let _ = (session, base, table, key);
+        Ok(false)
+    }
+
+    /// Those of `wanted` that a column holds, as [`Cell::telling`] writes them.
+    async fn held_contents(
+        &self,
+        session: SessionId,
+        table: &TableRef,
+        column: &DiffColumn,
+        wanted: &HashSet<String>,
+    ) -> EngineResult<HashSet<String>>;
+
+    /// The rows that reference those with these keys: for each, the rank of the
+    /// key that it depends on, then its own key.
+    async fn referencing_rows(
+        &self,
+        session: SessionId,
+        link: &RowLink,
+        keys: &[Vec<Cell>],
+    ) -> EngineResult<Vec<(usize, Vec<Cell>)>>;
+
     /// The rows with these keys, in the same order.
     async fn read_rows(
         &self,
@@ -243,6 +308,13 @@ pub trait BranchEngine: Send + Sync {
     /// SQL that gives this exact value to a column of that type, `None` when
     /// the engine cannot write it.
     fn literal(&self, cell: &Cell, data_type: &str) -> Option<String>;
+
+    /// Condition that only the row with this value in a column of its key meets.
+    /// Both are written in SQL.
+    fn key_condition(&self, column: &str, literal: &str, data_type: &str) -> String {
+        let _ = data_type;
+        format!("{column} = {literal}")
+    }
 
     fn quote_table(&self, table: &TableRef) -> String;
 }

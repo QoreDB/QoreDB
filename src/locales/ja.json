@@ -3450,7 +3450,8 @@
       "included": "追加：{{inserted}} · 変更：{{updated}} · 削除：{{deleted}}",
       "alreadyApplied": "· 反映済み：{{count}}",
       "sourceSchemaChanged": "ブランチの作成後に元のスキーマが変更されました。マイグレーションがまだ適用できるか確認してください。",
-      "unmarkedMasks": "マスクされた数値や日付は本物のように見えます。手作業で別の列にコピーした場合は、スクリプトから取り除いてください。",
+      "unmarkedMasks": "QoreDB は認識できるマスク済みの値を除外します。短い数値や空にされた列を手作業で別の列にコピーした場合は残ることがあります。スクリプトを確認してください。",
+      "triggers": "元のデータベースの次のテーブルにはトリガーがあります: {{tables}}。ブランチにはブランチ側のトリガーが書き込んだ内容がすでに含まれていますが、これらも実行されます。",
       "excluded": "対象外",
       "typeChanged": "型の変更により未比較",
       "moreRows": "ほか {{count}} 件",
@@ -3458,7 +3459,9 @@
         "noKey": "主キーなし",
         "keyChanged": "キーが変更された",
         "keyMasked": "キーがマスクされている",
-        "sourceSchemaChanged": "元のデータベースで変更された"
+        "sourceSchemaChanged": "元のデータベースで変更された",
+        "maskRenamed": "マスクされた列またはテーブルの名前が変更されたか、置き換えられました",
+        "virtual": "仮想テーブル: 比較されません"
       },
       "row": {
         "changedInSource": "元のデータベースでも変更",
@@ -3466,7 +3469,10 @@
         "keyTaken": "キーは使用済み",
         "maskedValue": "マスクされた値を含む",
         "unwritable": "SQL で表せない値を含む",
-        "emptyKey": "キーが空"
+        "emptyKey": "キーが空",
+        "keyChanged": "キーが変更され、マスクされた値が失われます",
+        "referenced": "元のデータベースの他の行がまだ参照しています",
+        "referenceExcluded": "除外された行を参照しています"
       }
     },
     "errors": {

@@ -126,6 +126,13 @@ function ReturnScripts({ branchId, name }: BranchReturnPanelProps) {
             <Warning>{t('branches.return.sourceSchemaChanged')}</Warning>
           )}
           {result.hasUnmarkedMasks && <Warning>{t('branches.return.unmarkedMasks')}</Warning>}
+          {result.tablesWithTriggers.length > 0 && (
+            <Warning>
+              {t('branches.return.triggers', {
+                tables: result.tablesWithTriggers.map(tableLabel).join(', '),
+              })}
+            </Warning>
+          )}
 
           <Script
             title={t('branches.return.migration')}

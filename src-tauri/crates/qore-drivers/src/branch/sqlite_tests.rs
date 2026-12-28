@@ -301,6 +301,8 @@ async fn full_text_indexes_follow_the_masked_table() {
          INSERT INTO people VALUES (1, 'alice@secret.io', 'likes rust'), (2, 'bob@secret.io', 'likes go');
          CREATE VIRTUAL TABLE people_idx USING fts5(email, bio, content='people', content_rowid='id');
          INSERT INTO people_idx(people_idx) VALUES ('rebuild');
+         CREATE VIRTUAL TABLE first_idx USING fts5(content=[people], content_rowid='id', email);
+         INSERT INTO first_idx(first_idx) VALUES ('rebuild');
          CREATE VIRTUAL TABLE notes USING fts5(email, body);
          INSERT INTO notes VALUES ('carol@secret.io', 'hello');
          CREATE VIRTUAL TABLE boxes USING rtree(id, x0, x1);
@@ -317,7 +319,10 @@ async fn full_text_indexes_follow_the_masked_table() {
     assert!(report.skipped.is_empty(), "{report:?}");
     let find = |word: &str| format!("SELECT rowid FROM people_idx WHERE people_idx MATCH '{word}'");
     assert_eq!(fixture.numbers("copy.db", &find("rust")).await, [1]);
-    assert!(fixture.numbers("copy.db", &find("alice")).await.is_empty());
+    for index in ["people_idx", "first_idx"] {
+        let sql = find("alice").replace("people_idx", index);
+        assert!(fixture.numbers("copy.db", &sql).await.is_empty(), "{index}");
+    }
     assert_eq!(
         fixture.numbers("copy.db", "SELECT id FROM boxes").await,
         [4]

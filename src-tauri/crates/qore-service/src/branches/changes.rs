@@ -119,7 +119,7 @@ pub struct RowsPage {
     pub source: SourceState,
 }
 
-type Tables = HashMap<TableRef, (BranchTable, TableSchema)>;
+pub(super) type Tables = HashMap<TableRef, (BranchTable, TableSchema)>;
 
 async fn tables_of(file: &FileSession) -> Result<Tables, ServiceError> {
     Ok(describe(file)
@@ -243,7 +243,7 @@ pub(super) struct TableComparison {
 }
 
 /// `Err` when the rows cannot be told apart.
-pub(super) fn compare_table(
+fn compare_table(
     table: &TableRef,
     base: Option<&TableSchema>,
     work: &TableSchema,
@@ -339,6 +339,39 @@ impl OpenBranch {
         }
     }
 
+    /// `Err` when the rows cannot be told apart.
+    pub async fn compare(
+        &self,
+        table: &TableRef,
+        masks: &[ColumnMask],
+    ) -> Result<Result<TableComparison, KeylessReason>, ServiceError> {
+        let base = self.base_tables.get(table).map(|(_, schema)| schema);
+        let (_, work) = &self.work_tables[table];
+        let comparison = match compare_table(table, base, work, masks) {
+            Ok(comparison) => comparison,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        let key = &comparison.request.key;
+        let may_be_empty = work.columns.iter().any(|column| {
+            // Alone, it is the number of the row in SQLite: never empty.
+            let is_row_number = key.len() == 1 && column.data_type.eq_ignore_ascii_case("INTEGER");
+            column.nullable && !is_row_number && key.contains(&column.name)
+        });
+        let is_empty = may_be_empty
+            && engine(&self.work)?
+                .has_empty_key(
+                    self.work.session,
+                    base.map(|_| self.witness.as_path()),
+                    table,
+                    key,
+                )
+                .await?;
+        Ok(match is_empty {
+            true => Err(KeylessReason::NoKey),
+            false => Ok(comparison),
+        })
+    }
+
     /// Whether a table without a key changed. A new one did if it has rows,
     /// which nothing can tell apart: they count as such.
     pub async fn keyless_differs(&self, table: &TableRef) -> Result<bool, ServiceError> {
@@ -384,7 +417,7 @@ impl OpenBranch {
                 content_differs: None,
                 uncompared_columns: Vec::new(),
             };
-            let Some((listed, work)) = self.work_tables.get(table) else {
+            let Some((listed, _)) = self.work_tables.get(table) else {
                 found.status = TableStatus::Removed;
                 changes.tables.push(found);
                 continue;
@@ -394,7 +427,7 @@ impl OpenBranch {
                 changes.tables.push(found);
                 continue;
             }
-            match compare_table(table, base.map(|(_, schema)| schema), work, &record.masks) {
+            match self.compare(table, &record.masks).await? {
                 Ok(comparison) => {
                     let counts = engine
                         .count_changes(self.work.session, &self.witness, &comparison.request)
@@ -439,8 +472,8 @@ pub async fn summarize_changes(
 
 /// Masks the rows of the source as those of the witness were, to compare them.
 pub(super) struct SourceRows {
-    file: FileSession,
-    tables: Tables,
+    pub file: FileSession,
+    pub tables: Tables,
     substitution: Option<Substitution>,
 }
 
@@ -693,12 +726,12 @@ pub async fn list_table_changes(
 ) -> Result<RowsPage, ServiceError> {
     let branch = OpenBranch::open(store, sessions, record).await?;
     let listed = async {
-        let (_, work) = branch
-            .work_tables
-            .get(table)
-            .ok_or_else(|| code("branch_table_missing"))?;
-        let base = branch.base_tables.get(table).map(|(_, schema)| schema);
-        let request = compare_table(table, base, work, &record.masks)
+        if !branch.work_tables.contains_key(table) {
+            return Err(code("branch_table_missing"));
+        }
+        let request = branch
+            .compare(table, &record.masks)
+            .await?
             .map_err(|_| code("branch_table_keyless"))?
             .request;
         let changes = engine(&branch.work)?

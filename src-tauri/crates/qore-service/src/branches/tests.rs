@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::vault::backend::{CredentialProvider, MockProvider};
+use crate::vault::backend::{CredentialError, CredentialProvider, MockProvider};
 use qore_core::DriverRegistry;
 use qore_core::branch::{Cell, CopyProgress, RowChangeKind, TableRef};
+use qore_core::error::{EngineError, EngineResult};
 use qore_core::masking::{MaskMode, MaskingRule};
 use qore_core::types::QueryId;
 use qore_drivers::drivers::duckdb::DuckDbDriver;
@@ -21,6 +22,27 @@ impl CopyObserver for Watcher {
     fn progress(&self, _: CopyProgress) {}
     fn cancelled(&self) -> bool {
         self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// Refuses everything, as a Linux session without a secret service does.
+struct NoKeychain;
+
+impl CredentialProvider for NoKeychain {
+    fn set_password(&self, _: &str, _: &str, _: &str) -> EngineResult<()> {
+        Err(EngineError::internal("no keychain"))
+    }
+    fn get_password(&self, _: &str, _: &str) -> EngineResult<String> {
+        Err(EngineError::internal("no keychain"))
+    }
+    fn delete_password(&self, _: &str, _: &str) -> EngineResult<()> {
+        Err(EngineError::internal("no keychain"))
+    }
+    fn has_credential(&self, _: &str, _: &str) -> Result<bool, CredentialError> {
+        Err(CredentialError::Other("no keychain".into()))
+    }
+    fn delete_credential(&self, _: &str, _: &str) -> Result<(), CredentialError> {
+        Err(CredentialError::Other("no keychain".into()))
     }
 }
 
@@ -111,6 +133,30 @@ impl Bench {
 
     async fn create(&self, name: &str) -> BranchRecord {
         self.create_with(self.new_branch(name)).await.unwrap()
+    }
+
+    /// One statement that contains others.
+    async fn run_whole(&self, path: &Path, sql: &str) {
+        let config = file_config(self.driver, path);
+        let file = self.sessions.open_file(&config).await.unwrap();
+        let result = file.driver.execute(file.session, sql, QueryId::new());
+        result
+            .await
+            .unwrap_or_else(|error| panic!("{sql}: {error}"));
+        file.close().await;
+    }
+
+    /// The single value of a query, as text.
+    async fn read(&self, path: &Path, sql: &str) -> String {
+        let config = file_config(self.driver, path);
+        let file = self.sessions.open_file(&config).await.unwrap();
+        let result = file.driver.execute(file.session, sql, QueryId::new());
+        let rows = result.await.unwrap().rows;
+        file.close().await;
+        match serde_json::to_value(&rows[0].values[0]).unwrap() {
+            serde_json::Value::String(text) => text,
+            other => other.to_string(),
+        }
     }
 
     async fn change(&self, branch: &BranchRecord, sql: &str) {
@@ -758,7 +804,7 @@ async fn a_return_brings_back_the_changes_and_no_masked_value() {
         assert_eq!((counts.inserted, counts.updated, counts.deleted), (2, 2, 2));
 
         bench.run(&bench.source_path(), &script.migration.up).await;
-        bench.run(&bench.source_path(), &script.data).await;
+        bench.run_whole(&bench.source_path(), &script.data).await;
         let read = "SELECT string_agg(coalesce(email, '') || '|' || city || '|' || salary || '|' || coalesce(level, 0), ',' ORDER BY id) FROM customers";
         let file = bench
             .sessions
@@ -814,4 +860,361 @@ async fn a_table_with_a_masked_key_is_not_returned() {
             .unwrap();
         assert!(!delta.has_changes);
     }
+}
+
+/// Runs the script on the source, then reads it.
+async fn applied(bench: &Bench, branch: &BranchRecord, read: &str) -> (BranchReturn, String) {
+    let script = returned(bench, branch).await;
+    bench.run(&bench.source_path(), &script.migration.up).await;
+    bench.run_whole(&bench.source_path(), &script.data).await;
+    (script, bench.read(&bench.source_path(), read).await)
+}
+
+fn reasons(script: &BranchReturn) -> Vec<(String, ExclusionReason)> {
+    let key = |cell: &Cell| match cell {
+        Cell::Number(text) | Cell::Text(text) => text.clone(),
+        other => format!("{other:?}"),
+    };
+    script
+        .excluded_rows
+        .iter()
+        .map(|row| {
+            (
+                format!("{}:{}", row.table.name, key(&row.key[0])),
+                row.reason,
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_renamed_mask_never_comes_back() {
+    let schema = "CREATE TABLE emp(id INTEGER PRIMARY KEY, name VARCHAR, salary INTEGER);
+        INSERT INTO emp VALUES (1, 'x', 45210), (2, 'y', 61000)";
+    for driver in DRIVERS {
+        for change in [
+            "ALTER TABLE emp RENAME COLUMN salary TO pay_eur",
+            "ALTER TABLE emp RENAME TO staff",
+        ] {
+            let bench = Bench::new(driver, schema).await;
+            let branch = bench.create("Renamed").await;
+            bench.change(&branch, change).await;
+            let script = returned(&bench, &branch).await;
+            assert_eq!(
+                script.excluded_tables[0].reason,
+                TableExclusion::MaskRenamed,
+                "{driver}: {change}"
+            );
+            assert!(script.data.is_empty(), "{driver}: {}", script.data);
+        }
+        // Both names change: the values themselves give the copy away.
+        let bench = Bench::new(driver, schema).await;
+        let branch = bench.create("Copied").await;
+        bench
+            .change(
+                &branch,
+                "CREATE TABLE staff(id INTEGER PRIMARY KEY, pay INTEGER);
+                 INSERT INTO staff SELECT id, salary FROM emp;
+                 INSERT INTO staff VALUES (3, 1234567)",
+            )
+            .await;
+        let script = returned(&bench, &branch).await;
+        assert_eq!(
+            reasons(&script),
+            [
+                ("staff:1".into(), ExclusionReason::MaskedValue),
+                ("staff:2".into(), ExclusionReason::MaskedValue)
+            ],
+            "{driver}"
+        );
+        assert!(script.data.contains("1234567") && script.has_unmarked_masks);
+    }
+}
+
+#[tokio::test]
+async fn masked_dates_are_recognised_in_another_table() {
+    for driver in DRIVERS {
+        let bench = Bench::new(
+            driver,
+            "CREATE TABLE people(id INTEGER PRIMARY KEY, dob VARCHAR, email VARCHAR);
+             CREATE TABLE events(id INTEGER PRIMARY KEY, day VARCHAR);
+             INSERT INTO people VALUES (1, '1984-07-21', 'ann@secret.io')",
+        )
+        .await;
+        let branch = bench.create("Dates").await;
+        bench
+            .change(
+                &branch,
+                "INSERT INTO events SELECT 1, dob FROM people;
+                 INSERT INTO events SELECT 2, substr(email, 1, 20) FROM people;
+                 INSERT INTO events VALUES (3, '2026-12-28')",
+            )
+            .await;
+        let script = returned(&bench, &branch).await;
+        assert_eq!(
+            reasons(&script),
+            [
+                ("events:1".into(), ExclusionReason::MaskedValue),
+                ("events:2".into(), ExclusionReason::MaskedValue)
+            ],
+            "{driver}"
+        );
+        assert_eq!(script.included.inserted, 1);
+    }
+}
+
+#[tokio::test]
+async fn sensitive_numbers_are_masked_even_when_unique() {
+    for driver in DRIVERS {
+        let bench = Bench::new(
+            driver,
+            "CREATE TABLE address(address_id INTEGER PRIMARY KEY, street VARCHAR);
+             CREATE TABLE p(id INTEGER PRIMARY KEY, ssn BIGINT UNIQUE, tax_id BIGINT UNIQUE, dept INTEGER, salary INTEGER,
+                address_id INTEGER REFERENCES address(address_id), UNIQUE(dept, salary));
+             INSERT INTO address VALUES (12345, 'x');
+             INSERT INTO p VALUES (1, 987654321, 123456789, 7, 45210, 12345)",
+        )
+        .await;
+        let branch = bench.create("Numbers").await;
+        let masked: Vec<&str> = branch
+            .masks
+            .iter()
+            .map(|mask| mask.column.as_str())
+            .collect();
+        assert_eq!(masked, ["salary", "ssn", "tax_id"], "{driver}");
+        let path = bench.store.work_path(&branch);
+        let kept = bench
+            .read(&path, "SELECT count(*) FROM p WHERE ssn = 987654321 OR salary = 45210 OR address_id <> 12345")
+            .await;
+        assert_eq!(kept, "0", "{driver}");
+    }
+}
+
+#[tokio::test]
+async fn a_deletion_never_takes_away_what_the_branch_did_not_see() {
+    // DuckDB has no cascade.
+    let bench = Bench::new(
+        "sqlite",
+        "CREATE TABLE c(id INTEGER PRIMARY KEY, x INTEGER);
+         CREATE TABLE o(id INTEGER PRIMARY KEY, c INTEGER REFERENCES c ON DELETE CASCADE, label TEXT);
+         INSERT INTO c VALUES (1, 0), (2, 0), (3, 0), (4, 0), (5, 0);
+         INSERT INTO o VALUES (10, 1, 'a'), (30, 3, 'c'), (40, 4, 'd')",
+    )
+    .await;
+    let branch = bench.create("Cascade").await;
+    bench
+        .change(
+            &branch,
+            "UPDATE o SET c = 2 WHERE c = 1; DELETE FROM c WHERE id = 1;
+             DELETE FROM c WHERE id = 3; DELETE FROM c WHERE id = 4; DELETE FROM c WHERE id = 5",
+        )
+        .await;
+    bench
+        .run(
+            &bench.source_path(),
+            "INSERT INTO o VALUES (31, 3, 'new'); UPDATE o SET label = 'moved' WHERE id = 40",
+        )
+        .await;
+    let read =
+        "SELECT group_concat(id || '-' || c || '-' || label) FROM (SELECT * FROM o ORDER BY id)";
+    let (script, orders) = applied(&bench, &branch, read).await;
+    assert_eq!(orders, "10-2-a,31-3-new,40-4-moved");
+    assert_eq!(
+        reasons(&script),
+        [
+            ("c:3".into(), ExclusionReason::Referenced),
+            ("c:4".into(), ExclusionReason::Referenced),
+            ("o:40".into(), ExclusionReason::ChangedInSource),
+        ]
+    );
+    let left = bench
+        .read(&bench.source_path(), "SELECT group_concat(id) FROM c")
+        .await;
+    assert_eq!(left, "2,3,4");
+}
+
+#[tokio::test]
+async fn a_changed_key_does_not_lose_the_masked_values() {
+    for driver in DRIVERS {
+        let bench = Bench::new(
+            driver,
+            "CREATE TABLE c(id INTEGER PRIMARY KEY, email VARCHAR, city VARCHAR);
+             CREATE TABLE plain(id INTEGER PRIMARY KEY, label VARCHAR);
+             INSERT INTO c VALUES (5, 'eve@secret.io', 'Pau'), (6, 'fred@secret.io', 'Dax');
+             INSERT INTO plain VALUES (1, 'x')",
+        )
+        .await;
+        let branch = bench.create("Keys").await;
+        bench
+            .change(
+                &branch,
+                "UPDATE c SET id = 50, city = 'Toul' WHERE id = 5; DELETE FROM c WHERE id = 6;
+                 UPDATE plain SET id = 2",
+            )
+            .await;
+        let read = "SELECT string_agg(id || email || city, ',') FROM c";
+        let (script, rows) = applied(&bench, &branch, read).await;
+        assert_eq!(rows, "5eve@secret.ioPau", "{driver}");
+        assert_eq!(
+            reasons(&script),
+            [
+                ("c:50".into(), ExclusionReason::MaskedValue),
+                ("c:5".into(), ExclusionReason::KeyChanged)
+            ]
+        );
+        let plain = bench
+            .read(
+                &bench.source_path(),
+                "SELECT string_agg(id || label, ',') FROM plain",
+            )
+            .await;
+        assert_eq!(plain, "2x", "{driver}");
+    }
+}
+
+#[tokio::test]
+async fn a_script_runs_in_an_order_that_the_constraints_accept() {
+    for driver in DRIVERS {
+        let bench = Bench::new(
+            driver,
+            "CREATE TABLE tree(id INTEGER PRIMARY KEY, parent INTEGER REFERENCES tree(id));
+             CREATE TABLE names(id INTEGER PRIMARY KEY, n VARCHAR UNIQUE);
+             CREATE TABLE owner(id INTEGER PRIMARY KEY, email VARCHAR);
+             CREATE TABLE pet(id INTEGER PRIMARY KEY, owner INTEGER REFERENCES owner(id));
+             INSERT INTO tree VALUES (1, NULL); INSERT INTO tree VALUES (2, 1); INSERT INTO tree VALUES (3, 2);
+             INSERT INTO names VALUES (1, 'a'), (2, 'b');
+             INSERT INTO owner VALUES (1, 'ann@secret.io')",
+        )
+        .await;
+        let branch = bench.create("Order").await;
+        bench
+            .change(
+                &branch,
+                "DELETE FROM tree WHERE id = 3; DELETE FROM tree WHERE id = 2; DELETE FROM tree WHERE id = 1;
+                 INSERT INTO tree VALUES (9, NULL); INSERT INTO tree VALUES (8, 9);
+                 UPDATE names SET n = 'c' WHERE id = 2; UPDATE names SET n = 'b' WHERE id = 1;
+                 INSERT INTO names VALUES (3, 'a');
+                 INSERT INTO owner SELECT 2, email FROM owner; INSERT INTO pet VALUES (1, 2), (2, 1)",
+            )
+            .await;
+        let read = "SELECT string_agg(id || n, ',' ORDER BY id) FROM names";
+        let (script, names) = applied(&bench, &branch, read).await;
+        assert_eq!(names, "1b,2c,3a", "{driver}");
+        assert_eq!(
+            reasons(&script),
+            [
+                ("owner:2".into(), ExclusionReason::MaskedValue),
+                ("pet:1".into(), ExclusionReason::ReferenceExcluded)
+            ]
+        );
+        let tree = bench
+            .read(
+                &bench.source_path(),
+                "SELECT string_agg(id, ',' ORDER BY id) FROM tree",
+            )
+            .await;
+        assert_eq!(tree, "8,9", "{driver}");
+        assert_eq!(script.data.starts_with("BEGIN;"), driver == "sqlite");
+    }
+}
+
+#[tokio::test]
+async fn triggers_and_virtual_tables_are_reported() {
+    let bench = Bench::new(
+        "sqlite",
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, x INTEGER);
+         CREATE TABLE log(id INTEGER PRIMARY KEY, x INTEGER);
+         CREATE VIRTUAL TABLE pages USING fts5(body);
+         INSERT INTO t VALUES (1, 1);
+         INSERT INTO pages VALUES ('one')",
+    )
+    .await;
+    bench
+        .run_whole(
+            &bench.source_path(),
+            "CREATE TRIGGER audit AFTER UPDATE ON t BEGIN INSERT INTO log(x) VALUES (new.x); END",
+        )
+        .await;
+    let branch = bench.create("Triggers").await;
+    let script = returned(&bench, &branch).await;
+    assert!(script.excluded_tables.is_empty() && script.tables_with_triggers.is_empty());
+    bench
+        .change(
+            &branch,
+            "UPDATE t SET x = 2; INSERT INTO pages VALUES ('two')",
+        )
+        .await;
+    let script = returned(&bench, &branch).await;
+    assert_eq!(script.tables_with_triggers, [bench.table("t")]);
+    assert_eq!(script.excluded_tables[0].reason, TableExclusion::Virtual);
+}
+
+#[tokio::test]
+async fn keys_that_a_collation_or_an_empty_value_confuses() {
+    let bench = Bench::new(
+        "duckdb",
+        "CREATE TABLE t(k VARCHAR COLLATE NOCASE PRIMARY KEY, v INTEGER); INSERT INTO t VALUES ('a', 1)",
+    )
+    .await;
+    let branch = bench.create("Collation").await;
+    bench.change(&branch, "INSERT INTO t VALUES ('A', 2)").await;
+    let read = "SELECT string_agg(k || v, ',' ORDER BY v) FROM t";
+    let (_, rows) = applied(&bench, &branch, read).await;
+    assert_eq!(rows, "a1,A2");
+    bench
+        .change(&branch, "UPDATE t SET v = 9 WHERE v = 2")
+        .await;
+    assert_eq!(bench.changes(&branch).await.total.total(), 1);
+
+    let bench = Bench::new(
+        "sqlite",
+        "CREATE TABLE t(a TEXT, b TEXT, v INTEGER, PRIMARY KEY(a, b));
+         CREATE TABLE u(a TEXT PRIMARY KEY, v INTEGER);
+         INSERT INTO t VALUES ('x', NULL, 1), ('x', NULL, 2);
+         INSERT INTO u VALUES ('x', 1)",
+    )
+    .await;
+    let branch = bench.create("Empty").await;
+    assert!(bench.changes(&branch).await.tables.is_empty());
+    bench
+        .change(
+            &branch,
+            "UPDATE t SET v = 3 WHERE v = 2; UPDATE u SET v = 2",
+        )
+        .await;
+    let changes = bench.changes(&branch).await;
+    assert_eq!(changes.tables[0].keyless, Some(KeylessReason::NoKey));
+    assert_eq!(changes.tables[1].counts.unwrap().updated, 1);
+}
+
+#[tokio::test]
+async fn a_mask_of_the_connection_reaches_the_fields_of_a_structure() {
+    let bench = Bench::new(
+        "duckdb",
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, contact STRUCT(\"home town\" VARCHAR, email VARCHAR)[], size STRUCT(w DECIMAL(4,1), h INTEGER));
+         INSERT INTO t VALUES (1, [{'home town': 'Pau', 'email': 'alice@secret.io'}], {'w': 1, 'h': 2})",
+    )
+    .await;
+    let branch = bench.create("Fields").await;
+    let masked: Vec<_> = branch
+        .masks
+        .iter()
+        .map(|mask| (mask.column.as_str(), mask.strategy))
+        .collect();
+    assert_eq!(masked, [("contact", MaskStrategy::Null)]);
+}
+
+#[tokio::test]
+async fn a_deleted_branch_leaves_no_data_even_without_a_keychain() {
+    let bench = Bench::new("sqlite", "CREATE TABLE t(id INTEGER PRIMARY KEY)").await;
+    let branch = bench.create("Gone").await;
+    let locked = BranchStore::new(bench.dir.path().join("branches"), Box::new(NoKeychain));
+    locked.delete(&branch.id).unwrap();
+    for entry in bench.entries() {
+        let left = std::fs::read_dir(bench.store.root().join(&entry)).unwrap();
+        assert_eq!(left.count(), 0, "{entry}");
+    }
+    // The next access, once the keychain answers, finishes.
+    bench.create("Next").await;
+    assert_eq!(bench.entries().len(), 1);
 }

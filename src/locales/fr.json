@@ -3492,7 +3492,8 @@
       "included": "Ajoutées : {{inserted}} · Modifiées : {{updated}} · Supprimées : {{deleted}}",
       "alreadyApplied": "· Déjà dans l’originale : {{count}}",
       "sourceSchemaChanged": "La structure de l’originale a changé depuis la création de la branche. Vérifiez que la migration s’y applique toujours.",
-      "unmarkedMasks": "Les nombres et dates masqués ressemblent à des vrais. Si vous en avez recopié à la main dans une autre colonne, retirez-les du script.",
+      "unmarkedMasks": "QoreDB écarte les valeurs masquées qu’il reconnaît. Un nombre court, ou une colonne vidée, recopié à la main dans une autre colonne peut passer : relisez le script.",
+      "triggers": "Ces tables ont des déclencheurs dans l’originale : {{tables}}. Ils s’exécuteront aussi, alors que la branche contient déjà ce que les siens ont écrit.",
       "excluded": "Laissé de côté",
       "typeChanged": "Type modifié : non comparées",
       "moreRows": "et {{count}} de plus",
@@ -3500,7 +3501,9 @@
         "noKey": "Pas de clé primaire",
         "keyChanged": "Sa clé a changé",
         "keyMasked": "Sa clé est masquée",
-        "sourceSchemaChanged": "Elle a changé dans l’originale"
+        "sourceSchemaChanged": "Elle a changé dans l’originale",
+        "maskRenamed": "Une colonne ou une table masquée a été renommée ou remplacée",
+        "virtual": "Table virtuelle : non comparée"
       },
       "row": {
         "changedInSource": "aussi modifiée dans l’originale",
@@ -3508,7 +3511,10 @@
         "keyTaken": "clé déjà prise dans l’originale",
         "maskedValue": "contient une valeur masquée",
         "unwritable": "contient une valeur que le SQL ne peut pas écrire",
-        "emptyKey": "sa clé est vide"
+        "emptyKey": "sa clé est vide",
+        "keyChanged": "sa clé a changé, ses valeurs masquées seraient perdues",
+        "referenced": "d’autres lignes de l’originale y font encore référence",
+        "referenceExcluded": "fait référence à une ligne laissée de côté"
       }
     },
     "errors": {

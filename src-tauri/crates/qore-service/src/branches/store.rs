@@ -112,6 +112,26 @@ fn remove_dir(path: &Path) -> io::Result<()> {
     })
 }
 
+/// Its content only.
+fn empty_dir(path: &Path, keep: Option<&str>) -> io::Result<()> {
+    let entries = match fs::read_dir(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        if keep.is_some_and(|name| entry.file_name() == name) {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            remove_dir(&entry.path())?;
+        } else {
+            patiently(|| fs::remove_file(entry.path()))?;
+        }
+    }
+    Ok(())
+}
+
 fn create_private_dir(path: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
@@ -230,11 +250,24 @@ impl BranchStore {
             else {
                 continue;
             };
-            // The key goes first: its directory is what remembers it.
-            if self.delete_key(id).is_ok()
-                && let Err(error) = remove_dir(&entry.path())
-            {
-                tracing::warn!(%error, "An abandoned branch could not be removed");
+            self.discard(id, &entry.path());
+        }
+    }
+
+    /// The data goes first, whatever becomes of the key: the keychain may refuse
+    /// for good. The directory, empty, remembers a key still to delete.
+    fn discard(&self, id: &str, dir: &Path) {
+        if let Err(error) = empty_dir(dir, None) {
+            tracing::warn!(%error, "The files of a deleted branch remain for now");
+        }
+        match self.delete_key(id) {
+            Ok(()) => {
+                if let Err(error) = remove_dir(dir) {
+                    tracing::warn!(%error, "The directory of a deleted branch remains for now");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "The key of a deleted branch remains for now");
             }
         }
     }
@@ -389,13 +422,7 @@ impl BranchStore {
         let deleting = self.root.join(format!("{DELETING}{id}"));
         patiently(|| fs::rename(&dir, &deleting)).map_err(|_| code("branch_busy"))?;
         // From here it no longer exists; what remains is removed later.
-        if let Err(error) = self.delete_key(id) {
-            tracing::warn!(%error, "The key of a deleted branch remains for now");
-            return Ok(());
-        }
-        if let Err(error) = remove_dir(&deleting) {
-            tracing::warn!(%error, "The files of a deleted branch remain for now");
-        }
+        self.discard(id, &deleting);
         Ok(())
     }
 }
@@ -435,7 +462,8 @@ impl Staging {
         record.id = self.id.clone();
         record.file_name = self.file_name.clone();
         let work = self.target();
-        sync(&work)
+        empty_dir(&self.dir.join(WORK), Some(&self.file_name))
+            .and_then(|()| sync(&work))
             .and_then(|()| copy_synced(&work, &self.dir.join(WITNESS).join(&self.file_name)))
             .map_err(io_failed)?;
         let content = serde_json::to_vec_pretty(&record)
@@ -452,9 +480,7 @@ impl Drop for Staging {
         if self.is_published {
             return;
         }
-        // Otherwise the next sweep does it.
-        if self.store.delete_key(&self.id).is_ok() {
-            let _ = remove_dir(&self.dir);
-        }
+        // The next sweep does what remains.
+        self.store.discard(&self.id, &self.dir);
     }
 }

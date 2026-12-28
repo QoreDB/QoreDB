@@ -8,22 +8,23 @@
 use std::collections::HashSet;
 
 use qore_core::branch::{
-    BranchEngine, Cell, ChangeCounts, DiffColumn, DiffRequest, MaskStrategy, RowChange,
-    RowChangeKind, TableRef,
+    BranchEngine, Cell, ChangeCounts, DiffColumn, MaskStrategy, RowChange, RowChangeKind, TableRef,
 };
 use qore_core::substitution::carries_mask;
+use qore_core::types::TriggerListOptions;
 use qore_drivers::session_manager::SessionManager;
 use serde::Serialize;
 
-use super::changes::{Conflict, KeylessReason, OpenBranch, SourceRows, SourceState, compare_table};
-use super::{BranchRecord, BranchStore, SourceDatabase, code, engine, schema, untouched};
+use super::changes::{Conflict, KeylessReason, OpenBranch, SourceRows, SourceState, Tables};
+use super::return_rows::{RowState, SettledChanges, TableChanges};
+use super::{
+    BranchRecord, BranchStore, SourceDatabase, code, engine, file_config, schema, untouched,
+};
 use crate::error::ServiceError;
 use crate::schema_diff::{CompareOptions, GeneratedMigration, compare_schemas, generate_migration};
 
 /// Beyond that, a script is not the right tool.
 const MAX_ROWS: u64 = 50_000;
-/// Shorter numbers are equal by chance.
-const TELLING_LENGTH: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +37,12 @@ pub enum ExclusionReason {
     Unwritable,
     /// Its key has an empty column.
     EmptyKey,
+    /// Its key changed: what the masks hide would be lost with the former row.
+    KeyChanged,
+    /// Rows of the source that stay there reference it.
+    Referenced,
+    /// It references a row that stays out.
+    ReferenceExcluded,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -54,6 +61,10 @@ pub enum TableExclusion {
     KeyChanged,
     KeyMasked,
     SourceSchemaChanged,
+    /// It may hold masked values under another name.
+    MaskRenamed,
+    /// Backed by a module of the engine.
+    Virtual,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -82,17 +93,14 @@ pub struct BranchReturn {
     pub excluded_rows: Vec<ExcludedRow>,
     pub excluded_tables: Vec<ExcludedTable>,
     pub uncompared_columns: Vec<UncomparedColumns>,
+    /// Tables of the script whose triggers will also run.
+    pub tables_with_triggers: Vec<TableRef>,
     /// The schema of the source moved since the branch was created: the
     /// migration was not written for it.
     pub is_source_schema_changed: bool,
-    /// Masked numbers and dates carry no mark: one copied by hand to another
-    /// row passes for a real value.
+    /// Not every masked value can be recognised: a short number, or an emptied
+    /// column, copied by hand to another one.
     pub has_unmarked_masks: bool,
-}
-
-struct TableWork {
-    request: DiffRequest,
-    changes: Vec<RowChange>,
 }
 
 /// The caller holds [`BranchStore::enter`].
@@ -112,78 +120,149 @@ pub async fn write_return(
     let is_source_schema_changed =
         compare_schemas(&before, &live, &CompareOptions::default())?.has_changes;
 
-    let mut script = Script::default();
+    let mut report = Report::default();
     let branch = OpenBranch::open(store, sessions, record).await?;
-    let gathered = gather(&branch, record, &mut script).await;
-    branch.work.close().await;
-    let tables = gathered?;
+    let gathered = gather(&branch, record, &mut report).await;
+    let OpenBranch {
+        work, base_tables, ..
+    } = branch;
+    work.close().await;
+    let gathered = gathered?;
 
     let rows = SourceRows::open(store, sessions, record, source).await?;
-    let written = script.write(&rows, record, tables).await;
+    let settled = async {
+        let mut changes = SettledChanges {
+            tables: first_states(&rows, record, gathered, &mut report).await?,
+        };
+        let copied = copied_substitutes(store, sessions, record, &base_tables, &changes).await?;
+        changes.hold_back_copies(&copied);
+        changes.hold_back_moved_rows();
+        changes.hold_back_references(&rows).await?;
+        let triggers = tables_with_triggers(&rows, &changes).await?;
+        Ok::<_, ServiceError>((changes, triggers))
+    }
+    .await;
     rows.close().await;
-    written?;
+    let (changes, tables_with_triggers) = settled?;
 
-    let has_unmarked_masks = record.masks.iter().any(|mask| {
-        mask.strategy == MaskStrategy::Substitute
-            && after
-                .tables
-                .values()
-                .filter(|table| table.table_name == mask.table.name)
-                .flat_map(|table| &table.columns)
-                .any(|column| column.name == mask.column && is_unmarked(&column.data_type))
-    });
+    let mut included = ChangeCounts::default();
+    let mut already_applied = 0;
+    let mut excluded_rows = Vec::new();
+    for table in &changes.tables {
+        for (change, state) in table.changes.iter().zip(&table.states) {
+            match state {
+                RowState::Applied => already_applied += 1,
+                RowState::Written(_) => match change.kind {
+                    RowChangeKind::Inserted => included.inserted += 1,
+                    RowChangeKind::Updated => included.updated += 1,
+                    RowChangeKind::Deleted => included.deleted += 1,
+                },
+                RowState::Excluded(reason) => excluded_rows.push(ExcludedRow {
+                    table: table.request.table.clone(),
+                    kind: change.kind,
+                    key: change.key.clone(),
+                    reason: *reason,
+                }),
+            }
+        }
+    }
+    let mut statements = changes.ordered();
+    // DuckDB refuses, within a transaction, to use again a key that it freed.
+    if record.driver == "sqlite" && !statements.is_empty() {
+        statements.insert(0, "BEGIN;");
+        statements.push("COMMIT;");
+    }
     Ok(BranchReturn {
         migration,
-        data: script.statements(),
-        included: script.included,
-        already_applied: script.already_applied,
-        excluded_rows: script.excluded_rows,
-        excluded_tables: script.excluded_tables,
-        uncompared_columns: script.uncompared_columns,
+        data: statements.join("\n"),
+        has_unmarked_masks: included.total() > 0 && !record.masks.is_empty(),
+        included,
+        already_applied,
+        excluded_rows,
+        excluded_tables: report.excluded_tables,
+        uncompared_columns: report.uncompared_columns,
+        tables_with_triggers,
         is_source_schema_changed,
-        has_unmarked_masks,
     })
 }
 
-fn is_unmarked(data_type: &str) -> bool {
-    let data_type = data_type.to_ascii_uppercase();
-    !["CHAR", "TEXT", "CLOB", "JSON", "UUID", "BLOB", "STRING"]
-        .iter()
-        .any(|marked| data_type.contains(marked))
+#[derive(Default)]
+struct Report {
+    excluded_tables: Vec<ExcludedTable>,
+    uncompared_columns: Vec<UncomparedColumns>,
 }
 
-/// The tables with changes, each after those that it references.
+/// Whether a table may hold, under a name that no mask knows, a column masked
+/// under another: a rename reads as a removal and an addition.
+fn hides_masked_column(branch: &OpenBranch, record: &BranchRecord, table: &TableRef) -> bool {
+    let columns_of = |tables: &Tables, table: &TableRef| {
+        tables
+            .get(table)
+            .map(|(_, schema)| schema.columns.clone())
+            .unwrap_or_default()
+    };
+    let (base, work) = (&branch.base_tables, &branch.work_tables);
+    let columns = columns_of(work, table);
+    record.masks.iter().any(|mask| {
+        let known = columns_of(base, &mask.table);
+        let Some(masked) = known.iter().find(|column| column.name == mask.column) else {
+            return false;
+        };
+        let mut suspects = columns
+            .iter()
+            .filter(|column| column.data_type == masked.data_type);
+        if mask.table == *table {
+            let is_gone = !columns.iter().any(|column| column.name == mask.column);
+            is_gone && suspects.any(|column| !known.iter().any(|old| old.name == column.name))
+        } else {
+            let is_renamed = !work.contains_key(&mask.table) && !base.contains_key(table);
+            is_renamed && suspects.any(|column| column.name == mask.column)
+        }
+    })
+}
+
+/// The changes of every table that can be told apart.
 async fn gather(
     branch: &OpenBranch,
     record: &BranchRecord,
-    script: &mut Script,
-) -> Result<Vec<TableWork>, ServiceError> {
+    report: &mut Report,
+) -> Result<Vec<TableChanges>, ServiceError> {
     let engine = engine(&branch.work)?;
     let mut gathered = Vec::new();
     let mut total = 0;
     for table in referenced_first(branch) {
-        let (listed, work) = &branch.work_tables[&table];
-        let base = branch.base_tables.get(&table).map(|(_, schema)| schema);
+        let (listed, _) = &branch.work_tables[&table];
+        let mut exclude = |reason| {
+            report.excluded_tables.push(ExcludedTable {
+                table: table.clone(),
+                reason,
+            });
+        };
         if listed.is_virtual {
+            // Its module may not answer: it then counts as changed.
+            if branch.keyless_differs(&table).await.unwrap_or(true) {
+                exclude(TableExclusion::Virtual);
+            }
             continue;
         }
-        let comparison = match compare_table(&table, base, work, &record.masks) {
+        if hides_masked_column(branch, record, &table) {
+            exclude(TableExclusion::MaskRenamed);
+            continue;
+        }
+        let comparison = match branch.compare(&table, &record.masks).await? {
             Ok(comparison) => comparison,
             Err(reason) => {
                 if branch.keyless_differs(&table).await? {
-                    script.excluded_tables.push(ExcludedTable {
-                        table,
-                        reason: match reason {
-                            KeylessReason::KeyChanged => TableExclusion::KeyChanged,
-                            _ => TableExclusion::NoKey,
-                        },
+                    exclude(match reason {
+                        KeylessReason::KeyChanged => TableExclusion::KeyChanged,
+                        _ => TableExclusion::NoKey,
                     });
                 }
                 continue;
             }
         };
         if !comparison.uncompared_columns.is_empty() {
-            script.uncompared_columns.push(UncomparedColumns {
+            report.uncompared_columns.push(UncomparedColumns {
                 table: table.clone(),
                 columns: comparison.uncompared_columns,
             });
@@ -208,11 +287,16 @@ async fn gather(
                 counts.total(),
             )
             .await?;
-        gathered.push(TableWork { request, changes });
+        gathered.push(TableChanges::new(
+            request,
+            changes,
+            &branch.work_tables[&table].1,
+        ));
     }
     Ok(gathered)
 }
 
+/// Each table after those that it references.
 fn referenced_first(branch: &OpenBranch) -> Vec<TableRef> {
     let mut waiting: Vec<TableRef> = branch.work_tables.keys().cloned().collect();
     waiting.sort();
@@ -246,107 +330,145 @@ fn referenced_first(branch: &OpenBranch) -> Vec<TableRef> {
     ordered
 }
 
-#[derive(Default)]
-struct Script {
-    inserts: Vec<String>,
-    updates: Vec<String>,
-    /// One list per table: they run in the reverse order.
-    deletes: Vec<Vec<String>>,
-    included: ChangeCounts,
-    already_applied: u64,
-    excluded_rows: Vec<ExcludedRow>,
-    excluded_tables: Vec<ExcludedTable>,
-    uncompared_columns: Vec<UncomparedColumns>,
+/// What becomes of each change when it is looked at alone.
+async fn first_states(
+    source: &SourceRows,
+    record: &BranchRecord,
+    gathered: Vec<TableChanges>,
+    report: &mut Report,
+) -> Result<Vec<TableChanges>, ServiceError> {
+    let mut tables = Vec::new();
+    for mut table in gathered {
+        let conflicts = match source.state(&table.request) {
+            SourceState::Compared => {
+                source
+                    .conflicts(record, &table.request, &table.changes)
+                    .await?
+            }
+            SourceState::NewTable => vec![None; table.changes.len()],
+            state => {
+                report.excluded_tables.push(ExcludedTable {
+                    table: table.request.table,
+                    reason: match state {
+                        SourceState::KeyMasked => TableExclusion::KeyMasked,
+                        _ => TableExclusion::SourceSchemaChanged,
+                    },
+                });
+                continue;
+            }
+        };
+        let writer = RowWriter {
+            engine: source.engine()?,
+            table: &table,
+        };
+        table.states = table
+            .changes
+            .iter()
+            .zip(conflicts)
+            .map(|(change, conflict)| match conflict {
+                Some(Conflict::AlreadyApplied) => RowState::Applied,
+                Some(Conflict::ChangedInSource) => {
+                    RowState::Excluded(ExclusionReason::ChangedInSource)
+                }
+                Some(Conflict::DeletedInSource) => {
+                    RowState::Excluded(ExclusionReason::DeletedInSource)
+                }
+                Some(Conflict::KeyTaken) => RowState::Excluded(ExclusionReason::KeyTaken),
+                None => match writer.write(change) {
+                    Ok(sql) => RowState::Written(sql),
+                    Err(reason) => RowState::Excluded(reason),
+                },
+            })
+            .collect();
+        tables.push(table);
+    }
+    Ok(tables)
 }
 
-impl Script {
-    /// Deletions first, so that what they free can be used again.
-    fn statements(&self) -> String {
-        self.deletes
-            .iter()
-            .rev()
-            .flatten()
-            .chain(&self.inserts)
-            .chain(&self.updates)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n")
+/// Among the values to write, those that a masked column of the witness holds.
+/// Numbers and dates carry no mark: this is what gives them away.
+async fn copied_substitutes(
+    store: &BranchStore,
+    sessions: &SessionManager,
+    record: &BranchRecord,
+    base_tables: &Tables,
+    changes: &SettledChanges,
+) -> Result<HashSet<String>, ServiceError> {
+    let wanted = changes.telling_contents();
+    let mut held = HashSet::new();
+    if wanted.is_empty() || record.masks.is_empty() {
+        return Ok(held);
     }
-
-    async fn write(
-        &mut self,
-        source: &SourceRows,
-        record: &BranchRecord,
-        tables: Vec<TableWork>,
-    ) -> Result<(), ServiceError> {
-        for TableWork { request, changes } in tables {
-            let conflicts = match source.state(&request) {
-                SourceState::Compared => source.conflicts(record, &request, &changes).await?,
-                SourceState::NewTable => vec![None; changes.len()],
-                state => {
-                    self.excluded_tables.push(ExcludedTable {
-                        table: request.table,
-                        reason: match state {
-                            SourceState::KeyMasked => TableExclusion::KeyMasked,
-                            _ => TableExclusion::SourceSchemaChanged,
-                        },
-                    });
-                    continue;
-                }
+    let witness = file_config(&record.driver, &store.witness_path(record));
+    let file = sessions.open_file(&untouched(&witness)).await?;
+    let searched = async {
+        for mask in &record.masks {
+            let column = base_tables
+                .get(&mask.table)
+                .and_then(|(_, schema)| {
+                    let mut columns = schema.columns.iter();
+                    columns.find(|column| column.name == mask.column)
+                })
+                .filter(|_| mask.strategy == MaskStrategy::Substitute);
+            let Some(column) = column else { continue };
+            let column = DiffColumn {
+                name: column.name.clone(),
+                data_type: column.data_type.clone(),
+                added: false,
+                default_literal: None,
             };
-            let writer = RowWriter {
-                engine: source.engine()?,
-                request: &request,
-            };
-            let mut deletes = Vec::new();
-            for (change, conflict) in changes.iter().zip(conflicts) {
-                let written = match conflict {
-                    Some(Conflict::AlreadyApplied) => {
-                        self.already_applied += 1;
-                        continue;
-                    }
-                    Some(Conflict::ChangedInSource) => Err(ExclusionReason::ChangedInSource),
-                    Some(Conflict::DeletedInSource) => Err(ExclusionReason::DeletedInSource),
-                    Some(Conflict::KeyTaken) => Err(ExclusionReason::KeyTaken),
-                    None => writer.write(change),
-                };
-                match (written, change.kind) {
-                    (Err(reason), kind) => self.excluded_rows.push(ExcludedRow {
-                        table: request.table.clone(),
-                        kind,
-                        key: change.key.clone(),
-                        reason,
-                    }),
-                    (Ok(sql), RowChangeKind::Inserted) => {
-                        self.included.inserted += 1;
-                        self.inserts.push(sql);
-                    }
-                    (Ok(sql), RowChangeKind::Updated) => {
-                        self.included.updated += 1;
-                        self.updates.push(sql);
-                    }
-                    (Ok(sql), RowChangeKind::Deleted) => {
-                        self.included.deleted += 1;
-                        deletes.push(sql);
-                    }
-                }
-            }
-            self.deletes.push(deletes);
+            held.extend(
+                engine(&file)?
+                    .held_contents(file.session, &mask.table, &column, &wanted)
+                    .await?,
+            );
         }
-        Ok(())
+        Ok::<_, ServiceError>(())
     }
+    .await;
+    file.close().await;
+    searched?;
+    Ok(held)
+}
+
+/// The branch already holds what its own triggers wrote: those of the source
+/// would write it again.
+async fn tables_with_triggers(
+    source: &SourceRows,
+    changes: &SettledChanges,
+) -> Result<Vec<TableRef>, ServiceError> {
+    let mut found = Vec::new();
+    for table in changes.tables.iter().filter(|table| table.has_statements()) {
+        let reference = &table.request.table;
+        let Some((listed, _)) = source.tables.get(reference) else {
+            continue;
+        };
+        let options = TriggerListOptions::default();
+        let triggers = source
+            .file
+            .driver
+            .list_triggers(source.file.session, &listed.namespace, options)
+            .await?
+            .triggers;
+        if triggers
+            .iter()
+            .any(|trigger| trigger.table_name.eq_ignore_ascii_case(&reference.name))
+        {
+            found.push(reference.clone());
+        }
+    }
+    Ok(found)
 }
 
 struct RowWriter<'a> {
     engine: &'a dyn BranchEngine,
-    request: &'a DiffRequest,
+    table: &'a TableChanges,
 }
 
 impl RowWriter<'_> {
     fn is_masked(&self, rank: usize) -> bool {
-        self.request
-            .masked
-            .contains(&self.request.columns[rank].name)
+        let request = &self.table.request;
+        request.masked.contains(&request.columns[rank].name)
     }
 
     fn literal(&self, cell: &Cell, column: &DiffColumn) -> Result<String, ExclusionReason> {
@@ -361,19 +483,13 @@ impl RowWriter<'_> {
         if carries_mask(cell) || change.substitutes.contains(&rank) {
             return true;
         }
-        let (Cell::Number(text) | Cell::Text(text)) = cell else {
+        let Some(content) = cell.telling() else {
             return false;
         };
-        if text.trim_start_matches('-').len() < TELLING_LENGTH {
-            return false;
-        }
-        let same_text = |other: &Cell| match other {
-            Cell::Number(other) | Cell::Text(other) => other == text,
-            _ => false,
-        };
-        (0..self.request.columns.len()).any(|other| {
+        (0..self.table.request.columns.len()).any(|other| {
             let holds = |row: &Option<Vec<Cell>>| {
-                row.as_ref().is_some_and(|cells| same_text(&cells[other]))
+                row.as_ref()
+                    .is_some_and(|cells| cells[other].telling().as_ref() == Some(&content))
             };
             self.is_masked(other)
                 && (holds(&change.before)
@@ -382,22 +498,34 @@ impl RowWriter<'_> {
     }
 
     /// The row as it was, in the columns that hold the values of the source.
-    fn guard(&self, before: &[Cell], ranks: impl Iterator<Item = usize>) -> Vec<String> {
+    fn guard(
+        &self,
+        before: &[Cell],
+        after: Option<&[Cell]>,
+        ranks: impl Iterator<Item = usize>,
+    ) -> Vec<String> {
+        let columns = &self.table.request.columns;
         ranks
-            .filter(|&rank| !self.is_masked(rank) && !self.request.columns[rank].added)
+            .filter(|&rank| !self.is_masked(rank) && !columns[rank].added)
             .filter_map(|rank| {
-                let column = &self.request.columns[rank];
-                let value = self.engine.literal(&before[rank], &column.data_type)?;
-                Some(format!(
-                    "{} IS NOT DISTINCT FROM {value}",
-                    quote(&column.name)
-                ))
+                let column = &columns[rank];
+                let is = |cell: &Cell| {
+                    let value = self.engine.literal(cell, &column.data_type)?;
+                    let name = quote(&column.name);
+                    Some(format!("{name} IS NOT DISTINCT FROM {value}"))
+                };
+                let was = is(&before[rank])?;
+                // A cascade of the source may have moved it already.
+                match after.filter(|_| self.table.is_link(rank)) {
+                    Some(after) => Some(format!("({was} OR {})", is(&after[rank])?)),
+                    None => Some(was),
+                }
             })
             .collect()
     }
 
     fn write(&self, change: &RowChange) -> Result<String, ExclusionReason> {
-        let request = self.request;
+        let request = &self.table.request;
         let table = self.engine.quote_table(&request.table);
         if change.key.contains(&Cell::Null) {
             return Err(ExclusionReason::EmptyKey);
@@ -409,7 +537,11 @@ impl RowWriter<'_> {
                 .iter()
                 .find(|column| column.name == *name)
                 .ok_or(ExclusionReason::Unwritable)?;
-            conditions.push(format!("{} = {}", quote(name), self.literal(cell, column)?));
+            conditions.push(self.engine.key_condition(
+                &quote(name),
+                &self.literal(cell, column)?,
+                &column.data_type,
+            ));
         }
         let is_key = |rank: &usize| request.key.contains(&request.columns[*rank].name);
         let all = 0..request.columns.len();
@@ -441,8 +573,8 @@ impl RowWriter<'_> {
                     let value = self.literal(&after[rank], column)?;
                     assignments.push(format!("{} = {value}", quote(&column.name)));
                 }
-                conditions
-                    .extend(self.guard(before, changed.into_iter().filter(|rank| !is_key(rank))));
+                let others = changed.into_iter().filter(|rank| !is_key(rank));
+                conditions.extend(self.guard(before, Some(after), others));
                 Ok(format!(
                     "UPDATE {table} SET {} WHERE {};",
                     assignments.join(", "),
@@ -450,7 +582,7 @@ impl RowWriter<'_> {
                 ))
             }
             (RowChangeKind::Deleted, Some(before), _) => {
-                conditions.extend(self.guard(before, all.filter(|rank| !is_key(rank))));
+                conditions.extend(self.guard(before, None, all.filter(|rank| !is_key(rank))));
                 Ok(format!(
                     "DELETE FROM {table} WHERE {};",
                     conditions.join(" AND ")

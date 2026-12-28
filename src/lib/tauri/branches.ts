@@ -144,15 +144,26 @@ export interface BranchReturn {
       | 'keyTaken'
       | 'maskedValue'
       | 'unwritable'
-      | 'emptyKey';
+      | 'emptyKey'
+      | 'keyChanged'
+      | 'referenced'
+      | 'referenceExcluded';
   }[];
   excludedTables: {
     table: TableRef;
-    reason: 'noKey' | 'keyChanged' | 'keyMasked' | 'sourceSchemaChanged';
+    reason:
+      | 'noKey'
+      | 'keyChanged'
+      | 'keyMasked'
+      | 'sourceSchemaChanged'
+      | 'maskRenamed'
+      | 'virtual';
   }[];
   uncomparedColumns: { table: TableRef; columns: string[] }[];
+  /** Tables of the script whose triggers will also run. */
+  tablesWithTriggers: TableRef[];
   isSourceSchemaChanged: boolean;
-  /** Masked numbers and dates cannot be recognised once copied by hand. */
+  /** Not every masked value copied by hand can be recognised. */
   hasUnmarkedMasks: boolean;
 }
 

@@ -3450,7 +3450,8 @@
       "included": "추가: {{inserted}} · 수정: {{updated}} · 삭제: {{deleted}}",
       "alreadyApplied": "· 이미 원본에 있음: {{count}}",
       "sourceSchemaChanged": "브랜치 생성 이후 원본 스키마가 변경되었습니다. 마이그레이션이 여전히 적용되는지 확인하세요.",
-      "unmarkedMasks": "마스킹된 숫자와 날짜는 실제 값처럼 보입니다. 직접 다른 열에 복사했다면 스크립트에서 제거하세요.",
+      "unmarkedMasks": "QoreDB는 인식할 수 있는 마스킹된 값을 제외합니다. 짧은 숫자나 비워진 열을 다른 열에 직접 복사한 경우 남을 수 있으니 스크립트를 확인하세요.",
+      "triggers": "원본의 다음 테이블에는 트리거가 있습니다: {{tables}}. 브랜치에는 브랜치의 트리거가 기록한 내용이 이미 있지만, 이 트리거도 실행됩니다.",
       "excluded": "제외됨",
       "typeChanged": "유형 변경됨: 비교하지 않음",
       "moreRows": "외 {{count}}개",
@@ -3458,7 +3459,9 @@
         "noKey": "기본 키 없음",
         "keyChanged": "키가 변경됨",
         "keyMasked": "키가 마스킹됨",
-        "sourceSchemaChanged": "원본에서 변경됨"
+        "sourceSchemaChanged": "원본에서 변경됨",
+        "maskRenamed": "마스킹된 열 또는 테이블의 이름이 바뀌었거나 대체됨",
+        "virtual": "가상 테이블: 비교하지 않음"
       },
       "row": {
         "changedInSource": "원본에서도 변경됨",
@@ -3466,7 +3469,10 @@
         "keyTaken": "원본에서 이미 사용 중인 키",
         "maskedValue": "마스킹된 값 포함",
         "unwritable": "SQL로 표현할 수 없는 값 포함",
-        "emptyKey": "키가 비어 있음"
+        "emptyKey": "키가 비어 있음",
+        "keyChanged": "키가 변경되어 마스킹된 값이 사라짐",
+        "referenced": "원본의 다른 행이 아직 참조함",
+        "referenceExcluded": "제외된 행을 참조함"
       }
     },
     "errors": {

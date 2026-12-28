@@ -106,15 +106,23 @@ struct Column {
     kind: Option<MaskKind>,
     limit: Option<u64>,
     can_be_empty: bool,
-    /// Holds a key, or references one.
+    /// Is a key on its own, or belongs to a foreign one.
     is_linked: bool,
     generated: Option<String>,
 }
 
 impl Column {
+    /// `address_id`: the row that holds the address, and not the address. `ssn`
+    /// is data, even as a key.
     fn is_identifier(&self) -> bool {
         let data_type = self.planned.data_type.to_ascii_uppercase();
+        let name = self.planned.column.to_ascii_lowercase();
+        let named_for = ["uuid", "guid", "id"]
+            .iter()
+            .find_map(|suffix| name.strip_suffix(suffix));
+        // `tax_id` is no longer sensitive without its end.
         self.is_linked
+            && named_for.is_some_and(is_sensitive_column)
             && match self.kind {
                 Some(MaskKind::Integer | MaskKind::Uuid) => true,
                 Some(MaskKind::Dynamic) => {
@@ -135,7 +143,9 @@ impl Column {
 
     fn reason(&self, masking: &ConnectionMasking, rules: &[MaskRule]) -> Option<MaskReason> {
         let PlannedColumn { table, column, .. } = &self.planned;
-        if masking.mode_for(Some(&table.name), column).is_some() {
+        let fields = nested_names(&self.planned.data_type);
+        let mut names = std::iter::once(column).chain(&fields);
+        if names.any(|name| masking.mode_for(Some(&table.name), name).is_some()) {
             return Some(MaskReason::Connection);
         }
         if rules
@@ -144,9 +154,55 @@ impl Column {
         {
             return Some(MaskReason::Rule);
         }
-        (is_sensitive_column(column) && !self.is_identifier() && !self.is_boolean())
+        let is_sensitive =
+            is_sensitive_column(column) && !self.is_identifier() && !self.is_boolean();
+        (is_sensitive || fields.iter().any(|name| is_sensitive_column(name)))
             .then_some(MaskReason::Detected)
     }
+}
+
+/// Names of the fields of a structured type, at every depth:
+/// `STRUCT(email VARCHAR, "home town" VARCHAR)[]`.
+fn nested_names(data_type: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    if !data_type.contains("STRUCT(") && !data_type.contains("UNION(") {
+        return names;
+    }
+    let mut chars = data_type.chars().peekable();
+    // A name comes first within the parentheses, and before its type.
+    let mut is_first = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '(' | ',' => is_first = true,
+            ' ' => {}
+            '\'' | '"' => {
+                let mut name = String::new();
+                while let Some(next) = chars.next() {
+                    if next == c && chars.next_if_eq(&c).is_none() {
+                        break;
+                    }
+                    name.push(next);
+                }
+                if c == '"' && is_first {
+                    names.push(name);
+                }
+                is_first = false;
+            }
+            _ => {
+                let mut name = String::from(c);
+                while let Some(next) =
+                    chars.next_if(|next| !matches!(next, ' ' | '(' | ')' | ',' | '"' | '\''))
+                {
+                    name.push(next);
+                }
+                if is_first && chars.peek() == Some(&' ') {
+                    names.push(name);
+                }
+                is_first = false;
+            }
+        }
+    }
+    names
 }
 
 /// Tables whose columns reference one another, as sets of ranks.
@@ -208,11 +264,10 @@ pub fn plan(
     };
     for (table, schema) in tables {
         for column in &schema.columns {
-            let is_key = column.is_primary_key
-                || schema
-                    .indexes
-                    .iter()
-                    .any(|index| index.is_unique && index.columns.contains(&column.name));
+            let is_key = match &schema.primary_key {
+                Some(key) => *key == [column.name.clone()],
+                None => column.is_primary_key,
+            };
             ranks.insert(
                 (folded(&table.table), column.name.to_lowercase()),
                 columns.len(),

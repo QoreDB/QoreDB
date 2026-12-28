@@ -3467,7 +3467,8 @@
       "included": "Añadidas: {{inserted}} · Modificadas: {{updated}} · Eliminadas: {{deleted}}",
       "alreadyApplied": "· Ya en la original: {{count}}",
       "sourceSchemaChanged": "El esquema de la original cambió desde que se creó la rama. Compruebe que la migración sigue siendo aplicable.",
-      "unmarkedMasks": "Los números y fechas enmascarados parecen reales. Si copió alguno a mano en otra columna, quítelo del script.",
+      "unmarkedMasks": "QoreDB descarta los valores enmascarados que reconoce. Un número corto, o una columna vaciada, copiado a mano en otra columna puede pasar: revise el script.",
+      "triggers": "Estas tablas tienen disparadores en la original: {{tables}}. También se ejecutarán, aunque la rama ya contiene lo que escribieron los suyos.",
       "excluded": "Excluido",
       "typeChanged": "Tipo cambiado: no comparadas",
       "moreRows": "y {{count}} más",
@@ -3475,7 +3476,9 @@
         "noKey": "Sin clave primaria",
         "keyChanged": "Su clave cambió",
         "keyMasked": "Su clave está enmascarada",
-        "sourceSchemaChanged": "Cambió en la original"
+        "sourceSchemaChanged": "Cambió en la original",
+        "maskRenamed": "Se renombró o sustituyó una columna o tabla enmascarada",
+        "virtual": "Tabla virtual: no comparada"
       },
       "row": {
         "changedInSource": "también cambió en la original",
@@ -3483,7 +3486,10 @@
         "keyTaken": "clave ya usada en la original",
         "maskedValue": "contiene un valor enmascarado",
         "unwritable": "contiene un valor que SQL no puede expresar",
-        "emptyKey": "su clave está vacía"
+        "emptyKey": "su clave está vacía",
+        "keyChanged": "su clave cambió y se perderían sus valores enmascarados",
+        "referenced": "otras filas de la original aún hacen referencia a ella",
+        "referenceExcluded": "hace referencia a una fila descartada"
       }
     },
     "errors": {

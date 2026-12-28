@@ -24,6 +24,7 @@ pub const MASK_MARK: &str = "masked-";
 /// The first bytes of [`MASK_MARK`], for the UUIDs.
 const UUID_MARK: &str = "6d61736b";
 const TOKEN_LEN: usize = 20;
+const SHORT_TOKEN_LEN: usize = 6;
 const KEY_LEN: usize = 32;
 const ROUNDS: u8 = 8;
 const CENTURY_DAYS: i64 = 36_525;
@@ -335,7 +336,13 @@ fn text_carries_mask(text: &str) -> bool {
                 .is_some_and(|tail| tail.bytes().all(|b| b.is_ascii_hexdigit()))
         })
     };
-    hex_after(MASK_MARK, TOKEN_LEN) || hex_after(&format!("{UUID_MARK}-"), 4)
+    // A shortened token is still one; `masked-facade` is not.
+    let is_shortened = lower.match_indices(MASK_MARK).any(|(at, _)| {
+        let tail = &lower[at + MASK_MARK.len()..];
+        let hex = tail.bytes().take_while(u8::is_ascii_hexdigit).count();
+        hex >= SHORT_TOKEN_LEN && tail.as_bytes()[..hex].iter().any(u8::is_ascii_digit)
+    });
+    is_shortened || hex_after(MASK_MARK, TOKEN_LEN) || hex_after(&format!("{UUID_MARK}-"), 4)
 }
 
 /// Smallest and largest integers with as many digits as `value`. A negative
@@ -524,7 +531,11 @@ mod tests {
             assert!(!carries_mask(&Cell::Text(value.into())), "{value}");
         }
         assert_eq!(text(""), "");
-        assert!(!carries_mask(&Cell::Text("a masked-ball in Venice".into())));
+        let shortened = &text("Lyon")[..MASK_MARK.len() + 10];
+        assert!(carries_mask(&Cell::Text(shortened.into())), "{shortened}");
+        for word in ["a masked-ball in Venice", "masked-facade", "masked-"] {
+            assert!(!carries_mask(&Cell::Text(word.into())), "{word}");
+        }
     }
 
     #[test]

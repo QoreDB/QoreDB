@@ -3490,7 +3490,8 @@
       "included": "Added: {{inserted}} · Modified: {{updated}} · Deleted: {{deleted}}",
       "alreadyApplied": "· Already in the original: {{count}}",
       "sourceSchemaChanged": "The schema of the original changed since the branch was created. Check that the migration still applies to it.",
-      "unmarkedMasks": "Masked numbers and dates look like real ones. If you copied some by hand to another column, remove them from the script.",
+      "unmarkedMasks": "QoreDB leaves out the masked values that it recognises. A short number, or an emptied column, copied by hand to another column may get through: check the script.",
+      "triggers": "These tables have triggers in the original: {{tables}}. They will run too, although the branch already holds what its own wrote.",
       "excluded": "Left out",
       "typeChanged": "Type changed: not compared",
       "moreRows": "and {{count}} more",
@@ -3498,7 +3499,9 @@
         "noKey": "No primary key",
         "keyChanged": "Its key changed",
         "keyMasked": "Its key is masked",
-        "sourceSchemaChanged": "It changed in the original"
+        "sourceSchemaChanged": "It changed in the original",
+        "maskRenamed": "A masked column or table was renamed or replaced",
+        "virtual": "Virtual table: not compared"
       },
       "row": {
         "changedInSource": "also changed in the original",
@@ -3506,7 +3509,10 @@
         "keyTaken": "key already used in the original",
         "maskedValue": "contains a masked value",
         "unwritable": "contains a value that SQL cannot express",
-        "emptyKey": "its key is empty"
+        "emptyKey": "its key is empty",
+        "keyChanged": "its key changed, and its masked values would be lost",
+        "referenced": "other rows of the original still reference it",
+        "referenceExcluded": "references a row that was left out"
       }
     },
     "errors": {

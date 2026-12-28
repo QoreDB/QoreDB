@@ -50,6 +50,12 @@ claim to be one. They count in Settings, Local data, where they can also be purg
 - A masked value, or a row that holds one in a column the user wrote, never enters a
   return script. A conflict or a table without a stable key does not either. Each
   exclusion is reported with its reason.
+- Sensitive columns are detected by name. A key named after what it refers to, like
+  `address_id`, is not sensitive; `ssn` is, even as a key.
+- A deletion removes the data before the key. A keychain that refuses leaves an empty
+  directory, never a hidden copy.
+- SQL for DuckDB uses the functions of its core only. The application is built without
+  the JSON and ICU extensions, which DuckDB would try to download.
 - The expiry date is an indication. Nothing deletes a branch but the user.
 
 ## Comparison
@@ -61,6 +67,40 @@ there, or a key taken since.
 
 A table without a primary key only reports whether its content differs. A renamed
 table or column reads as a removal and an addition.
+
+## Return scripts
+
+`return_script.rs` writes one statement for each change, and `return_rows.rs` looks at
+them together. Before anything is written:
+
+- A masked text carries a mark, but a number or a date does not. A column that
+  receives, for half of its values or more, contents that a masked column held is taken
+  for a copy of it. A table where a masked column has disappeared while another of the
+  same type appeared stays out entirely.
+- A row whose key changed reads as a deletion and an insertion. If it has masked
+  columns, both stay out: the insertion could not give back the masked values.
+- A deletion stays out while a row of the original that the script does not remove or
+  move first still references it. It could otherwise cascade to rows that the branch
+  never saw.
+- A row that references an excluded one is excluded too.
+
+The statements are then sorted by foreign keys and unique values, row by row. The
+SQLite script is a transaction. The DuckDB one is not, because DuckDB refuses to use
+again, within a transaction, a key that it has just freed. If it stops, writing the
+scripts again skips what was already applied.
+
+Triggers of the original run in addition to the changes that those of the branch
+already made. The interface lists the tables concerned.
+
+## Known limits
+
+- A short number or an emptied column copied by hand cannot be told from a real value.
+  The interface asks the user to check the script.
+- While it copies a large database, SQLite may write original values to its own
+  temporary files, deleted when the copy ends. DuckDB does it in the directory of the
+  branch being created, and they are deleted before the branch exists.
+- Reading a SQLite database in WAL mode may leave its empty `-wal` and `-shm` files
+  beside it, as with any reader.
 
 ## Editions
 

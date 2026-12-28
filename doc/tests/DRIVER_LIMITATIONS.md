@@ -12,6 +12,15 @@ expected by the UI and command layer.
 - Cancellation support is reported as `CancelSupport::None`, `BestEffort`, or
   `Driver`.
 
+### Paging
+
+A table is paged by keyset when its unique key is known. The walk goes on by
+offset, in the same order, after a row whose values cannot find it again: binary
+values, JSON, arrays, texts over 1,024 bytes, numbers that the driver rounds, and
+the types that a server sorts otherwise than the text shown (MySQL `ENUM`, `SET`,
+`BIT`, `TIME`; SQL Server `datetime`). A deep page of such a sort costs more, and
+rows written in the meantime may shift it.
+
 ### Filter operators
 
 `FilterOperator` supports the usual relational and null-check operators plus
@@ -58,6 +67,11 @@ the user when picking `text` without a matching index.
   tables will not behave as expected.
 - Namespace listing filters system schemas (`information_schema`, `mysql`,
   `performance_schema`, `sys`).
+- On a read-only connection, reads run in a read-only transaction. A server that
+  does not know them (Vitess, MySQL before 5.6) is only protected by the
+  classification of the statements.
+- Backups hold tables, views and triggers. Stored procedures, functions and
+  events are not included.
 
 ## PlanetScale
 
@@ -148,6 +162,15 @@ user must select the matching identity. DSN detection only selects TiDB Cloud
 - `azure_sql_wire_compatible_a1_e2e` validates both identities and forced TLS
   against the local SQL Server service. Azure firewall, Entra authentication
   and Synapse-specific semantics require live cloud testing.
+
+## ClickHouse
+
+- The primary key of a MergeTree table does not make a row unique. An update or
+  delete first counts the rows its key designates and is refused when there are
+  several, since a mutation would change them all.
+- Tables are paged by offset, ordered by the sorting key and, on MergeTree
+  tables, by the position of the row in storage. A page may still shift when parts
+  merge between two requests.
 
 ## Cassandra and ScyllaDB
 
@@ -318,6 +341,9 @@ a mock server only; no live project was available.
   are required for transactions).
 - Cancellation is best-effort: the client task is aborted, but server-side work
   may continue.
+- Collections are paged by keyset along `_id` only. A sort on another field is
+  paged by offset, since a filter matches any item of an array where the sort
+  follows one of them.
 - Namespace listing filters `admin`, `config`, and `local` databases.
 
 ### Aggregation examples
@@ -433,6 +459,8 @@ what differs.
   the connection form already offers. Through a tunnel the host is the local
   end while the certificate names the cluster, so hostname verification is
   relaxed **only then** — the CA is still verified either way.
+- Backup and restore through a tunnel or proxy are refused: `mongodump` and
+  `mongorestore` cannot skip the hostname check without also skipping the CA.
 - Retryable writes are turned off: DocumentDB does not implement them, and
   leaving them on makes every write fail. This one is not a preference — an
   explicit `retryWrites=true` is overridden rather than honoured into a broken

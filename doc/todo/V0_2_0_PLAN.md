@@ -176,8 +176,8 @@ Accepté si : deux branches d'une même base évoluent séparément ; une ligne 
 deux côtés apparaît en conflit ; une valeur masquée ne figure dans aucun script de retour ;
 un arrêt brutal pendant la création ne laisse ni branche inutilisable ni fichier orphelin.
 
-État au 2026-12-28 : la boucle est écrite et essayée dans l'application sous Linux ;
-vérification sur macOS et Windows à venir. Guide : [branches locales](../development/BRANCHES.md).
+État au 2026-12-28 : la boucle est écrite, essayée dans l'application sous Linux et couverte
+par les tests sur macOS et Windows. Guide : [branches locales](../development/BRANCHES.md).
 
 Choix de réalisation :
 

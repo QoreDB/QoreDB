@@ -49,9 +49,63 @@ export const CHANGELOG: ChangelogEntry[] = [
         proOnly: true,
       },
       {
+        title: 'Complete results in the editor',
+        description:
+          'A query result could show rows twice, and its list stopped at 50 rows with no way to reach the rest. Every row is now shown once and can be scrolled to.',
+        type: 'fix',
+      },
+      {
+        title: 'Transactions typed in the editor',
+        description:
+          'BEGIN, COMMIT and ROLLBACK typed in the editor could run on different connections, so a rollback did not always undo the changes. They now work like the buttons, and the indicator shows the real state of the transaction, even when the server ended it. An AI agent can no longer end a transaction you opened.',
+        type: 'fix',
+      },
+      {
         title: 'Scripts with their own transaction',
         description:
           'In the editor and the SQL import, a script with BEGIN and COMMIT could run on several connections: SQLite answered that the database was locked, and other engines did not group the changes. It now runs as one transaction, rolled back if a statement fails.',
+        type: 'fix',
+      },
+      {
+        title: 'Your SQL is sent as you wrote it',
+        description:
+          'Statements were rewritten before being sent, which could change or break a script: comments and hints lost, some procedures and triggers refused.',
+        type: 'fix',
+      },
+      {
+        title: 'Read-only and production protections',
+        description:
+          'Some statements got past the read-only mode of a connection or ran without the production confirmation, the import of an SQL file among them. The database itself now also refuses writes on a read-only connection, where it offers that mode.',
+        type: 'fix',
+      },
+      {
+        title: 'Safer backup and restore',
+        description:
+          'Backups follow the SSH tunnel, proxy and TLS settings of the connection. A failed backup keeps the previous file and is reported as failed. A restore stops at the first error, is refused on a read-only connection and asks you to type the name of the target.',
+        type: 'fix',
+      },
+      {
+        title: 'Every row of a sorted table',
+        description:
+          'Going through a sorted table could skip rows or show them again: columns with empty values on most databases, enumerations, binary, JSON and long decimal columns, arrays in MongoDB. MySQL numbers above 9,223,372,036,854,775,807 are no longer shown as negative.',
+        type: 'fix',
+      },
+      {
+        title: 'Edits on ClickHouse',
+        description:
+          'ClickHouse lets several rows share the same key, and editing or deleting one changed them all. QoreDB now refuses the operation in that case, and pages no longer skip rows.',
+        type: 'fix',
+      },
+      {
+        title: 'HTML export',
+        description:
+          'A value that contains HTML could run code when the exported file was opened. Values are now always shown as text. Export again the files you share.',
+        type: 'fix',
+      },
+      {
+        title: 'Progress of data contracts',
+        description:
+          'The contracts screen did not follow a run in progress, and its alerts were never shown.',
         type: 'fix',
       },
       {

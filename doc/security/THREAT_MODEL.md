@@ -26,7 +26,7 @@ QoreDB is a desktop application (Tauri/Rust) that connects to user databases. Th
 - **Threat**: User running `DROP TABLE users` on production instead of staging.
 - **Mitigation**:
   - **Environment classification**: Connections marked as `Production` or `Development`.
-  - **Read-Only Mode**: Enforced on the main query and mutation paths.
+  - **Read-Only Mode**: Enforced on the main query and mutation paths, from the text of the statements. PostgreSQL, MySQL, MariaDB, CockroachDB, SQLite and DuckDB connections also ask the server or the engine to refuse writes, which covers what the text does not show, such as a function that writes. SQL Server and ClickHouse have no such second barrier: use a database account without write access.
   - **Dangerous Query Blocking**: `DELETE` / `UPDATE` without `WHERE` are blocked or require explicit confirmation in production.
   - **Current limitation**: Read-only and governance protections are not yet applied uniformly to every specialized command path (for example some create/drop helpers and some browser endpoints must still be hardened individually).
 
@@ -88,6 +88,7 @@ QoreDB is a desktop application (Tauri/Rust) that connects to user databases. Th
   - Time Travel captures apply the connection's current masking rules and the changelog's sensitive-column list to keys and nested JSON before storage. Every historical read/export applies the current rules again; key searches and counts operate on protected values. Redacted keys cannot identify rows or generate rollback SQL. Rollback also refuses nested unavailable values. Existing plaintext journal files and backups are not retroactively scrubbed; this is masking, not encryption. See the [dated validation and limits](../tests/V0_1_40_TIME_TRAVEL_PRIVACY_2026-10-03.md).
   - **Masked edits and exports**: row/document editors submit only changed fields. Desktop structured updates reject masked fields and masked primary keys in the backend, including nested document keys and dotted paths. Replacing a whole object containing masked children is refused; editing a different top-level field remains possible. Parquet represents masked columns as text while preserving nulls.
 - **Current limitation**:
+  - **Backups are not masked**: the database's own tools write them (`pg_dump`, `mysqldump`, …), outside the masking layer, so the file holds the real values. The dialog warns when the connection has masking rules.
   - Masking is hygiene against accidental exposure, not an access control for someone writing SQL in the editor: free queries match rules by column name only, so `SELECT email AS e` shows the value to the user. Database grants and views remain the boundary. Keyset pagination cursors carry the values of their ordering columns, a masked primary key included.
   - Source fetches of a federated query run the planner's generated `SELECT` directly on each session: the audit log holds one entry for the federated query, not one per source.
   - The app's master-password lock is not shared: the server reads secrets from the OS keyring directly, so a vault locked in the app stays readable by an agent as long as the keyring is unlocked. The exposure flag is the effective gate.

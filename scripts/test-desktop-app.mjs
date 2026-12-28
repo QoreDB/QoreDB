@@ -292,7 +292,8 @@ async function drive() {
     );
     const originals = await query(session, 'select * from customers order by id');
     const menu = async (item, action) => {
-      await page.press(`//button[.//span[normalize-space()='${item}']]`, RIGHT);
+      // Disabled while the interface reconnects, without a menu.
+      await page.press(`//button[not(@disabled)][.//span[normalize-space()='${item}']]`, RIGHT);
       await page.click(`//*[@role='menuitem'][starts-with(normalize-space(), '${action}')]`);
     };
     await menu('Shop sqlite', 'Create a branch');

@@ -371,6 +371,10 @@ async fn replay_masks_rows_before_capture_on_disk() -> EngineResult<()> {
 #[tokio::test]
 async fn replay_refuses_forged_mutations_on_read_only_and_production_connections()
 -> EngineResult<()> {
+    // The server itself refuses to create the table on a read-only connection.
+    let Some(writer) = harness_or_skip().await? else {
+        return Ok(());
+    };
     for (read_only, environment, allow_mutations) in [
         (false, "development", false),
         (true, "development", true),
@@ -383,7 +387,9 @@ async fn replay_refuses_forged_mutations_on_read_only_and_production_connections
             return Ok(());
         };
         let table = format!("qoredb_replay_{}", uuid::Uuid::new_v4().simple());
-        h.exec(&format!("CREATE TABLE {table} (id int)")).await?;
+        writer
+            .exec(&format!("CREATE TABLE {table} (id int)"))
+            .await?;
         let set = replay_set(&[&format!("INSERT INTO {table} VALUES (1)")]);
         let options = ReplayRunOptions {
             allow_mutations,
@@ -421,7 +427,7 @@ async fn replay_refuses_forged_mutations_on_read_only_and_production_connections
             count.rows[0].values[0],
             qoredb_lib::engine::types::Value::Int(0)
         ));
-        h.exec(&format!("DROP TABLE {table}")).await?;
+        writer.exec(&format!("DROP TABLE {table}")).await?;
         h.session_manager.disconnect(h.session).await?;
     }
     Ok(())

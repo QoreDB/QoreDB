@@ -7,7 +7,6 @@ import { QoreAiMonoMark } from '@/components/Brand/QoreAiMark';
 import { ModalShell } from '@/components/ui/modal-shell';
 import { useSavedConnections } from '@/hooks/useSavedConnections';
 import { cn } from '@/lib/utils';
-import { useSessionContext } from '@/providers/SessionProvider';
 import { useWorkspace } from '@/providers/WorkspaceProvider';
 import { getFavorites, type HistoryEntry, searchHistory } from '../../lib/query/history';
 import {
@@ -16,13 +15,14 @@ import {
   type QueryFolder,
   type QueryLibraryItem,
 } from '../../lib/query/queryLibrary';
-import type { SavedConnection } from '../../lib/tauri';
+import type { Branch, SavedConnection } from '../../lib/tauri';
 import { commandMatchesQuery } from './commandSearch';
 
 interface GlobalSearchProps {
   isOpen: boolean;
   onClose: () => void;
   onSelect?: (result: SearchResult) => void;
+  branches?: Branch[];
   commands?: CommandItem[];
   features?: CommandItem[];
 }
@@ -57,6 +57,7 @@ export function GlobalSearch({
   isOpen,
   onClose,
   onSelect,
+  branches,
   commands = [],
   features = [],
 }: GlobalSearchProps) {
@@ -66,9 +67,8 @@ export function GlobalSearch({
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const { connections: savedConnections } = useSavedConnections(0, isOpen);
-  const { branches } = useSessionContext();
   const connections = useMemo(
-    () => [...savedConnections, ...branches.map(branch => branch.connection)],
+    () => [...savedConnections, ...(branches ?? []).map(branch => branch.connection)],
     [savedConnections, branches]
   );
   const [libraryItems, setLibraryItems] = useState<QueryLibraryItem[]>([]);

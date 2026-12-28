@@ -1211,6 +1211,7 @@ export function AppLayout() {
           if (sessionId) openTab(createQueryTab(query));
         }}
         onNavigateToTable={(ns, table, filter) => handleTableSelect(ns, table, undefined, filter)}
+        branches={branches}
         paletteCommands={paletteCommands}
         paletteFeatures={paletteFeatures}
         sessionId={sessionId}

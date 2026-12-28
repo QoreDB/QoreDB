@@ -217,7 +217,9 @@ pub fn collect_local_data_usage_at(data_dir: &Path) -> LocalDataUsageResponse {
     let (ai_bytes, ai_files) = compute_dir_usage(&ai_dir);
 
     let branches_dir = data_dir.join("branches");
-    let (branch_bytes, branch_files) = compute_dir_usage(&branches_dir);
+    let (branch_bytes, mut branch_files) = compute_dir_usage(&branches_dir);
+    // The empty lock of the store remains without any branch.
+    branch_files -= u64::from(branches_dir.join(".lock").is_file()).min(branch_files);
 
     let categories = vec![
         LocalDataCategoryUsage {
@@ -432,8 +434,15 @@ mod tests {
         std::fs::create_dir_all(root.join("ai-local/models")).unwrap();
         std::fs::write(root.join("ai-local/models/model.gguf"), b"gguf").unwrap();
 
+        std::fs::create_dir_all(root.join("branches/a/work")).unwrap();
+        std::fs::write(root.join("branches/.lock"), b"").unwrap();
+        std::fs::write(root.join("branches/a/work/shop.db"), b"").unwrap();
+
         let usage = collect_local_data_usage_at(root);
         assert_eq!(usage.categories.len(), 6);
+        let branches = &usage.categories[5];
+        assert_eq!(branches.category, LocalDataCategory::Branches);
+        assert_eq!(branches.file_count, 1);
         assert_eq!(usage.total_bytes, 10 + 5 + 6 + (7 + 5) + 4);
 
         // Purging AuditLogs removes logs and audit.jsonl while preserving interceptor/config.json

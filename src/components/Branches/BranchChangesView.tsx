@@ -18,9 +18,9 @@ type Section = (typeof SECTIONS)[number];
 
 /** What a branch changed since it was created, and how to bring it back. */
 export function BranchChangesView({ branchId }: { branchId: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { projectId } = useWorkspace();
-  const { branches } = useSessionContext();
+  const { branches, sessionId } = useSessionContext();
   const branch = branches.find(candidate => candidate.id === branchId);
   const [section, setSection] = useState<Section>('rows');
   const [overview, setOverview] = useState<BranchOverview | null>(null);
@@ -49,12 +49,13 @@ export function BranchChangesView({ branchId }: { branchId: string }) {
     }
   }, [branchId, projectId, t]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a reset opens another session on the branch.
   useEffect(() => {
     void load();
     return () => {
       request.current += 1;
     };
-  }, [load]);
+  }, [load, sessionId]);
 
   const counts: Record<Section, number | null> = {
     rows: overview && countChanges(overview.data.total),
@@ -81,7 +82,10 @@ export function BranchChangesView({ branchId }: { branchId: string }) {
             <p className="truncate text-xs text-muted-foreground">
               {t('branches.changesSince', {
                 source: branch.source.connectionName,
-                date: new Date(branch.createdAt).toLocaleString(),
+                date: new Date(branch.createdAt).toLocaleString(i18n.language, {
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                }),
               })}
             </p>
           )}

@@ -41,6 +41,23 @@ impl HtmlWriter {
     }
 }
 
+/// JSON to put inside a `<script>`: the page would end the element at a
+/// `</script>` found in a value, and run what follows. These characters only
+/// occur in JSON strings, where an escape means the same.
+fn script_json<T: serde::Serialize + ?Sized>(value: &T) -> Result<String, String> {
+    let json = serde_json::to_string(value).map_err(|e| e.to_string())?;
+    let mut escaped = String::with_capacity(json.len());
+    for character in json.chars() {
+        match character {
+            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => {
+                escaped.push_str(&format!("\\u{:04x}", character as u32));
+            }
+            _ => escaped.push(character),
+        }
+    }
+    Ok(escaped)
+}
+
 #[async_trait::async_trait]
 impl ExportWriter for HtmlWriter {
     async fn write_header(&mut self, columns: &[ColumnInfo]) -> Result<(), String> {
@@ -50,8 +67,8 @@ impl ExportWriter for HtmlWriter {
 
         let col_names: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
         let col_types: Vec<&str> = columns.iter().map(|c| c.data_type.as_str()).collect();
-        let cols_json = serde_json::to_string(&col_names).map_err(|e| e.to_string())?;
-        let types_json = serde_json::to_string(&col_types).map_err(|e| e.to_string())?;
+        let cols_json = script_json(&col_names)?;
+        let types_json = script_json(&col_types)?;
 
         let header = format!(
             r#"<!DOCTYPE html>
@@ -118,7 +135,7 @@ var DATA=[
             arr.push(Self::value_to_json(value));
         }
 
-        let serialized = serde_json::to_string(&arr).map_err(|e| e.to_string())?;
+        let serialized = script_json(&arr)?;
 
         if self.rows_written > 0 {
             self.writer.write_bytes(b",\n").await?;
@@ -163,5 +180,39 @@ renderHead();applyFilters();
 
     fn bytes_written(&self) -> u64 {
         self.writer.bytes_written()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_value_cannot_leave_the_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("export.html");
+        let hostile = "</script><img src=x onerror=alert(1)><!--\u{2028}& 'é'";
+        let columns = [ColumnInfo {
+            name: hostile.into(),
+            data_type: hostile.into(),
+            nullable: true,
+            masked: false,
+        }];
+        let file = File::create(&path).await.unwrap();
+        let mut writer = HtmlWriter::new(BufWriter::new(file));
+        writer.write_header(&columns).await.unwrap();
+        let row = Row {
+            values: vec![Value::Text(hostile.into())],
+        };
+        writer.write_row(&columns, &row).await.unwrap();
+        writer.finish().await.unwrap();
+
+        let page = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(page.matches("</script>").count(), 1);
+        assert!(!page.contains("<img") && !page.contains("<!--") && !page.contains('\u{2028}'));
+        let data = page.split("var DATA=").nth(1).unwrap();
+        let data = data.split("];\nvar page").next().unwrap();
+        let rows: Vec<Vec<String>> = serde_json::from_str(&format!("{data}]")).unwrap();
+        assert_eq!(rows, [[hostile]]);
     }
 }

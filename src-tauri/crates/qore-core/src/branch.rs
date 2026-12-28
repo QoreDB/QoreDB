@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::EngineResult;
 use crate::substitution::Substitution;
-use crate::types::SessionId;
+use crate::types::{Namespace, SessionId};
 
 /// Connection option, set to `1` by the backend: opens a database file without
 /// touching it. SQLite otherwise switches the file to WAL when it opens it.
@@ -22,6 +22,14 @@ pub struct TableRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
     pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct BranchTable {
+    pub table: TableRef,
+    pub namespace: Namespace,
+    /// Backed by a module: a full-text index, a spatial one.
+    pub is_virtual: bool,
 }
 
 /// One value, exactly as the engine holds it. Decoded for display, a value may
@@ -184,6 +192,10 @@ pub trait BranchEngine: Send + Sync {
         request: CopyRequest,
         observer: Arc<dyn CopyObserver>,
     ) -> EngineResult<CopyReport>;
+
+    /// Tables of the database file alone: neither the storage of the virtual
+    /// ones, nor those of another database attached to the session.
+    async fn list_tables(&self, session: SessionId) -> EngineResult<Vec<BranchTable>>;
 
     /// `None` when a column of that type cannot be given a substitute.
     fn mask_kind(&self, data_type: &str) -> Option<MaskKind>;

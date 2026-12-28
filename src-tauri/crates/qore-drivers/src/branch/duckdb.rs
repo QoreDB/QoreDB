@@ -14,17 +14,17 @@ use duckdb::Connection;
 
 use super::compare::{ChangeRow, Comparison, Syntax};
 use super::{
-    CANCELLED, CHANGE_KINDS, TRANSACTION_OPEN, mask_of, mask_refused, quote_ident, quote_text,
+    CANCELLED, CHANGE_KINDS, OTHER_DATABASES, TRANSACTION_OPEN, mask_of, mask_refused, quote_ident, quote_text,
     substituted_groups,
 };
 use crate::create_table_sql;
 use crate::drivers::duckdb::{DuckDbDriver, DuckDbSession};
 use qore_core::branch::{
-    BranchEngine, Cell, ChangeCounts, CopyObserver, CopyProgress, CopyReport, CopyRequest,
+    BranchEngine, BranchTable, Cell, ChangeCounts, CopyObserver, CopyProgress, CopyReport, CopyRequest,
     DiffColumn, DiffRequest, MaskKind, MaskStrategy, RowChange, TableRef,
 };
 use qore_core::error::{EngineError, EngineResult};
-use qore_core::types::SessionId;
+use qore_core::types::{Namespace, SessionId};
 
 const COPY: &str = "__qoredb_copy";
 const BASE: &str = "__qoredb_base";
@@ -781,6 +781,39 @@ impl BranchEngine for DuckDbDriver {
             Err(_) if observer.cancelled() => Err(EngineError::validation(CANCELLED)),
             result => result,
         }
+    }
+
+    async fn list_tables(&self, session: SessionId) -> EngineResult<Vec<BranchTable>> {
+        let session = self.get_session(session).await?;
+        Self::alone(&session, |conn, path| {
+            let database = main_database(conn, path)?;
+            // The driver describes a table by its schema and its name: one of
+            // another database would be mistaken for it.
+            let attached = "SELECT count(*) FROM duckdb_databases() WHERE NOT internal";
+            if number(conn, attached)? > 1 {
+                return Err(EngineError::validation(OTHER_DATABASES));
+            }
+            rows(
+                conn,
+                &format!(
+                    "SELECT schema_name, table_name FROM duckdb_tables() \
+                     WHERE database_name = {} AND NOT internal ORDER BY 1, 2",
+                    quote_text(&database)
+                ),
+                |row| {
+                    let schema: String = row.get(0)?;
+                    Ok(BranchTable {
+                        namespace: Namespace::new(&schema),
+                        table: TableRef {
+                            schema: Some(schema),
+                            name: row.get(1)?,
+                        },
+                        is_virtual: false,
+                    })
+                },
+            )
+        })
+        .await
     }
 
     fn mask_kind(&self, data_type: &str) -> Option<MaskKind> {

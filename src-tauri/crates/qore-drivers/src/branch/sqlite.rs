@@ -18,13 +18,13 @@ use super::{
 };
 use crate::drivers::sqlite::SqliteDriver;
 use qore_core::branch::{
-    BranchEngine, Cell, ChangeCounts, CopyObserver, CopyProgress, CopyReport, CopyRequest,
+    BranchEngine, BranchTable, Cell, ChangeCounts, CopyObserver, CopyProgress, CopyReport, CopyRequest,
     DiffColumn, DiffRequest, MaskKind, MaskStrategy, RowChange, SkippedObject,
     TableRef,
 };
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::substitution::{decode_hex, encode_hex};
-use qore_core::types::SessionId;
+use qore_core::types::{Namespace, SessionId};
 
 const SOURCE: &str = "qoredb_source";
 const BASE: &str = "qoredb_base";
@@ -611,6 +611,10 @@ async fn copy(
     let (stored, virtual_tables): (Vec<_>, Vec<_>) =
         tables.iter().partition(|table| !table.is_virtual);
     for (done, table) in stored.into_iter().chain(virtual_tables).enumerate() {
+        // The engine only asks during its long statements.
+        if observer.cancelled() {
+            return Err(EngineError::validation(CANCELLED));
+        }
         observer.progress(CopyProgress {
             table: table.name.clone(),
             done,
@@ -738,6 +742,30 @@ impl BranchEngine for SqliteDriver {
         observer: Arc<dyn CopyObserver>,
     ) -> EngineResult<CopyReport> {
         copy(&self.database_path(session).await?, &request, observer).await
+    }
+
+    async fn list_tables(&self, session: SessionId) -> EngineResult<Vec<BranchTable>> {
+        let mut conn = open(&self.database_path(session).await?, false).await?;
+        let rows = fetch(
+            &mut conn,
+            "SELECT name, type FROM pragma_table_list WHERE schema = 'main' \
+             AND type IN ('table', 'virtual') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
+             ORDER BY name",
+        )
+        .await?;
+        let _ = conn.close().await;
+        rows.iter()
+            .map(|row| {
+                Ok(BranchTable {
+                    table: TableRef {
+                        schema: None,
+                        name: get(row, 0)?,
+                    },
+                    namespace: Namespace::new("main"),
+                    is_virtual: get::<String>(row, 1)? == "virtual",
+                })
+            })
+            .collect()
     }
 
     fn mask_kind(&self, _data_type: &str) -> Option<MaskKind> {

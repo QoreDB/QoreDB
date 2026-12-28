@@ -14,6 +14,7 @@ use qore_core::error::EngineError;
 /// The interface has a message for these.
 pub(crate) const CANCELLED: &str = "branch_cancelled";
 pub(crate) const TRANSACTION_OPEN: &str = "branch_transaction_open";
+pub(crate) const OTHER_DATABASES: &str = "branch_other_databases";
 pub(crate) const MASK_REFUSED: &str = "branch_mask_refused";
 
 const CHANGE_KINDS: [RowChangeKind; 3] = [

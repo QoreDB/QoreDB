@@ -548,7 +548,7 @@ impl DataEngine for SqliteDriver {
         let count_query = r#"
             SELECT COUNT(*)
             FROM sqlite_master
-            WHERE type = 'table'
+            WHERE type IN ('table', 'view')
             AND name NOT LIKE 'sqlite_%'
             AND ($1 IS NULL OR name LIKE $2)
         "#;

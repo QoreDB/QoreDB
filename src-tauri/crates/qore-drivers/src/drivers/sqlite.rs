@@ -2150,6 +2150,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_number_of_collections_includes_the_views() {
+        let (driver, session, namespace) = memory().await;
+        for sql in ["CREATE TABLE t (id INT)", "CREATE VIEW v AS SELECT id FROM t"] {
+            driver.execute(session, sql, QueryId::new()).await.unwrap();
+        }
+        let listed = driver
+            .list_collections(session, &namespace, CollectionListOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(listed.total_count as usize, listed.collections.len());
+    }
+
+    #[tokio::test]
     async fn describe_reads_what_the_table_declares() {
         let (driver, session, namespace) = memory().await;
         for sql in [

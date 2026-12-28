@@ -59,7 +59,11 @@ impl Fixture {
         self.driver.connect(&config).await.unwrap()
     }
 
-    async fn copy_from(&self, session: SessionId, masks: Vec<ColumnMask>) -> EngineResult<CopyReport> {
+    async fn copy_from(
+        &self,
+        session: SessionId,
+        masks: Vec<ColumnMask>,
+    ) -> EngineResult<CopyReport> {
         let request = CopyRequest {
             target: self.path("copy"),
             masks,
@@ -133,7 +137,12 @@ async fn a_copy_holds_everything_but_the_original_values() {
         .unwrap();
     assert_eq!((report.tables, report.rows), (3, 6));
     assert_eq!(std::fs::read(fixture.path("it's source")).unwrap(), before);
-    assert_eq!(std::fs::read_dir(fixture.dir.path().join("copy")).unwrap().count(), 1);
+    assert_eq!(
+        std::fs::read_dir(fixture.dir.path().join("copy"))
+            .unwrap()
+            .count(),
+        1
+    );
 
     let bytes = std::fs::read(fixture.path("copy")).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("secret"));
@@ -146,7 +155,11 @@ async fn a_copy_holds_everything_but_the_original_values() {
         "SELECT tags::VARCHAR FROM a_orders",
         "SELECT twice(id)::VARCHAR FROM names ORDER BY id",
     ] {
-        assert_eq!(fixture.texts("copy", sql), fixture.texts("it's source", sql), "{sql}");
+        assert_eq!(
+            fixture.texts("copy", sql),
+            fixture.texts("it's source", sql),
+            "{sql}"
+        );
     }
     let joined = "SELECT c.id::VARCHAR FROM a_orders o JOIN customers c ON c.email = o.buyer";
     assert_eq!(fixture.texts("copy", joined), ["6"]);
@@ -154,12 +167,20 @@ async fn a_copy_holds_everything_but_the_original_values() {
         "copy",
         "SELECT unnest([buyer, token::VARCHAR, decode(photo)]) FROM a_orders",
     );
-    assert!(masked.iter().all(|text| carries_mask(&Cell::Text(text.clone()))), "{masked:?}");
+    assert!(
+        masked
+            .iter()
+            .all(|text| carries_mask(&Cell::Text(text.clone()))),
+        "{masked:?}"
+    );
     let kept = "SELECT (salary >= 1000 AND salary < 10000 AND salary <> 1234.50 AND born <> '1990-02-03' \
                 AND seen <> '2026-01-02 03:04:05.5+02' AND address IS NULL)::VARCHAR FROM a_orders";
     assert_eq!(fixture.texts("copy", kept), ["true"]);
     fixture.run("copy", "INSERT INTO customers(email) VALUES ('d@x')");
-    assert_eq!(fixture.texts("copy", "SELECT max(id)::VARCHAR FROM customers"), ["8"]);
+    assert_eq!(
+        fixture.texts("copy", "SELECT max(id)::VARCHAR FROM customers"),
+        ["8"]
+    );
 }
 
 #[tokio::test]
@@ -172,7 +193,10 @@ async fn an_open_session_can_be_copied_unless_a_transaction_is_pending() {
     fixture.driver.rollback(session).await.unwrap();
     fixture.copy_from(session, Vec::new()).await.unwrap();
     let namespaces = fixture.driver.list_namespaces(session).await.unwrap();
-    let names: Vec<_> = namespaces.iter().map(|space| space.database.as_str()).collect();
+    let names: Vec<_> = namespaces
+        .iter()
+        .map(|space| space.database.as_str())
+        .collect();
     assert_eq!(names, ["main", "other"], "nothing stays attached");
 
     std::fs::remove_file(fixture.path("copy")).unwrap();
@@ -182,7 +206,10 @@ async fn an_open_session_can_be_copied_unless_a_transaction_is_pending() {
         substitution: Substitution::new([3; 32]),
     };
     let stopped = Arc::new(Watcher(AtomicBool::new(true)));
-    let error = fixture.driver.copy_database(session, request, stopped).await;
+    let error = fixture
+        .driver
+        .copy_database(session, request, stopped)
+        .await;
     assert!(error.unwrap_err().to_string().contains(CANCELLED));
     assert!(fixture.driver.ping(session).await.is_ok());
 }
@@ -198,7 +225,10 @@ async fn a_check_that_refuses_the_substitutes_empties_the_column_or_stops() {
 
     let fixture = Fixture::new(&schema.replace("zip VARCHAR", "zip VARCHAR NOT NULL"));
     let error = fixture.copy(masks).await.unwrap_err().to_string();
-    assert!(error.contains(super::super::MASK_REFUSED) && !error.contains("75001"), "{error}");
+    assert!(
+        error.contains(super::super::MASK_REFUSED) && !error.contains("75001"),
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -247,7 +277,11 @@ async fn changes_and_literals_are_exact() {
             .collect(),
         masked: vec!["salary".into()],
     };
-    let counts = fixture.driver.count_changes(session, &base, &request).await.unwrap();
+    let counts = fixture
+        .driver
+        .count_changes(session, &base, &request)
+        .await
+        .unwrap();
     assert_eq!((counts.inserted, counts.updated, counts.deleted), (1, 1, 1));
     let changes = fixture
         .driver
@@ -257,7 +291,11 @@ async fn changes_and_literals_are_exact() {
     let kinds: Vec<_> = changes.iter().map(|change| change.kind).collect();
     assert_eq!(
         kinds,
-        [RowChangeKind::Inserted, RowChangeKind::Updated, RowChangeKind::Deleted]
+        [
+            RowChangeKind::Inserted,
+            RowChangeKind::Updated,
+            RowChangeKind::Deleted
+        ]
     );
     assert_eq!(changes[0].substitutes, [8]);
     let last = fixture
@@ -287,15 +325,28 @@ async fn changes_and_literals_are_exact() {
     assert_eq!(read, [None, Some(inserted.clone())]);
     let columns = ["a".to_string()];
     let plain = table("plain");
-    let differs = fixture.driver.content_differs(session, &base, &plain, &columns).await;
+    let differs = fixture
+        .driver
+        .content_differs(session, &base, &plain, &columns)
+        .await;
     assert!(differs.unwrap());
     fixture.driver.disconnect(session).await.unwrap();
 
     // The script gives back the very same row.
-    fixture.run("copy", &format!("INSERT INTO t VALUES ({})", literals.join(", ")));
-    fixture.run("copy", "UPDATE t SET name = 'ANN' WHERE id = 1; DELETE FROM t WHERE id = 3;");
+    fixture.run(
+        "copy",
+        &format!("INSERT INTO t VALUES ({})", literals.join(", ")),
+    );
+    fixture.run(
+        "copy",
+        "UPDATE t SET name = 'ANN' WHERE id = 1; DELETE FROM t WHERE id = 3;",
+    );
     let session = fixture.session("work", false).await;
-    let counts = fixture.driver.count_changes(session, &base, &request).await.unwrap();
+    let counts = fixture
+        .driver
+        .count_changes(session, &base, &request)
+        .await
+        .unwrap();
     assert_eq!(counts, ChangeCounts::default());
     assert!(literal(&Cell::Text("1".into()), "UNION(n INTEGER, t VARCHAR)").is_none());
 }

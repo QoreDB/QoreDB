@@ -14,14 +14,14 @@ use duckdb::Connection;
 
 use super::compare::{ChangeRow, Comparison, Syntax};
 use super::{
-    CANCELLED, CHANGE_KINDS, OTHER_DATABASES, TRANSACTION_OPEN, mask_of, mask_refused, quote_ident, quote_text,
-    substituted_groups,
+    CANCELLED, CHANGE_KINDS, OTHER_DATABASES, TRANSACTION_OPEN, mask_of, mask_refused, quote_ident,
+    quote_text, substituted_groups,
 };
 use crate::create_table_sql;
 use crate::drivers::duckdb::{DuckDbDriver, DuckDbSession};
 use qore_core::branch::{
-    BranchEngine, BranchTable, Cell, ChangeCounts, CopyObserver, CopyProgress, CopyReport, CopyRequest,
-    DiffColumn, DiffRequest, MaskKind, MaskStrategy, RowChange, TableRef,
+    BranchEngine, BranchTable, Cell, ChangeCounts, CopyObserver, CopyProgress, CopyReport,
+    CopyRequest, DiffColumn, DiffRequest, MaskKind, MaskStrategy, RowChange, TableRef,
 };
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::types::{Namespace, SessionId};
@@ -129,7 +129,10 @@ impl DuckDbSyntax {
             "DECIMAL" => MaskKind::Decimal,
             "FLOAT" | "DOUBLE" => MaskKind::Float,
             "DATE" => MaskKind::Date,
-            "TIMESTAMP" | "TIMESTAMP_S" | "TIMESTAMP_MS" | "TIMESTAMP_NS"
+            "TIMESTAMP"
+            | "TIMESTAMP_S"
+            | "TIMESTAMP_MS"
+            | "TIMESTAMP_NS"
             | "TIMESTAMP WITH TIME ZONE" => MaskKind::Timestamp,
             "UUID" => MaskKind::Uuid,
             "BLOB" => MaskKind::Blob,
@@ -295,7 +298,12 @@ fn source_tables(conn: &Connection, database: &str) -> EngineResult<Vec<SourceTa
             let list = |index| -> Outcome<Vec<String>> {
                 Ok(serde_json::from_str(&row.get::<_, String>(index)?).unwrap_or_default())
             };
-            Ok((reference(row)?, row.get::<_, String>(2)?, list(3)?, list(4)?))
+            Ok((
+                reference(row)?,
+                row.get::<_, String>(2)?,
+                list(3)?,
+                list(4)?,
+            ))
         },
     )?;
 
@@ -317,7 +325,9 @@ fn source_tables(conn: &Connection, database: &str) -> EngineResult<Vec<SourceTa
                 parents: HashSet::new(),
                 reference,
             };
-            table.columns.retain(|column| !generated.contains(&column.name));
+            table
+                .columns
+                .retain(|column| !generated.contains(&column.name));
             for (from, to, own, target) in &references {
                 if *from != table.reference {
                     continue;

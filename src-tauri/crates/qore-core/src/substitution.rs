@@ -80,7 +80,11 @@ impl GroupMask {
             (Cell::Null, _) => Cell::Null,
             (Cell::Text(text), _) if text.is_empty() => cell.clone(),
             (Cell::Number(text), MaskKind::Dynamic) => {
-                if text.trim_start_matches('-').bytes().all(|b| b.is_ascii_digit()) {
+                if text
+                    .trim_start_matches('-')
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+                {
                     Cell::Number(self.integer(text))
                 } else {
                     Cell::Number(self.float(text))
@@ -89,9 +93,7 @@ impl GroupMask {
             (Cell::Number(text), MaskKind::Decimal) => Cell::Number(self.decimal(text)),
             (Cell::Number(text), MaskKind::Float) => Cell::Number(self.float(text)),
             (Cell::Number(text), _) => Cell::Number(self.integer(text)),
-            (Cell::Blob(hex), _) => {
-                Cell::Blob(encode_hex(self.token(hex.as_bytes()).as_bytes()))
-            }
+            (Cell::Blob(hex), _) => Cell::Blob(encode_hex(self.token(hex.as_bytes()).as_bytes())),
             (Cell::RawText(hex), _) => Cell::Text(self.token(hex.as_bytes())),
             (Cell::Text(text), MaskKind::Date | MaskKind::Timestamp) => {
                 Cell::Text(match text.as_str() {
@@ -159,7 +161,10 @@ impl GroupMask {
         let Ok(magnitude) = digits.parse::<u128>() else {
             return "0".to_string();
         };
-        format!("{sign}{}", self.magnitude(magnitude, digit_range(magnitude, sign)))
+        format!(
+            "{sign}{}",
+            self.magnitude(magnitude, digit_range(magnitude, sign))
+        )
     }
 
     /// The same number of digits, and never past the limit: the value fits in
@@ -265,10 +270,20 @@ impl GroupMask {
     fn date(&self, date: NaiveDate) -> Option<NaiveDate> {
         let origin = NaiveDate::from_ymd_opt(1900, 1, 1)?;
         let days = (date - origin).num_days();
-        let block = days.div_euclid(CENTURY_DAYS);
-        let offset = days.rem_euclid(CENTURY_DAYS) as u128;
-        let masked = self.permute(b"date", offset, CENTURY_DAYS as u128) as i64;
-        origin.checked_add_signed(Duration::days(block * CENTURY_DAYS + masked))
+        let block = days.div_euclid(CENTURY_DAYS) * CENTURY_DAYS;
+        let (mut first, mut end) = (block, block + CENTURY_DAYS);
+        // Four digits for a year, and what fits in nanoseconds still does.
+        for year in [1, 1678, 2262, 10_000] {
+            let limit = (NaiveDate::from_ymd_opt(year, 1, 1)? - origin).num_days();
+            if limit <= days {
+                first = first.max(limit);
+            } else {
+                end = end.min(limit);
+            }
+        }
+        let size = (end - first) as u128;
+        let masked = self.permute(b"date", (days - first) as u128, size) as i64;
+        origin.checked_add_signed(Duration::days(first + masked))
     }
 
     /// Keyed permutation of `0..size`: a Feistel network on the next even
@@ -305,8 +320,9 @@ pub fn carries_mask(cell: &Cell) -> bool {
     match cell {
         Cell::Null | Cell::Number(_) => false,
         Cell::Text(text) => text_carries_mask(text),
-        Cell::Blob(hex) | Cell::RawText(hex) => decode_hex(hex)
-            .is_some_and(|bytes| text_carries_mask(&String::from_utf8_lossy(&bytes))),
+        Cell::Blob(hex) | Cell::RawText(hex) => {
+            decode_hex(hex).is_some_and(|bytes| text_carries_mask(&String::from_utf8_lossy(&bytes)))
+        }
     }
 }
 
@@ -430,13 +446,21 @@ mod tests {
             let masked: u64 = masked.parse().unwrap();
             assert!((1_000_000_000..=2_147_483_647).contains(&masked));
         }
-        let max = number(MaskKind::Integer, &i64::MAX.to_string(), Some(i64::MAX as u64));
+        let max = number(
+            MaskKind::Integer,
+            &i64::MAX.to_string(),
+            Some(i64::MAX as u64),
+        );
         assert!(max.parse::<i64>().is_ok());
         // A wider column than the limit keeps its values apart from the others.
         let wide = number(MaskKind::Integer, "9000000000", Some(2_147_483_647));
         assert!(wide.parse::<u64>().unwrap() > 2_147_483_647);
         let huge = i128::MAX.to_string();
-        assert!(number(MaskKind::Integer, &huge, None).parse::<i128>().is_ok());
+        assert!(
+            number(MaskKind::Integer, &huge, None)
+                .parse::<i128>()
+                .is_ok()
+        );
     }
 
     #[test]
@@ -458,7 +482,20 @@ mod tests {
             .map(|day| text(&day))
             .collect();
         assert_eq!(masked.len(), 3000);
-        assert!(masked.iter().all(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()));
+        assert!(
+            masked
+                .iter()
+                .all(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok())
+        );
+
+        for (day, range) in [
+            ("0044-03-15", 1..=9999),
+            ("9999-12-31", 1..=9999),
+            ("2261-02-03", 1678..=2261),
+        ] {
+            let year: i32 = text(day)[..4].parse().unwrap();
+            assert!(text(day).len() == 10 && range.contains(&year), "{day}");
+        }
 
         let stamp = text("1990-05-04T23:59:58.123+02:00");
         assert!(stamp.ends_with(".123+02:00") && stamp.as_bytes()[10] == b'T');

@@ -5,7 +5,9 @@
 
 mod changes;
 mod plan;
+mod return_script;
 mod rules;
+mod schema;
 mod store;
 
 use std::collections::HashMap;
@@ -30,7 +32,9 @@ pub use changes::{
     list_table_changes, summarize_changes,
 };
 pub use plan::{BranchPlan, MaskGroup, MaskProblem, MaskReason, PlannedColumn};
+pub use return_script::{BranchReturn, ExclusionReason, TableExclusion, write_return};
 pub use rules::MaskRule;
+pub use schema::compare_branch_schema;
 pub use store::{BranchRecord, BranchSource, BranchStore, ColumnRef};
 
 use plan::PlanError;
@@ -211,9 +215,8 @@ pub struct NewBranch {
 
 fn checked_name(name: &str) -> Result<String, ServiceError> {
     let name = name.trim();
-    let is_valid = !name.is_empty()
-        && name.chars().count() <= MAX_NAME
-        && !name.chars().any(char::is_control);
+    let is_valid =
+        !name.is_empty() && name.chars().count() <= MAX_NAME && !name.chars().any(char::is_control);
     match is_valid {
         true => Ok(name.to_string()),
         false => Err(code("branch_name_invalid")),
@@ -380,5 +383,5 @@ async fn close_sessions(sessions: &SessionManager, id: &str) -> Result<(), Servi
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "driver-sqlite", feature = "driver-duckdb"))]
 mod tests;

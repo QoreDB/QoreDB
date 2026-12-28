@@ -15,7 +15,9 @@ use qore_drivers::session_manager::{FileSession, SessionManager};
 use serde::Serialize;
 
 use super::store::BranchStore;
-use super::{BranchRecord, SourceDatabase, code, describe, engine, file_config, open_source, untouched};
+use super::{
+    BranchRecord, SourceDatabase, code, describe, engine, file_config, open_source, untouched,
+};
 use crate::error::ServiceError;
 
 const MAX_PAGE: u64 = 500;
@@ -145,7 +147,13 @@ fn shared_key(
             .columns
             .iter()
             .find(|column| column.name == name)
-            .map(|column| (column.data_type.clone(), column.nullable, column.generated.is_some()))
+            .map(|column| {
+                (
+                    column.data_type.clone(),
+                    column.nullable,
+                    column.generated.is_some(),
+                )
+            })
     };
     let is_same = |key: &[String]| {
         key.iter().all(|name| {
@@ -181,19 +189,29 @@ fn shared_key(
         .into_iter()
         .filter(|key| known.contains(key) && is_same(key))
         .collect();
-    candidates.sort_by_key(|key| (key.iter().any(|name| is_masked(name)), key.len(), key.clone()));
-    candidates.into_iter().next().ok_or(
-        match old != new || !known.is_empty() {
+    candidates.sort_by_key(|key| {
+        (
+            key.iter().any(|name| is_masked(name)),
+            key.len(),
+            key.clone(),
+        )
+    });
+    candidates
+        .into_iter()
+        .next()
+        .ok_or(match old != new || !known.is_empty() {
             true => KeylessReason::KeyChanged,
             false => KeylessReason::NoKey,
-        },
-    )
+        })
 }
 
 /// A default that is a literal, as SQL. Any other one gives each row its own.
 fn literal_default(default: Option<&str>) -> Option<String> {
     let mut text = default?.trim();
-    while let Some(inner) = text.strip_prefix('(').and_then(|text| text.strip_suffix(')')) {
+    while let Some(inner) = text
+        .strip_prefix('(')
+        .and_then(|text| text.strip_suffix(')'))
+    {
         text = inner.trim();
     }
     // `CAST('x' AS VARCHAR)`, as DuckDB writes it.
@@ -240,7 +258,11 @@ pub(super) fn compare_table(
     let key = shared_key(base, work, is_masked)?;
     let mut columns = Vec::new();
     let mut uncompared_columns = Vec::new();
-    for column in work.columns.iter().filter(|column| column.generated.is_none()) {
+    for column in work
+        .columns
+        .iter()
+        .filter(|column| column.generated.is_none())
+    {
         let older = base.map(|base| {
             base.columns
                 .iter()
@@ -317,6 +339,28 @@ impl OpenBranch {
         }
     }
 
+    /// Whether a table without a key changed. A new one did if it has rows,
+    /// which nothing can tell apart: they count as such.
+    pub async fn keyless_differs(&self, table: &TableRef) -> Result<bool, ServiceError> {
+        let columns = |tables: &Tables| -> Option<Vec<String>> {
+            let (_, schema) = tables.get(table)?;
+            let stored = schema.columns.iter();
+            Some(
+                stored
+                    .filter(|column| column.generated.is_none())
+                    .map(|column| column.name.clone())
+                    .collect(),
+            )
+        };
+        let (base, work) = (columns(&self.base_tables), columns(&self.work_tables));
+        match work {
+            Some(work) if base.as_ref() == Some(&work) => Ok(engine(&self.work)?
+                .content_differs(self.work.session, &self.witness, table, &work)
+                .await?),
+            _ => Ok(true),
+        }
+    }
+
     async fn summarize(&self, record: &BranchRecord) -> Result<BranchChanges, ServiceError> {
         let engine = engine(&self.work)?;
         let mut changes = BranchChanges::default();
@@ -365,30 +409,7 @@ impl OpenBranch {
                     found.keyless = Some(reason);
                     found.content_differs = match base {
                         None => None,
-                        Some((_, base)) => {
-                            let columns = |schema: &TableSchema| -> Vec<String> {
-                                schema
-                                    .columns
-                                    .iter()
-                                    .filter(|column| column.generated.is_none())
-                                    .map(|column| column.name.clone())
-                                    .collect()
-                            };
-                            let work_columns = columns(work);
-                            match columns(base) == work_columns {
-                                false => Some(true),
-                                true => Some(
-                                    engine
-                                        .content_differs(
-                                            self.work.session,
-                                            &self.witness,
-                                            table,
-                                            &work_columns,
-                                        )
-                                        .await?,
-                                ),
-                            }
-                        }
+                        Some(_) => Some(self.keyless_differs(table).await?),
                     };
                 }
             }
@@ -454,6 +475,10 @@ impl SourceRows {
         }
     }
 
+    pub fn engine(&self) -> Result<&dyn BranchEngine, ServiceError> {
+        engine(&self.file)
+    }
+
     pub async fn close(self) {
         self.file.close().await;
     }
@@ -513,7 +538,13 @@ impl SourceRows {
             .collect();
         let keys: Vec<Vec<Cell>> = changes.iter().map(|change| change.key.clone()).collect();
         let rows = engine
-            .read_rows(self.file.session, &request.table, &request.key, &columns, &keys)
+            .read_rows(
+                self.file.session,
+                &request.table,
+                &request.key,
+                &columns,
+                &keys,
+            )
             .await?;
         // Empty in the branch, whatever the source holds.
         let is_ignored = |name: &str| {
@@ -526,13 +557,13 @@ impl SourceRows {
                 .iter()
                 .any(|column| column.table == request.table && column.column == name)
         };
-        let mut masked_rows = Vec::with_capacity(rows.len());
-        for row in rows {
-            masked_rows.push(match row {
-                None => None,
-                Some(cells) => Some(self.mask(engine, record, request, &columns, cells).await?),
-            });
-        }
+        let rows: Vec<Option<(Vec<Cell>, Vec<Cell>)>> = rows
+            .into_iter()
+            .map(|row| {
+                let cells = row?;
+                Some((self.mask(engine, record, request, &columns, &cells), cells))
+            })
+            .collect();
         let is_same = |source: &[Cell], branch: &[Cell]| {
             columns
                 .iter()
@@ -547,20 +578,33 @@ impl SourceRows {
         };
         Ok(changes
             .iter()
-            .zip(&masked_rows)
+            .zip(&rows)
             .map(|(change, source)| {
                 let before = change.before.as_deref().unwrap_or_default();
                 let after = change.after.as_deref().unwrap_or_default();
+                // The user may have typed the real value of a masked column.
+                let is_applied = |(masked, raw): &(Vec<Cell>, Vec<Cell>)| {
+                    let either: Vec<Cell> = masked
+                        .iter()
+                        .zip(raw)
+                        .zip(&ranks)
+                        .map(|((masked, raw), &rank)| match *raw == after[rank] {
+                            true => raw.clone(),
+                            false => masked.clone(),
+                        })
+                        .collect();
+                    is_same(&either, after)
+                };
                 match (change.kind, source) {
                     (RowChangeKind::Inserted, None) => None,
-                    (RowChangeKind::Inserted, Some(row)) if is_same(row, after) => {
+                    (RowChangeKind::Inserted, Some(row)) if is_applied(row) => {
                         Some(Conflict::AlreadyApplied)
                     }
                     (RowChangeKind::Inserted, Some(_)) => Some(Conflict::KeyTaken),
                     (RowChangeKind::Deleted, None) => Some(Conflict::AlreadyApplied),
                     (RowChangeKind::Updated, None) => Some(Conflict::DeletedInSource),
-                    (_, Some(row)) if is_same(row, before) => None,
-                    (RowChangeKind::Updated, Some(row)) if is_same(row, after) => {
+                    (_, Some((masked, _))) if is_same(masked, before) => None,
+                    (RowChangeKind::Updated, Some(row)) if is_applied(row) => {
                         // A new column is not in the source: it remains to write.
                         let writes_added = request
                             .columns
@@ -575,30 +619,32 @@ impl SourceRows {
             .collect())
     }
 
-    async fn mask(
+    fn mask(
         &self,
         engine: &dyn BranchEngine,
         record: &BranchRecord,
         request: &DiffRequest,
         columns: &[DiffColumn],
-        cells: Vec<Cell>,
-    ) -> Result<Vec<Cell>, ServiceError> {
-        let mut masked = Vec::with_capacity(cells.len());
-        for (column, cell) in columns.iter().zip(cells) {
-            let mask = record.masks.iter().find(|mask| {
-                mask.table == request.table
-                    && mask.column == column.name
-                    && mask.strategy == MaskStrategy::Substitute
-            });
-            let kind = engine.mask_kind(&column.data_type);
-            masked.push(match (mask, kind, &self.substitution) {
-                (Some(mask), Some(kind), Some(substitution)) => {
-                    substitution.group(&mask.group, mask.limit).apply(kind, &cell)
+        cells: &[Cell],
+    ) -> Vec<Cell> {
+        columns
+            .iter()
+            .zip(cells)
+            .map(|(column, cell)| {
+                let mask = record.masks.iter().find(|mask| {
+                    mask.table == request.table
+                        && mask.column == column.name
+                        && mask.strategy == MaskStrategy::Substitute
+                });
+                let kind = engine.mask_kind(&column.data_type);
+                match (mask, kind, &self.substitution) {
+                    (Some(mask), Some(kind), Some(substitution)) => substitution
+                        .group(&mask.group, mask.limit)
+                        .apply(kind, cell),
+                    _ => cell.clone(),
                 }
-                _ => cell,
-            });
-        }
-        Ok(masked)
+            })
+            .collect()
     }
 }
 
@@ -608,7 +654,11 @@ fn is_same_substitute(computed: &Cell, stored: &Cell) -> bool {
     let (Cell::Number(computed), Cell::Number(stored)) = (computed, stored) else {
         return false;
     };
-    let is_integer = |text: &str| text.trim_start_matches('-').bytes().all(|b| b.is_ascii_digit());
+    let is_integer = |text: &str| {
+        text.trim_start_matches('-')
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+    };
     if is_integer(computed) && is_integer(stored) {
         return false;
     }
@@ -720,4 +770,3 @@ async fn compare_with_source(
     source.close().await;
     Ok((state, conflicts?))
 }
-

@@ -18,8 +18,8 @@ use super::{
 };
 use crate::drivers::sqlite::SqliteDriver;
 use qore_core::branch::{
-    BranchEngine, BranchTable, Cell, ChangeCounts, CopyObserver, CopyProgress, CopyReport, CopyRequest,
-    DiffColumn, DiffRequest, MaskKind, MaskStrategy, RowChange, SkippedObject,
+    BranchEngine, BranchTable, Cell, ChangeCounts, CopyObserver, CopyProgress, CopyReport,
+    CopyRequest, DiffColumn, DiffRequest, MaskKind, MaskStrategy, RowChange, SkippedObject,
     TableRef,
 };
 use qore_core::error::{EngineError, EngineResult};
@@ -94,14 +94,18 @@ async fn open(path: &Path, writable: bool) -> EngineResult<SqliteConnection> {
 
 /// `file:` URI, the only way to attach a database in read-only mode.
 fn read_only_uri(path: &Path) -> EngineResult<String> {
-    let path = std::path::absolute(path).map_err(|error| EngineError::internal(error.to_string()))?;
+    let path =
+        std::path::absolute(path).map_err(|error| EngineError::internal(error.to_string()))?;
     let text = path
         .to_str()
         .ok_or_else(|| EngineError::validation("The path of the database is not valid Unicode"))?;
     let mut uri = String::from("file:");
     #[cfg(windows)]
     let text = {
-        let text = text.strip_prefix(r"\\?\").unwrap_or(text).replace('\\', "/");
+        let text = text
+            .strip_prefix(r"\\?\")
+            .unwrap_or(text)
+            .replace('\\', "/");
         if text.starts_with("//") {
             uri.push_str("//");
         } else {
@@ -143,7 +147,9 @@ fn read_cell(row: &SqliteRow, index: usize) -> EngineResult<Cell> {
         // Not valid UTF-8, which SQLite never checks.
         Err(_) => {
             let bytes: Vec<u8> = row.try_get_unchecked(index).map_err(failed)?;
-            return Ok(Cell::RawText(encode_hex(bytes.get(1..).unwrap_or_default())));
+            return Ok(Cell::RawText(encode_hex(
+                bytes.get(1..).unwrap_or_default(),
+            )));
         }
     };
     let content = text.get(1..).unwrap_or_default().to_string();
@@ -156,7 +162,9 @@ fn read_cell(row: &SqliteRow, index: usize) -> EngineResult<Cell> {
 }
 
 fn read_cells(row: &SqliteRow, from: usize, count: usize) -> EngineResult<Vec<Cell>> {
-    (from..from + count).map(|index| read_cell(row, index)).collect()
+    (from..from + count)
+        .map(|index| read_cell(row, index))
+        .collect()
 }
 
 fn literal(cell: &Cell) -> String {
@@ -398,7 +406,10 @@ impl Copy<'_> {
                 Err(error) => return Err(failed(error)),
             }
         }
-        let names: Vec<&str> = masked.iter().map(|(column, ..)| column.name.as_str()).collect();
+        let names: Vec<&str> = masked
+            .iter()
+            .map(|(column, ..)| column.name.as_str())
+            .collect();
         Err(mask_refused(&reference, &names, &refusal))
     }
 
@@ -852,7 +863,9 @@ impl BranchEngine for SqliteDriver {
             if fields.is_empty() {
                 return format!("SELECT count(*) FROM {database}.{name}");
             }
-            let ranks: Vec<String> = (1..=fields.len() * 2).map(|rank| rank.to_string()).collect();
+            let ranks: Vec<String> = (1..=fields.len() * 2)
+                .map(|rank| rank.to_string())
+                .collect();
             format!(
                 "SELECT {}, count(*) FROM {database}.{name} GROUP BY {}",
                 fields.join(", "),

@@ -48,7 +48,12 @@ impl Fixture {
     async fn session(&self, name: &str) -> SessionId {
         let config = ConnectionConfig {
             driver: "sqlite".into(),
-            host: self.path(name).display().to_string().replace('%', "%25").replace('?', "%3F"),
+            host: self
+                .path(name)
+                .display()
+                .to_string()
+                .replace('%', "%25")
+                .replace('?', "%3F"),
             options: [("qoredb_untouched_file".to_string(), "1".to_string())].into(),
             ..Default::default()
         };
@@ -165,7 +170,10 @@ async fn a_copy_holds_everything_but_the_original_values() {
         .await
         .unwrap();
     assert_eq!((report.tables, report.rows), (4, 7));
-    assert!(report.skipped.is_empty() && report.nulled.is_empty(), "{report:?}");
+    assert!(
+        report.skipped.is_empty() && report.nulled.is_empty(),
+        "{report:?}"
+    );
     assert_eq!(std::fs::read(fixture.path("shop.db")).unwrap(), before);
     assert!(!fixture.path("shop.db-wal").exists());
 
@@ -176,26 +184,46 @@ async fn a_copy_holds_everything_but_the_original_values() {
         fixture.cells("shop.db", schema).await
     );
     for check in ["PRAGMA foreign_key_check", "SELECT 1 FROM audit"] {
-        assert!(fixture.numbers("copy.db", check).await.is_empty(), "{check}");
+        assert!(
+            fixture.numbers("copy.db", check).await.is_empty(),
+            "{check}"
+        );
     }
     let joined = "SELECT count(*) FROM \"my orders\" o JOIN customers c ON c.email = o.buyer";
     assert_eq!(fixture.numbers("copy.db", joined).await, [1]);
-    assert_eq!(fixture.numbers("copy.db", "SELECT rowid FROM logs").await, [3, 900]);
-    assert_eq!(fixture.numbers("copy.db", "PRAGMA user_version").await, [42]);
-    assert_eq!(fixture.numbers("copy.db", "SELECT seq FROM sqlite_sequence").await, [9]);
+    assert_eq!(
+        fixture.numbers("copy.db", "SELECT rowid FROM logs").await,
+        [3, 900]
+    );
+    assert_eq!(
+        fixture.numbers("copy.db", "PRAGMA user_version").await,
+        [42]
+    );
+    assert_eq!(
+        fixture
+            .numbers("copy.db", "SELECT seq FROM sqlite_sequence")
+            .await,
+        [9]
+    );
     let orders = format!("SELECT {} FROM \"my orders\"", cell_sql("note"));
     assert_eq!(
         fixture.cells("copy.db", &orders).await,
         [[Cell::Text("first".into())], [Cell::Blob("00ff".into())]]
     );
     let salaries = fixture
-        .numbers("copy.db", "SELECT salary FROM customers WHERE salary NOT NULL")
+        .numbers(
+            "copy.db",
+            "SELECT salary FROM customers WHERE salary NOT NULL",
+        )
         .await;
     assert!(salaries.len() == 2 && salaries.iter().all(|salary| (1000..10000).contains(salary)));
 
     let bytes = std::fs::read(fixture.path("copy.db")).unwrap();
     let written = String::from_utf8_lossy(&bytes);
-    assert!(!written.contains("secret.io"), "an original value was written");
+    assert!(
+        !written.contains("secret.io"),
+        "an original value was written"
+    );
     assert!(written.contains("Alice"), "the other columns are kept");
 }
 
@@ -234,7 +262,9 @@ async fn permuted_integers_never_collide_with_a_value_still_to_come() {
     fixture.copy(vec![mask("t", "salary", "s")]).await.unwrap();
     let sql = "SELECT count(DISTINCT salary) FROM t WHERE salary BETWEEN 1000 AND 9999";
     assert_eq!(fixture.numbers("copy.db", sql).await, [9000]);
-    let moved = fixture.numbers("copy.db", "SELECT salary <> id + 999 FROM t").await;
+    let moved = fixture
+        .numbers("copy.db", "SELECT salary <> id + 999 FROM t")
+        .await;
     assert!(moved.iter().sum::<i64>() > 8900);
 }
 
@@ -248,11 +278,19 @@ async fn a_check_that_refuses_the_substitutes_empties_the_column_or_stops() {
     let report = fixture.copy(masks.clone()).await.unwrap();
     assert_eq!(report.nulled.len(), 1);
     assert_eq!(report.nulled[0].1, "zip");
-    assert_eq!(fixture.numbers("copy.db", "SELECT email LIKE '%@%' FROM t").await, [1]);
+    assert_eq!(
+        fixture
+            .numbers("copy.db", "SELECT email LIKE '%@%' FROM t")
+            .await,
+        [1]
+    );
 
     let fixture = Fixture::new(&optional.replace("zip TEXT", "zip TEXT NOT NULL")).await;
     let error = fixture.copy(masks).await.unwrap_err().to_string();
-    assert!(error.contains(super::super::MASK_REFUSED) && error.contains("zip"), "{error}");
+    assert!(
+        error.contains(super::super::MASK_REFUSED) && error.contains("zip"),
+        "{error}"
+    );
     assert!(!error.contains("75001"));
 }
 
@@ -270,14 +308,20 @@ async fn full_text_indexes_follow_the_masked_table() {
     )
     .await;
     let report = fixture
-        .copy(vec![mask("people", "email", "e"), mask("notes", "email", "e")])
+        .copy(vec![
+            mask("people", "email", "e"),
+            mask("notes", "email", "e"),
+        ])
         .await
         .unwrap();
     assert!(report.skipped.is_empty(), "{report:?}");
     let find = |word: &str| format!("SELECT rowid FROM people_idx WHERE people_idx MATCH '{word}'");
     assert_eq!(fixture.numbers("copy.db", &find("rust")).await, [1]);
     assert!(fixture.numbers("copy.db", &find("alice")).await.is_empty());
-    assert_eq!(fixture.numbers("copy.db", "SELECT id FROM boxes").await, [4]);
+    assert_eq!(
+        fixture.numbers("copy.db", "SELECT id FROM boxes").await,
+        [4]
+    );
     let bytes = std::fs::read(fixture.path("copy.db")).unwrap();
     for word in ["alice", "carol", "secret"] {
         assert!(!String::from_utf8_lossy(&bytes).contains(word), "{word}");
@@ -294,7 +338,10 @@ async fn a_copy_can_be_stopped_and_other_encodings_are_kept() {
     .await;
     fixture.copy(vec![mask("t", "email", "e")]).await.unwrap();
     let sql = "SELECT 'T' || encoding FROM pragma_encoding";
-    assert_eq!(fixture.cells("copy.db", sql).await, [[Cell::Text("UTF-16le".into())]]);
+    assert_eq!(
+        fixture.cells("copy.db", sql).await,
+        [[Cell::Text("UTF-16le".into())]]
+    );
     let sql = format!("SELECT {} FROM t", cell_sql("email"));
     assert_eq!(
         fixture.cells("shop.db", &sql).await,
@@ -317,7 +364,10 @@ async fn a_copy_can_be_stopped_and_other_encodings_are_kept() {
     };
     let watcher = Arc::new(Watcher(AtomicBool::new(true)));
     let session = fixture.session("shop.db").await;
-    let error = fixture.driver.copy_database(session, request, watcher).await;
+    let error = fixture
+        .driver
+        .copy_database(session, request, watcher)
+        .await;
     assert!(is_cancelled(&error.unwrap_err()));
 }
 
@@ -341,7 +391,11 @@ async fn changes_are_listed_by_key_with_exact_values() {
     let session = fixture.session("work.db").await;
     let base = fixture.path("copy.db");
     let request = request("t", &["a", "b"], &["a", "b", "v"]);
-    let counts = fixture.driver.count_changes(session, &base, &request).await.unwrap();
+    let counts = fixture
+        .driver
+        .count_changes(session, &base, &request)
+        .await
+        .unwrap();
     assert_eq!((counts.inserted, counts.updated, counts.deleted), (2, 3, 1));
 
     let list = async |offset, limit| {
@@ -355,14 +409,23 @@ async fn changes_are_listed_by_key_with_exact_values() {
     assert_eq!(all.len(), 6);
     assert_eq!(
         all[0].after.as_ref().unwrap()[1..],
-        [Cell::Number("9007199254740993".into()), Cell::Blob("00".into())]
+        [
+            Cell::Number("9007199254740993".into()),
+            Cell::Blob("00".into())
+        ]
     );
     assert_eq!(all[2].before.as_ref().unwrap()[2], Cell::Number("1".into()));
-    assert_eq!(all[2].after.as_ref().unwrap()[2], Cell::Number("1.0".into()));
+    assert_eq!(
+        all[2].after.as_ref().unwrap()[2],
+        Cell::Number("1.0".into())
+    );
     assert_eq!(all[4].before.as_ref().unwrap()[0], Cell::Text("y".into()));
     assert_eq!(all[4].after.as_ref().unwrap()[0], Cell::Text("Y".into()));
     assert_eq!(all[5].kind, RowChangeKind::Deleted);
-    assert_eq!(all[5].before.as_ref().unwrap()[2], Cell::Number("0.1".into()));
+    assert_eq!(
+        all[5].before.as_ref().unwrap()[2],
+        Cell::Number("0.1".into())
+    );
     // Pages follow one another across the three kinds.
     let mut paged = Vec::new();
     for offset in 0..7 {
@@ -397,10 +460,17 @@ async fn substitutes_and_added_columns_are_recognised() {
     std::fs::copy(fixture.path("copy.db"), fixture.path("work.db")).unwrap();
     let session = fixture.session("work.db").await;
     let base = fixture.path("copy.db");
-    let plain = TableRef { schema: None, name: "plain".into() };
+    let plain = TableRef {
+        schema: None,
+        name: "plain".into(),
+    };
     let differs = async || {
         let columns = ["a".to_string()];
-        fixture.driver.content_differs(session, &base, &plain, &columns).await.unwrap()
+        fixture
+            .driver
+            .content_differs(session, &base, &plain, &columns)
+            .await
+            .unwrap()
     };
     assert!(!differs().await);
     fixture
@@ -430,7 +500,13 @@ async fn substitutes_and_added_columns_are_recognised() {
         .unwrap();
     let seen: Vec<_> = changes
         .iter()
-        .map(|change| (change.kind, change.key[0].clone(), change.substitutes.clone()))
+        .map(|change| {
+            (
+                change.kind,
+                change.key[0].clone(),
+                change.substitutes.clone(),
+            )
+        })
         .collect();
     let number = |value: &str| Cell::Number(value.into());
     assert_eq!(
@@ -444,6 +520,10 @@ async fn substitutes_and_added_columns_are_recognised() {
 
     let mut fresh = plain_request("fresh", &["id"], &["id"]);
     fresh.added = true;
-    let counts = fixture.driver.count_changes(session, &base, &fresh).await.unwrap();
+    let counts = fixture
+        .driver
+        .count_changes(session, &base, &fresh)
+        .await
+        .unwrap();
     assert_eq!((counts.inserted, counts.total()), (1, 1));
 }

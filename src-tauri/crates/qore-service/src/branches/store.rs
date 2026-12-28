@@ -178,7 +178,10 @@ impl BranchStore {
     }
 
     pub fn work_path(&self, record: &BranchRecord) -> PathBuf {
-        self.root.join(&record.id).join(WORK).join(&record.file_name)
+        self.root
+            .join(&record.id)
+            .join(WORK)
+            .join(&record.file_name)
     }
 
     pub fn size(&self, id: &str) -> u64 {
@@ -277,9 +280,8 @@ impl BranchStore {
                 }
             }
         }
-        records.sort_by(|left, right| {
-            (left.created_at, &left.id).cmp(&(right.created_at, &right.id))
-        });
+        records
+            .sort_by(|left, right| (left.created_at, &left.id).cmp(&(right.created_at, &right.id)));
         Ok(records)
     }
 
@@ -341,10 +343,7 @@ impl BranchStore {
         let prepared = remove_dir(&partial)
             .and_then(|()| create_private_dir(&partial))
             .and_then(|()| {
-                copy_synced(
-                    &self.witness_path(record),
-                    &partial.join(&record.file_name),
-                )
+                copy_synced(&self.witness_path(record), &partial.join(&record.file_name))
             })
             .and_then(|()| patiently(|| fs::rename(&partial, dir.join(NEXT))));
         if let Err(error) = prepared {

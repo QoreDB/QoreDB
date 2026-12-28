@@ -99,9 +99,14 @@ impl Bench {
     }
 
     async fn create_with(&self, new: NewBranch) -> Result<BranchRecord, String> {
-        create(&self.store, &self.sessions, new, Arc::new(Watcher::default()))
-            .await
-            .map_err(|error| error.sanitized())
+        create(
+            &self.store,
+            &self.sessions,
+            new,
+            Arc::new(Watcher::default()),
+        )
+        .await
+        .map_err(|error| error.sanitized())
     }
 
     async fn create(&self, name: &str) -> BranchRecord {
@@ -155,7 +160,10 @@ impl Bench {
 }
 
 fn kinds(page: &RowsPage) -> Vec<(RowChangeKind, Option<Conflict>)> {
-    page.rows.iter().map(|row| (row.kind, row.conflict)).collect()
+    page.rows
+        .iter()
+        .map(|row| (row.kind, row.conflict))
+        .collect()
 }
 
 const SHOP: &str = "
@@ -174,7 +182,11 @@ async fn two_branches_of_a_database_live_apart() {
         let before = std::fs::read(bench.source_path()).unwrap();
         let first = bench.create("First").await;
         let second = bench.create("Second").await;
-        assert_eq!(std::fs::read(bench.source_path()).unwrap(), before, "{driver}");
+        assert_eq!(
+            std::fs::read(bench.source_path()).unwrap(),
+            before,
+            "{driver}"
+        );
         assert_eq!(bench.store.list().unwrap().len(), 2);
         assert_eq!(
             first
@@ -188,12 +200,22 @@ async fn two_branches_of_a_database_live_apart() {
                 ("orders", "buyer")
             ]
         );
-        for path in [bench.store.work_path(&first), bench.store.witness_path(&first)] {
+        for path in [
+            bench.store.work_path(&first),
+            bench.store.witness_path(&first),
+        ] {
             assert!(!String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains("secret"));
         }
 
-        bench.change(&first, "DELETE FROM customers WHERE id = 3; INSERT INTO notes VALUES ('b')").await;
-        bench.change(&second, "UPDATE customers SET city = 'Nice' WHERE id = 1").await;
+        bench
+            .change(
+                &first,
+                "DELETE FROM customers WHERE id = 3; INSERT INTO notes VALUES ('b')",
+            )
+            .await;
+        bench
+            .change(&second, "UPDATE customers SET city = 'Nice' WHERE id = 1")
+            .await;
         let changes = bench.changes(&first).await;
         assert_eq!(changes.total.deleted, 1);
         assert_eq!(changes.tables.len(), 2);
@@ -202,9 +224,13 @@ async fn two_branches_of_a_database_live_apart() {
         let changes = bench.changes(&second).await;
         assert_eq!((changes.total.updated, changes.total.total()), (1, 1));
 
-        reset(&bench.store, &bench.sessions, &first.id, WORKSPACE).await.unwrap();
+        reset(&bench.store, &bench.sessions, &first.id, WORKSPACE)
+            .await
+            .unwrap();
         assert!(bench.changes(&first).await.tables.is_empty());
-        delete(&bench.store, &bench.sessions, &first.id, WORKSPACE).await.unwrap();
+        delete(&bench.store, &bench.sessions, &first.id, WORKSPACE)
+            .await
+            .unwrap();
         assert_eq!(bench.entries(), [second.id.clone()]);
         assert!(!bench.has_key(&first.id) && bench.has_key(&second.id));
         assert_eq!(bench.changes(&second).await.total.total(), 1);
@@ -244,7 +270,10 @@ async fn a_row_changed_on_both_sides_is_a_conflict() {
             "{driver}"
         );
         assert_eq!(page.rows[2].changed, [2]);
-        assert_eq!(page.rows[2].after.as_ref().unwrap()[2], Cell::Text("Nice".into()));
+        assert_eq!(
+            page.rows[2].after.as_ref().unwrap()[2],
+            Cell::Text("Nice".into())
+        );
 
         bench
             .run(
@@ -272,7 +301,10 @@ async fn a_row_changed_on_both_sides_is_a_conflict() {
         // The source is not needed to see the changes of a branch.
         std::fs::remove_file(bench.source_path()).unwrap();
         let page = bench.rows(&branch, "customers").await;
-        assert_eq!((page.source, page.rows.len()), (SourceState::Unreachable, 6));
+        assert_eq!(
+            (page.source, page.rows.len()),
+            (SourceState::Unreachable, 6)
+        );
     }
 }
 
@@ -280,10 +312,22 @@ async fn a_row_changed_on_both_sides_is_a_conflict() {
 #[tokio::test]
 async fn an_unchanged_source_is_never_a_conflict() {
     let types = [
-        "email VARCHAR", "salary_a INTEGER", "salary_b DECIMAL(12,3)", "salary_c DOUBLE",
-        "salary_d REAL", "dob_a DATE", "dob_b TIMESTAMP", "dob_c TIMESTAMPTZ", "token_a UUID",
-        "address BLOB", "secret_a JSON", "salary_e HUGEINT", "salary_f UTINYINT", "dob_d TIMESTAMP_NS",
-        "secret_b VARCHAR[]", "income BOOLEAN",
+        "email VARCHAR",
+        "salary_a INTEGER",
+        "salary_b DECIMAL(12,3)",
+        "salary_c DOUBLE",
+        "salary_d REAL",
+        "dob_a DATE",
+        "dob_b TIMESTAMP",
+        "dob_c TIMESTAMPTZ",
+        "token_a UUID",
+        "address BLOB",
+        "secret_a JSON",
+        "salary_e HUGEINT",
+        "salary_f UTINYINT",
+        "dob_d TIMESTAMP_NS",
+        "secret_b VARCHAR[]",
+        "income BOOLEAN",
     ];
     let rows = [
         "'a@b.c', 12, 1234.500, 0.1, 0.1, '2020-02-03', '2020-02-03 04:05:06.5', '2020-02-03 04:05:06.5+02', '0f8fad5b-d9cb-469f-a165-70867728950e', 'ab', '{\"a\": 1}', 170141183460469231731687303715884105727, 255, '2020-02-03 04:05:06.123456789', NULL, true",
@@ -329,12 +373,21 @@ async fn the_free_limit_and_the_names_are_checked() {
     // Counted over every connection.
     let mut other = limited("Two");
     other.origin.connection_id = "other".into();
-    assert_eq!(bench.create_with(other).await.unwrap_err(), "branch_limit_reached");
+    assert_eq!(
+        bench.create_with(other).await.unwrap_err(),
+        "branch_limit_reached"
+    );
     let new = bench.new_branch(" one ");
-    assert_eq!(bench.create_with(new).await.unwrap_err(), "branch_name_taken");
+    assert_eq!(
+        bench.create_with(new).await.unwrap_err(),
+        "branch_name_taken"
+    );
     for name in ["  ", "a\nb", &"x".repeat(81)] {
         let new = bench.new_branch(name);
-        assert_eq!(bench.create_with(new).await.unwrap_err(), "branch_name_invalid");
+        assert_eq!(
+            bench.create_with(new).await.unwrap_err(),
+            "branch_name_invalid"
+        );
     }
     assert_eq!(bench.entries().len(), 1);
 }
@@ -351,12 +404,21 @@ async fn a_creation_that_fails_leaves_nothing() {
         let error = bench.create_with(bench.new_branch("A")).await.unwrap_err();
         assert!(error.contains("branch_mask_refused"), "{driver}: {error}");
         let stopped = Arc::new(Watcher(AtomicBool::new(true)));
-        let result = create(&bench.store, &bench.sessions, bench.new_branch("B"), stopped).await;
+        let result = create(
+            &bench.store,
+            &bench.sessions,
+            bench.new_branch("B"),
+            stopped,
+        )
+        .await;
         assert!(result.unwrap_err().sanitized().contains("branch_cancelled"));
         std::fs::remove_file(bench.source_path()).unwrap();
         let error = bench.create_with(bench.new_branch("C")).await.unwrap_err();
         assert_eq!(error, "branch_source_missing");
-        assert!(!bench.source_path().exists(), "a missing source is not created");
+        assert!(
+            !bench.source_path().exists(),
+            "a missing source is not created"
+        );
         assert!(bench.entries().is_empty(), "{driver}");
     }
 }
@@ -380,7 +442,10 @@ async fn an_abrupt_stop_leaves_neither_a_branch_nor_a_file() {
     std::fs::rename(&left, &copy).unwrap();
     drop(staging);
     std::fs::rename(&copy, &left).unwrap();
-    bench.keys.set_password("qoredb_branches", &abandoned, "00").unwrap();
+    bench
+        .keys
+        .set_password("qoredb_branches", &abandoned, "00")
+        .unwrap();
     assert_eq!(bench.store.list().unwrap().len(), 1);
     assert_eq!(bench.entries(), [kept.id.clone()]);
     assert!(!bench.has_key(&abandoned) && bench.has_key(&kept.id));
@@ -409,8 +474,15 @@ async fn identifiers_never_leave_the_directory() {
         assert!(bench.store.delete(id).is_err());
     }
     assert!(resolve(&bench.store, &branch.id, "another workspace").is_err());
-    assert!(delete(&bench.store, &bench.sessions, &branch.id, "another").await.is_err());
-    assert_eq!(branch_of_connection(&connection_id(&branch.id)), Some(branch.id.as_str()));
+    assert!(
+        delete(&bench.store, &bench.sessions, &branch.id, "another")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        branch_of_connection(&connection_id(&branch.id)),
+        Some(branch.id.as_str())
+    );
     assert_eq!(branch_of_connection("branch_office"), None);
 }
 
@@ -429,12 +501,21 @@ async fn an_open_session_is_shared_then_closed() {
             .await;
         let session_driver = bench.sessions.get_driver(work).await.unwrap();
         session_driver
-            .execute(work, "UPDATE customers SET city = 'X' WHERE id = 1", QueryId::new())
+            .execute(
+                work,
+                "UPDATE customers SET city = 'X' WHERE id = 1",
+                QueryId::new(),
+            )
             .await
             .unwrap();
         assert_eq!(bench.changes(&branch).await.total.updated, 1, "{driver}");
-        assert_eq!(bench.rows(&branch, "customers").await.source, SourceState::Compared);
-        reset(&bench.store, &bench.sessions, &branch.id, WORKSPACE).await.unwrap();
+        assert_eq!(
+            bench.rows(&branch, "customers").await.source,
+            SourceState::Compared
+        );
+        reset(&bench.store, &bench.sessions, &branch.id, WORKSPACE)
+            .await
+            .unwrap();
         assert!(!bench.sessions.session_exists(work).await);
         assert!(bench.sessions.ping(source).await.is_ok());
         assert_eq!(bench.changes(&branch).await.total.total(), 0);
@@ -454,22 +535,40 @@ async fn masks_follow_references_rules_and_choices() {
         CREATE TABLE badges(id INTEGER PRIMARY KEY, holder VARCHAR REFERENCES people(code));";
     let bench = Bench::new("sqlite", schema).await;
     let planned = async |masking: ConnectionMasking, choices: MaskChoices| {
-        let source = SourceDatabase { masking, ..bench.source() };
-        preview(&bench.sessions, &source, &choices).await.map_err(|error| error.sanitized())
+        let source = SourceDatabase {
+            masking,
+            ..bench.source()
+        };
+        preview(&bench.sessions, &source, &choices)
+            .await
+            .map_err(|error| error.sanitized())
     };
     let none = ConnectionMasking::default;
     let plan = planned(none(), MaskChoices::default()).await.unwrap();
     // Identifiers and booleans keep their value, a computed column follows its
     // operands, and one that is computed from a clear column is a problem.
     let computed = r#""people"."email_code""#;
-    assert_eq!(ids(&plan), [computed, r#""people"."first_name""#, r#""people"."last_name""#]);
+    assert_eq!(
+        ids(&plan),
+        [
+            computed,
+            r#""people"."first_name""#,
+            r#""people"."last_name""#
+        ]
+    );
     assert_eq!(plan.groups[0].problem, Some(MaskProblem::Computed));
     assert!(plan.is_blocked());
     let mut new = bench.new_branch("Blocked");
-    assert_eq!(bench.create_with(new).await.unwrap_err(), "branch_plan_blocked");
+    assert_eq!(
+        bench.create_with(new).await.unwrap_err(),
+        "branch_plan_blocked"
+    );
 
     let lifted = vec![computed.to_string()];
-    let choices = MaskChoices { lifted: lifted.clone(), rules: Vec::new() };
+    let choices = MaskChoices {
+        lifted: lifted.clone(),
+        rules: Vec::new(),
+    };
     assert!(!planned(none(), choices.clone()).await.unwrap().is_blocked());
     new = bench.new_branch("Lifted");
     new.choices = choices;
@@ -482,12 +581,21 @@ async fn masks_follow_references_rules_and_choices() {
         column: "holder".into(),
         strategy: MaskStrategy::Substitute,
     };
-    let choices = MaskChoices { lifted: Vec::new(), rules: vec![rule] };
+    let choices = MaskChoices {
+        lifted: Vec::new(),
+        rules: vec![rule],
+    };
     let plan = planned(none(), choices).await.unwrap();
     let group = &plan.groups[0];
-    assert_eq!((group.id.as_str(), group.reason), (r#""badges"."holder""#, MaskReason::Rule));
+    assert_eq!(
+        (group.id.as_str(), group.reason),
+        (r#""badges"."holder""#, MaskReason::Rule)
+    );
     assert_eq!(group.columns.len(), 2);
-    assert!(!plan.is_blocked(), "the computed column is now masked through its operand");
+    assert!(
+        !plan.is_blocked(),
+        "the computed column is now masked through its operand"
+    );
 
     // What the connection masks cannot be left in a branch.
     let masking = ConnectionMasking {
@@ -498,12 +606,26 @@ async fn masks_follow_references_rules_and_choices() {
         }],
         mask_detected_columns: false,
     };
-    let plan = planned(masking.clone(), MaskChoices::default()).await.unwrap();
+    let plan = planned(masking.clone(), MaskChoices::default())
+        .await
+        .unwrap();
     assert_eq!(plan.groups[0].reason, MaskReason::Connection);
-    let choices = MaskChoices { lifted: vec![plan.groups[0].id.clone()], rules: Vec::new() };
-    assert_eq!(planned(masking, choices).await.unwrap_err(), "branch_mask_required");
-    let choices = MaskChoices { lifted: vec!["gone".into()], rules: Vec::new() };
-    assert_eq!(planned(none(), choices).await.unwrap_err(), "branch_plan_changed");
+    let choices = MaskChoices {
+        lifted: vec![plan.groups[0].id.clone()],
+        rules: Vec::new(),
+    };
+    assert_eq!(
+        planned(masking, choices).await.unwrap_err(),
+        "branch_mask_required"
+    );
+    let choices = MaskChoices {
+        lifted: vec!["gone".into()],
+        rules: Vec::new(),
+    };
+    assert_eq!(
+        planned(none(), choices).await.unwrap_err(),
+        "branch_plan_changed"
+    );
 }
 
 #[tokio::test]
@@ -525,7 +647,13 @@ async fn schema_changes_do_not_hide_those_of_the_rows() {
         let found: Vec<_> = changes
             .tables
             .iter()
-            .map(|table| (table.table.name.as_str(), table.status, table.counts.map(|c| c.total())))
+            .map(|table| {
+                (
+                    table.table.name.as_str(),
+                    table.status,
+                    table.counts.map(|c| c.total()),
+                )
+            })
             .collect();
         assert_eq!(
             found,
@@ -540,6 +668,138 @@ async fn schema_changes_do_not_hide_those_of_the_rows() {
         assert_eq!(page.source, SourceState::Compared);
         assert_eq!(kinds(&page), [(RowChangeKind::Updated, None)]);
         assert!(page.columns[4].is_added);
-        assert_eq!(bench.rows(&branch, "tags").await.source, SourceState::NewTable);
+        assert_eq!(
+            bench.rows(&branch, "tags").await.source,
+            SourceState::NewTable
+        );
+    }
+}
+
+async fn returned(bench: &Bench, branch: &BranchRecord) -> BranchReturn {
+    write_return(&bench.store, &bench.sessions, branch, &bench.source())
+        .await
+        .unwrap_or_else(|error| panic!("{}: {}", bench.driver, error.sanitized()))
+}
+
+#[tokio::test]
+async fn a_return_brings_back_the_changes_and_no_masked_value() {
+    let schema = "
+        CREATE TABLE customers(id INTEGER PRIMARY KEY, email VARCHAR, city VARCHAR, salary INTEGER, note VARCHAR, score INTEGER);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer INTEGER REFERENCES customers(id), label VARCHAR);
+        CREATE TABLE notes(line VARCHAR);
+        INSERT INTO customers VALUES (1, 'alice@secret.io', 'Lyon', 1500, NULL, 1), (2, 'bob@secret.io', 'Lille', 2500, NULL, 1), (3, 'carol@secret.io', 'Metz', 3500, NULL, 1), (4, 'dan@secret.io', 'Nice', 4500, NULL, 1), (5, 'eve@secret.io', 'Pau', 5500, NULL, 1), (6, 'fred@secret.io', 'Dax', 6500, NULL, 1);
+        INSERT INTO orders VALUES (1, 3, 'x')";
+    for driver in DRIVERS {
+        let bench = Bench::new(driver, schema).await;
+        let branch = bench.create("Back").await;
+        bench
+            .change(
+                &branch,
+                "ALTER TABLE customers ADD COLUMN level INTEGER;
+                 UPDATE customers SET city = 'it''s', level = 2 WHERE id = 1;
+                 UPDATE customers SET email = 'real@example.com' WHERE id = 2;
+                 DELETE FROM orders WHERE id = 1;
+                 DELETE FROM customers WHERE id = 3;
+                 UPDATE customers SET note = 'see ' || email WHERE id = 4;
+                 UPDATE customers SET score = salary WHERE id = 5;
+                 UPDATE customers SET city = 'Brest' WHERE id = 6;
+                 INSERT INTO customers VALUES (7, 'new@example.com', 'Sète', 900, NULL, 3, 1);
+                 INSERT INTO customers SELECT 8, email, city, 1, NULL, 1, 1 FROM customers WHERE id = 1;
+                 INSERT INTO customers SELECT 9, 'x@example.com', city, salary, NULL, 1, 1 FROM customers WHERE id = 1;
+                 INSERT INTO orders VALUES (2, 7, 'y');
+                 INSERT INTO notes VALUES ('z')",
+            )
+            .await;
+        // Row 6 also changes in the source.
+        bench
+            .run(
+                &bench.source_path(),
+                "UPDATE customers SET city = 'Toul' WHERE id = 6",
+            )
+            .await;
+
+        let script = returned(&bench, &branch).await;
+        for sql in [&script.data, &script.migration.up, &script.migration.down] {
+            assert!(!sql.contains("masked-"), "{driver}: {sql}");
+        }
+        let excluded: Vec<_> = script
+            .excluded_rows
+            .iter()
+            .map(|row| (row.key[0].clone(), row.reason))
+            .collect();
+        let id = |id: &str| Cell::Number(id.into());
+        use ExclusionReason::*;
+        assert_eq!(
+            excluded,
+            [
+                (id("8"), MaskedValue),
+                (id("9"), MaskedValue),
+                (id("4"), MaskedValue),
+                (id("5"), MaskedValue),
+                (id("6"), ChangedInSource),
+            ],
+            "{driver}"
+        );
+        assert_eq!(script.excluded_tables[0].reason, TableExclusion::NoKey);
+        assert!(script.has_unmarked_masks && !script.is_source_schema_changed);
+        let counts = script.included;
+        assert_eq!((counts.inserted, counts.updated, counts.deleted), (2, 2, 2));
+
+        bench.run(&bench.source_path(), &script.migration.up).await;
+        bench.run(&bench.source_path(), &script.data).await;
+        let read = "SELECT string_agg(coalesce(email, '') || '|' || city || '|' || salary || '|' || coalesce(level, 0), ',' ORDER BY id) FROM customers";
+        let file = bench
+            .sessions
+            .open_file(&bench.source().config)
+            .await
+            .unwrap();
+        let result = file
+            .driver
+            .execute(file.session, read, QueryId::new())
+            .await
+            .unwrap();
+        file.close().await;
+        let text = serde_json::to_string(&result.rows[0].values[0]).unwrap();
+        assert_eq!(
+            text,
+            "\"alice@secret.io|it's|1500|2,real@example.com|Lille|2500|0,dan@secret.io|Nice|4500|0,\
+             eve@secret.io|Pau|5500|0,fred@secret.io|Toul|6500|0,new@example.com|Sète|900|1\"",
+            "{driver}"
+        );
+        // Written once, nothing is left to bring back but what was refused.
+        let script = returned(&bench, &branch).await;
+        assert!(script.is_source_schema_changed);
+        assert_eq!(
+            script.already_applied + script.included.total(),
+            6,
+            "{driver}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_table_with_a_masked_key_is_not_returned() {
+    for driver in DRIVERS {
+        let bench = Bench::new(
+            driver,
+            "CREATE TABLE t(email VARCHAR PRIMARY KEY, x INTEGER); INSERT INTO t VALUES ('a@b.c', 1), ('d@e.f', 2);
+             CREATE VIEW v AS SELECT x FROM t",
+        )
+        .await;
+        let branch = bench.create("Keys").await;
+        bench
+            .change(&branch, "UPDATE t SET x = 3 WHERE x = 1")
+            .await;
+        assert_eq!(
+            bench.rows(&branch, "t").await.source,
+            SourceState::KeyMasked
+        );
+        let script = returned(&bench, &branch).await;
+        assert_eq!(script.excluded_tables[0].reason, TableExclusion::KeyMasked);
+        assert!(script.data.is_empty() && script.migration.is_empty);
+        let delta = compare_branch_schema(&bench.store, &bench.sessions, &branch)
+            .await
+            .unwrap();
+        assert!(!delta.has_changes);
     }
 }

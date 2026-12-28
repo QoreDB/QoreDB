@@ -9,7 +9,7 @@
 //! await invoke('save_contract', { name, source });
 //! await invoke('delete_contract', { name });
 //! const run = await invoke('run_contract', { sessionId, source });
-//! window.listen('contract.run', (e) => …);
+//! window.listen('contract:run', (e) => …);
 //! const history = await invoke('get_contract_history', { name, limit: 20 });
 //! ```
 
@@ -79,7 +79,7 @@ pub async fn delete_contract(
     storage::delete_contract(&root, &name).map_err(|e| e.to_string())
 }
 
-/// Streams progress over the `contract.run` Tauri topic while it runs, then
+/// Streams progress over the `contract:run` Tauri topic while it runs, then
 /// returns the aggregated [`ContractRun`]. The run is also appended to the
 /// contract's history JSONL.
 #[tauri::command]
@@ -212,7 +212,19 @@ impl ContractEventSink for TauriContractSink {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_target_connection;
+    use super::{CONTRACT_RUN_EVENT, resolve_target_connection};
+    use crate::contracts::alert::CONTRACT_ALERT_EVENT;
+
+    /// Tauri drops an event whose name it refuses, and says so to nobody.
+    #[test]
+    fn event_names_are_accepted_and_shared() {
+        for name in [CONTRACT_RUN_EVENT, CONTRACT_ALERT_EVENT] {
+            let is_legal = |c: char| c.is_alphanumeric() || matches!(c, '-' | '/' | ':' | '_');
+            assert!(name.chars().all(is_legal), "{name}");
+        }
+        let interface = include_str!("../../../src/lib/contracts/api.ts");
+        assert!(interface.contains(&format!("'{CONTRACT_RUN_EVENT}'")));
+    }
 
     #[test]
     fn accepts_authoritative_saved_connection_id() {

@@ -4,7 +4,7 @@
 //!
 //! When a mutation succeeds on a table that has at least one enabled contract,
 //! we asynchronously re-evaluate the matching contracts and fire a
-//! `contract.alert` event if a previously-passing rule starts failing.
+//! `contract:alert` event if a previously-passing rule starts failing.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use super::storage;
 use super::{Contract, ContractRun, RuleStatus};
 
 /// Tauri event topic for regression alerts.
-pub const CONTRACT_ALERT_EVENT: &str = "contract.alert";
+pub const CONTRACT_ALERT_EVENT: &str = "contract:alert";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ContractAlertPayload {

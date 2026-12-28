@@ -5397,6 +5397,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "compact_str",
+ "hmac 0.12.1",
  "regex",
  "serde",
  "serde_json",

@@ -30,6 +30,7 @@ use sqlx::{Column, Executor, Row, SqlSafeStr, SqliteConnection, Statement, TypeI
 use tokio::sync::{Mutex, RwLock};
 
 use crate::create_table_sql;
+use qore_core::branch::{BranchEngine, UNTOUCHED_FILE_OPTION};
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamEvent, StreamSender};
@@ -192,7 +193,7 @@ impl SqliteDriver {
         Ok(pool)
     }
 
-    async fn get_session(&self, session: SessionId) -> EngineResult<Arc<SqliteSession>> {
+    pub(crate) async fn get_session(&self, session: SessionId) -> EngineResult<Arc<SqliteSession>> {
         let sessions = self.sessions.read().await;
         sessions
             .get(&session)
@@ -247,8 +248,18 @@ impl SqliteDriver {
             format!("sqlite:{}", path)
         };
 
-        SqliteConnectOptions::from_str(&conn_str)
-            .unwrap_or_else(|_| SqliteConnectOptions::new().filename(path))
+        let options = SqliteConnectOptions::from_str(&conn_str)
+            .unwrap_or_else(|_| SqliteConnectOptions::new().filename(path));
+        if config
+            .options
+            .get(UNTOUCHED_FILE_OPTION)
+            .is_some_and(|value| value == "1")
+        {
+            return options
+                .read_only(true)
+                .busy_timeout(std::time::Duration::from_secs(30));
+        }
+        options
             .create_if_missing(true)
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
             .busy_timeout(std::time::Duration::from_secs(30))
@@ -442,6 +453,10 @@ impl DataEngine for SqliteDriver {
 
     fn driver_name(&self) -> &'static str {
         "SQLite"
+    }
+
+    fn branches(&self) -> Option<&dyn BranchEngine> {
+        Some(self)
     }
 
     async fn test_connection(&self, config: &ConnectionConfig) -> EngineResult<()> {

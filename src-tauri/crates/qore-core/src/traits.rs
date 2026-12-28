@@ -46,6 +46,11 @@ pub trait DataEngine: Send + Sync {
     /// Returns a human-readable name for this driver
     fn driver_name(&self) -> &'static str;
 
+    /// Local branches of a database, for the engines that can hold one.
+    fn branches(&self) -> Option<&dyn crate::branch::BranchEngine> {
+        None
+    }
+
     /// Tests the connection without establishing a persistent session
     ///
     /// Use this to validate credentials before saving a connection.

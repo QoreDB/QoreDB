@@ -68,6 +68,16 @@ pub struct DuckDbSession {
     pub db_path: String,
 }
 
+impl DuckDbSession {
+    pub(crate) fn in_transaction(&self) -> bool {
+        self.transaction_active.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn interrupt(&self) {
+        self.interrupt.interrupt();
+    }
+}
+
 pub struct DuckDbDriver {
     sessions: Arc<RwLock<HashMap<SessionId, Arc<DuckDbSession>>>>,
 }
@@ -79,7 +89,7 @@ impl DuckDbDriver {
         }
     }
 
-    async fn get_session(&self, session: SessionId) -> EngineResult<Arc<DuckDbSession>> {
+    pub(crate) async fn get_session(&self, session: SessionId) -> EngineResult<Arc<DuckDbSession>> {
         let sessions = self.sessions.read().await;
         sessions
             .get(&session)
@@ -158,7 +168,7 @@ impl DuckDbDriver {
     }
 
     /// Runs a synchronous closure on the session's connection inside spawn_blocking.
-    async fn with_conn<F, R>(session: &Arc<DuckDbSession>, f: F) -> EngineResult<R>
+    pub(crate) async fn with_conn<F, R>(session: &Arc<DuckDbSession>, f: F) -> EngineResult<R>
     where
         F: FnOnce(&Connection) -> EngineResult<R> + Send + 'static,
         R: Send + 'static,
@@ -555,6 +565,10 @@ impl DataEngine for DuckDbDriver {
 
     fn driver_name(&self) -> &'static str {
         "DuckDB"
+    }
+
+    fn branches(&self) -> Option<&dyn qore_core::branch::BranchEngine> {
+        Some(self)
     }
 
     async fn test_connection(&self, config: &ConnectionConfig) -> EngineResult<()> {

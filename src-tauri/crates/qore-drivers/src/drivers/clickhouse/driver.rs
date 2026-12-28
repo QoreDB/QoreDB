@@ -19,7 +19,6 @@ use uuid::Uuid;
 
 use super::client::ClickHouseClient;
 use super::describe::{describe_table, list_databases, list_tables, ping};
-use qore_core::cursor::KeysetPlan;
 
 use super::literal::format_literal;
 use super::response::parse_query_result;
@@ -235,75 +234,28 @@ impl DataEngine for ClickHouseDriver {
             None
         };
 
-        // Literals are inlined here, so the keyset boundary goes through the
-        // same formatter as every other value.
-        let keyset = options
-            .keyset_applies()
-            .then(|| {
-                KeysetPlan::new(
-                    options.sort_column.as_deref(),
-                    matches!(
-                        options.sort_direction,
-                        Some(qore_core::types::SortDirection::Desc)
-                    ),
-                    options.effective_keyset_columns(),
-                )
-            })
-            .flatten();
-        let cursor_values = match (keyset.as_ref(), options.cursor.as_deref()) {
-            (Some(plan), Some(encoded)) => plan.decode(encoded)?.values,
-            _ => Vec::new(),
-        };
-
-        let mut sql = format!("SELECT * FROM {qualified}");
-        if let Some(plan) = keyset.as_ref() {
-            if !cursor_values.is_empty() {
-                sql.push_str(&format!(
-                    " WHERE {}",
-                    plan.predicate(
-                        |col| quote_ident(col),
-                        |index| format_literal(&cursor_values[index]),
-                    )
-                ));
-            }
-            sql.push_str(&format!(
-                " ORDER BY {}",
-                plan.order_by(|col| quote_ident(col))
-            ));
-            sql.push_str(&format!(" LIMIT {}", fetch_size));
-        } else {
-            if let Some(col) = options.sort_column.as_ref() {
-                let dir = match options.sort_direction {
-                    Some(qore_core::types::SortDirection::Desc) => "DESC",
-                    _ => "ASC",
-                };
-                sql.push_str(&format!(" ORDER BY {} {dir}", quote_ident(col)));
-            }
-            sql.push_str(&format!(" LIMIT {} OFFSET {}", fetch_size, offset));
+        // No keyset: a ClickHouse primary key is a sort key, that several rows
+        // can share. Their place in the table tells them apart.
+        let mut order = Vec::new();
+        if let Some(col) = options.sort_column.as_ref() {
+            let dir = match options.sort_direction {
+                Some(qore_core::types::SortDirection::Desc) => "DESC",
+                _ => "ASC",
+            };
+            order.push(format!("{} {dir}", quote_ident(col)));
         }
+        let client = self.get(session).await?;
+        order.extend(table_order(&client, namespace, table).await?);
+        let mut sql = format!("SELECT * FROM {qualified}");
+        if !order.is_empty() {
+            sql.push_str(&format!(" ORDER BY {}", order.join(", ")));
+        }
+        sql.push_str(&format!(" LIMIT {fetch_size} OFFSET {offset}"));
 
         let result = self.execute(session, &sql, QueryId::new()).await?;
-        let mut paginated =
-            PaginatedQueryResult::from_optional_total(result, total, page, page_size);
-
-        if let Some(plan) = keyset.as_ref() {
-            let next_cursor = paginated
-                .has_more
-                .then(|| {
-                    let last = paginated.result.rows.last()?;
-                    let columns: Vec<String> = paginated
-                        .result
-                        .columns
-                        .iter()
-                        .map(|col| col.name.to_string())
-                        .collect();
-                    plan.mint(&columns, &last.values)
-                })
-                .flatten();
-            paginated = paginated.with_keyset(next_cursor);
-        }
-
-        Ok(paginated)
+        Ok(PaginatedQueryResult::from_optional_total(
+            result, total, page, page_size,
+        ))
     }
 
     async fn cancel(&self, _session: SessionId, query_id: Option<QueryId>) -> EngineResult<()> {
@@ -322,7 +274,7 @@ impl DataEngine for ClickHouseDriver {
 
     fn pagination_capability(&self) -> PaginationCapability {
         PaginationCapability {
-            keyset: true,
+            keyset: false,
             requires_unique_key: true,
             supports_backward: false,
             snapshot: SnapshotSupport::None,
@@ -462,6 +414,9 @@ impl DataEngine for ClickHouseDriver {
             .collect();
 
         let where_clause = build_pk_predicate(&pk_keys, primary_key)?;
+        if !designates_one_row(&client, &qualified, &where_clause).await? {
+            return Ok(QueryResult::with_affected_rows(0, 0.0));
+        }
 
         let sql = format!(
             "ALTER TABLE {qualified} UPDATE {} WHERE {}",
@@ -499,6 +454,9 @@ impl DataEngine for ClickHouseDriver {
         let mut pk_keys: Vec<&String> = primary_key.columns.keys().collect();
         pk_keys.sort();
         let where_clause = build_pk_predicate(&pk_keys, primary_key)?;
+        if !designates_one_row(&client, &qualified, &where_clause).await? {
+            return Ok(QueryResult::with_affected_rows(0, 0.0));
+        }
 
         // Lightweight DELETE (GA since 23.3) is synchronous and much cheaper than
         // `ALTER TABLE … DELETE`. Older servers surface a clear error message.
@@ -510,6 +468,60 @@ impl DataEngine for ClickHouseDriver {
         let elapsed_ms = started.elapsed().as_micros() as f64 / 1000.0;
         Ok(QueryResult::with_affected_rows(1, elapsed_ms))
     }
+}
+
+/// Whether a row is there to write. A ClickHouse primary key is not unique:
+/// writing by it could change rows that the user never chose.
+async fn designates_one_row(
+    client: &ClickHouseClient,
+    qualified: &str,
+    where_clause: &str,
+) -> EngineResult<bool> {
+    let sql =
+        format!("SELECT count() FROM (SELECT 1 FROM {qualified} WHERE {where_clause} LIMIT 2)");
+    let found = parse_query_result(&client.fetch_json(&sql, None).await?, 0.0)?;
+    match found.rows.first().and_then(|row| row.values.first()) {
+        Some(Value::Int(0)) => Ok(false),
+        Some(Value::Int(1)) => Ok(true),
+        _ => Err(EngineError::validation(
+            "Several rows share this key, and ClickHouse cannot tell them apart. \
+             Write the change in the query editor, with a condition on other columns.",
+        )),
+    }
+}
+
+/// What orders the rows of a table, down to the last one: `OFFSET` over an
+/// unordered table repeats rows and leaves others out.
+async fn table_order(
+    client: &ClickHouseClient,
+    namespace: &Namespace,
+    table: &str,
+) -> EngineResult<Vec<String>> {
+    let sql = "SELECT sorting_key, engine LIKE '%MergeTree', \
+                toUInt32OrZero(splitByChar('.', version())[1]) >= 23 \
+         FROM system.tables WHERE database = {db:String} AND name = {tbl:String}";
+    let params = [("db", namespace.database.as_str()), ("tbl", table)];
+    let found = parse_query_result(
+        &client.fetch_json_with_params(sql, None, &params).await?,
+        0.0,
+    )?;
+    let Some(row) = found.rows.first() else {
+        return Ok(Vec::new());
+    };
+    let mut order = Vec::new();
+    if let Some(Value::Text(key)) = row.values.first().filter(|_| is_true(&row.values, 1)) {
+        if !key.is_empty() {
+            order.push(key.clone());
+        }
+        if is_true(&row.values, 2) {
+            order.extend(["_part".to_string(), "_part_offset".to_string()]);
+        }
+    }
+    Ok(order)
+}
+
+fn is_true(values: &[Value], index: usize) -> bool {
+    matches!(values.get(index), Some(Value::Int(1) | Value::Bool(true)))
 }
 
 /// ClickHouse identifier quoting uses backticks. We only escape backticks to

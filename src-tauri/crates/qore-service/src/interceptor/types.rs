@@ -44,6 +44,13 @@ pub enum QuerySource {
     Replay,
 }
 
+impl QuerySource {
+    /// Whether it shares the session of a user who did not write the query.
+    pub fn is_agent(self) -> bool {
+        matches!(self, Self::Ai | Self::Mcp)
+    }
+}
+
 /// Query operation type for classification
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

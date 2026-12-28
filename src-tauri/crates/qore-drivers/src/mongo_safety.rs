@@ -31,6 +31,26 @@ pub fn classify(query: &str) -> MongoQueryClass {
     classify_shell(trimmed)
 }
 
+/// The name of the operation in lower case, such as `deletemany`. `None` when
+/// the query names none that is known.
+pub fn operation(query: &str) -> Option<String> {
+    let trimmed = query.trim();
+    if trimmed.starts_with('{') {
+        let value = serde_json::from_str::<JsonValue>(trimmed).ok()?;
+        return Some(match value.get("operation").and_then(JsonValue::as_str) {
+            Some(name) => normalize_op(name),
+            None => "find".to_string(),
+        });
+    }
+    let lowered = trimmed.to_ascii_lowercase();
+    let compact: String = lowered.split_whitespace().collect();
+    MUTATION_PATTERNS
+        .iter()
+        .chain(&READ_PATTERNS)
+        .find(|pattern| compact.contains(**pattern))
+        .map(|pattern| pattern.trim_matches(['.', '(']).to_string())
+}
+
 fn classify_json(value: &JsonValue) -> MongoQueryClass {
     let operation = value.get("operation").and_then(|v| v.as_str());
     match operation {
@@ -125,62 +145,62 @@ fn is_mutation_op(op: &str) -> bool {
     )
 }
 
+const MUTATION_PATTERNS: [&str; 25] = [
+    ".findoneandupdate(",
+    ".findoneanddelete(",
+    ".findoneandreplace(",
+    ".insertone(",
+    ".insertmany(",
+    ".insert(",
+    ".updateone(",
+    ".updatemany(",
+    ".update(",
+    ".replaceone(",
+    ".deleteone(",
+    ".deletemany(",
+    ".delete(",
+    ".remove(",
+    ".createcollection(",
+    ".drop(",
+    ".dropdatabase(",
+    ".bulkwrite(",
+    ".renamecollection(",
+    ".findandmodify(",
+    ".mapreduce(",
+    ".createindex(",
+    ".createindexes(",
+    ".dropindex(",
+    ".dropindexes(",
+];
+
+const READ_PATTERNS: [&str; 13] = [
+    ".findone(",
+    ".find(",
+    ".aggregate(",
+    ".countdocuments(",
+    ".estimateddocumentcount(",
+    ".count(",
+    ".distinct(",
+    ".listcollections(",
+    ".collstats(",
+    ".dbstats(",
+    ".listindexes(",
+    ".getindexes(",
+    ".indexes(",
+];
+
 fn classify_shell(query: &str) -> MongoQueryClass {
     let lowered = query.to_ascii_lowercase();
     let compact: String = lowered.split_whitespace().collect();
 
-    let mutation_patterns = [
-        ".findoneandupdate(",
-        ".findoneanddelete(",
-        ".findoneandreplace(",
-        ".insertone(",
-        ".insertmany(",
-        ".insert(",
-        ".updateone(",
-        ".updatemany(",
-        ".update(",
-        ".replaceone(",
-        ".deleteone(",
-        ".deletemany(",
-        ".delete(",
-        ".remove(",
-        ".createcollection(",
-        ".drop(",
-        ".dropdatabase(",
-        ".bulkwrite(",
-        ".renamecollection(",
-        ".findandmodify(",
-        ".mapreduce(",
-        ".createindex(",
-        ".createindexes(",
-        ".dropindex(",
-        ".dropindexes(",
-    ];
-
-    if mutation_patterns
+    if MUTATION_PATTERNS
         .iter()
         .any(|pattern| compact.contains(pattern))
     {
         return MongoQueryClass::Mutation;
     }
 
-    let read_patterns = [
-        ".findone(",
-        ".find(",
-        ".aggregate(",
-        ".countdocuments(",
-        ".estimateddocumentcount(",
-        ".count(",
-        ".distinct(",
-        ".listcollections(",
-        ".collstats(",
-        ".dbstats(",
-        ".listindexes(",
-        ".getindexes(",
-        ".indexes(",
-    ];
-
-    if read_patterns
+    if READ_PATTERNS
         .iter()
         .any(|pattern| compact.contains(pattern))
     {

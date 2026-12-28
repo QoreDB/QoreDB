@@ -520,6 +520,57 @@ pub trait DataEngine: Send + Sync {
         ))
     }
 
+    /// Same as `begin_transaction`, with a `BEGIN` that the user wrote with
+    /// options, such as an isolation level.
+    async fn begin_transaction_with(
+        &self,
+        session: SessionId,
+        statement: &str,
+    ) -> EngineResult<()> {
+        let _ = (session, statement);
+        Err(EngineError::not_supported(
+            "Transaction options are not supported by this driver",
+        ))
+    }
+
+    /// Keeps one connection for the statements that carry `query_id`, until
+    /// `release_connection`: a session may have several, and what a script sets
+    /// or creates for its session must be there for its next statement. `false`
+    /// when the driver has no such thing or the session's transaction, which
+    /// already has its connection, is open.
+    async fn pin_connection(
+        &self,
+        session: SessionId,
+        namespace: Option<&Namespace>,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let _ = (session, namespace, query_id);
+        Ok(false)
+    }
+
+    /// Closes the connection kept for `query_id`. Returns whether that rolled
+    /// back a transaction, for the drivers that can tell.
+    async fn release_connection(
+        &self,
+        session: SessionId,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let _ = (session, query_id);
+        Ok(false)
+    }
+
+    /// Whether the transaction of the session is open. `None` when the driver
+    /// does not follow it.
+    async fn has_open_transaction(&self, session: SessionId) -> Option<bool> {
+        let _ = session;
+        None
+    }
+
+    /// Applies a change of the connection's read-only setting to an open session.
+    async fn set_read_only(&self, session: SessionId, read_only: bool) {
+        let _ = (session, read_only);
+    }
+
     /// Commit the current transaction.
     async fn commit(&self, session: SessionId) -> EngineResult<()> {
         let _ = session;

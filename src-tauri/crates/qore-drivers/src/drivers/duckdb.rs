@@ -39,7 +39,7 @@ use chrono::{DateTime, Duration, NaiveDate, NaiveTime, SecondsFormat, Utc};
 use tokio::sync::RwLock;
 
 use crate::create_table_sql::{self, IndexItem};
-use qore_core::cursor::KeysetPlan;
+use qore_core::cursor::{KeysetPlan, NullOrder};
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamEvent, StreamSender};
 use qore_core::types::{
@@ -1575,16 +1575,12 @@ impl DataEngine for DuckDbDriver {
         // Registers the statement so `cancel` can reach the interrupt handle;
         // without it an exact count would run to completion.
         let query_id = options.query_id.unwrap_or_default();
-        let keyset = options
-            .keyset_applies()
-            .then(|| {
-                KeysetPlan::new(
-                    options.sort_column.as_deref(),
-                    matches!(options.sort_direction, Some(SortDirection::Desc)),
-                    options.effective_keyset_columns(),
-                )
-            })
-            .flatten();
+        let keyset = KeysetPlan::new(
+            options.sort_column.as_deref(),
+            matches!(options.sort_direction, Some(SortDirection::Desc)),
+            options.effective_keyset_columns(),
+        )
+        .map(|plan| plan.with_nulls(NullOrder::Last));
 
         Self::with_query_conn(&duck_session, query_id, move |conn| {
             let start = Instant::now();
@@ -1757,12 +1753,15 @@ impl DataEngine for DuckDbDriver {
             // above keeps counting the filtered set rather than the remainder.
             let mut cursor_sql = String::new();
             if let (Some(plan), Some(encoded)) = (keyset.as_ref(), options.cursor.as_deref()) {
-                cursor_sql = plan.predicate(|col| Self::quote_ident(col), |_| "?".to_string());
-                // `?` consumes one bound value per occurrence, and the expanded
-                // predicate names each earlier key again in every later branch.
-                for value in plan.positional_values(&plan.decode(encoded)?.values) {
-                    bind_values.push(value_to_duckdb(&value));
-                }
+                let boundary = plan.decode(encoded)?.values;
+                cursor_sql = plan.predicate(
+                    &boundary,
+                    |col| Self::quote_ident(col),
+                    |index| {
+                        bind_values.push(value_to_duckdb(&boundary[index]));
+                        "?".to_string()
+                    },
+                );
             }
 
             let data_sql = if let Some(plan) = keyset.as_ref() {
@@ -1772,11 +1771,12 @@ impl DataEngine for DuckDbDriver {
                     (false, false) => format!("{} AND {}", where_sql, cursor_sql),
                 };
                 format!(
-                    "SELECT * FROM {} {} ORDER BY {} LIMIT {}",
+                    "SELECT * FROM {} {} ORDER BY {} LIMIT {} OFFSET {}",
                     table_ref,
                     data_where,
                     plan.order_by(|col| Self::quote_ident(col)),
-                    fetch_size
+                    fetch_size,
+                    options.rows_to_skip()
                 )
             } else {
                 format!(
@@ -1820,7 +1820,7 @@ impl DataEngine for DuckDbDriver {
             let mut paginated =
                 PaginatedQueryResult::from_optional_total(result, total_rows, page, page_size);
 
-            if let Some(plan) = keyset.as_ref() {
+            if let Some(plan) = keyset.as_ref().filter(|_| options.keyset_applies()) {
                 // After truncation: the over-fetched row must never become the
                 // boundary, or one row is skipped per page.
                 let next_cursor = paginated
@@ -1941,6 +1941,16 @@ impl DataEngine for DuckDbDriver {
     }
 
     async fn begin_transaction(&self, session: SessionId) -> EngineResult<()> {
+        self.begin_transaction_with(session, "BEGIN TRANSACTION")
+            .await
+    }
+
+    async fn begin_transaction_with(
+        &self,
+        session: SessionId,
+        statement: &str,
+    ) -> EngineResult<()> {
+        let statement = statement.to_string();
         let duck_session = self.get_session(session).await?;
 
         if duck_session.transaction_active.load(Ordering::Acquire) {
@@ -1949,8 +1959,8 @@ impl DataEngine for DuckDbDriver {
             ));
         }
 
-        Self::with_conn(&duck_session, |conn| {
-            conn.execute("BEGIN TRANSACTION", []).map_err(|e| {
+        Self::with_conn(&duck_session, move |conn| {
+            conn.execute(&statement, []).map_err(|e| {
                 EngineError::execution_error(format!("Failed to begin transaction: {e}"))
             })?;
             Ok(())
@@ -1963,6 +1973,10 @@ impl DataEngine for DuckDbDriver {
         Ok(())
     }
 
+    async fn has_open_transaction(&self, session: SessionId) -> Option<bool> {
+        Some(self.get_session(session).await.ok()?.in_transaction())
+    }
+
     async fn commit(&self, session: SessionId) -> EngineResult<()> {
         let duck_session = self.get_session(session).await?;
 
@@ -1973,17 +1987,18 @@ impl DataEngine for DuckDbDriver {
         }
 
         Self::with_conn(&duck_session, |conn| {
-            conn.execute("COMMIT", []).map_err(|e| {
+            Ok(conn.execute("COMMIT", []).map(|_| ()).map_err(|e| {
+                // Nothing more can be done with it.
+                let _ = conn.execute("ROLLBACK", []);
                 EngineError::execution_error(format!("Failed to commit transaction: {e}"))
-            })?;
-            Ok(())
+            }))
         })
-        .await?;
-
-        duck_session
-            .transaction_active
-            .store(false, Ordering::Release);
-        Ok(())
+        .await
+        .inspect(|_| {
+            duck_session
+                .transaction_active
+                .store(false, Ordering::Release);
+        })?
     }
 
     async fn rollback(&self, session: SessionId) -> EngineResult<()> {

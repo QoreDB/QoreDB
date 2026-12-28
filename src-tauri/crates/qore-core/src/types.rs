@@ -1650,9 +1650,18 @@ impl TableQueryOptions {
     /// A cursor means the caller is walking a chain; the first page starts one.
     /// A later page *without* a cursor means the caller is paging by offset,
     /// and answering it with a keyset would drop the offset and silently serve
-    /// the first page again.
+    /// the first page again. It keeps the order of the keyset all the same: a
+    /// chain goes on by offset after a row that no cursor can describe.
     pub fn keyset_applies(&self) -> bool {
         self.cursor.is_some() || self.effective_page() <= 1
+    }
+
+    /// Rows to skip from where the page starts, which a cursor already says.
+    pub fn rows_to_skip(&self) -> u64 {
+        match self.cursor {
+            Some(_) => 0,
+            None => self.offset(),
+        }
     }
 
     /// Caller-supplied unique key, ignoring an empty list.

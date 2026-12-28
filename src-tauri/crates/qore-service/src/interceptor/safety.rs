@@ -87,6 +87,14 @@ fn get_builtin_rules() -> Vec<SafetyRule> {
     ]
 }
 
+fn strictness(result: &SafetyCheckResult) -> u8 {
+    match result.action {
+        SafetyAction::Warn => 0,
+        SafetyAction::RequireConfirmation => 1,
+        SafetyAction::Block => 2,
+    }
+}
+
 /// Safety rules engine
 pub struct SafetyEngine {
     /// Built-in rules (always present, can be disabled)
@@ -228,15 +236,22 @@ impl SafetyEngine {
             .filter(|r| r.enabled)
             .collect();
 
-        // First match wins — built-in rules take priority over custom ones.
+        // The strictest match wins, and the first one among equals: a built-in
+        // warning must not hide a custom rule that blocks.
+        let mut strictest: Option<SafetyCheckResult> = None;
         for rule in all_rules {
             if let Some(result) = self.check_rule(rule, context) {
                 debug!("Safety rule '{}' triggered for query", rule.name);
-                return result;
+                if strictest
+                    .as_ref()
+                    .is_none_or(|kept| strictness(&result) > strictness(kept))
+                {
+                    strictest = Some(result);
+                }
             }
         }
 
-        SafetyCheckResult::allowed()
+        strictest.unwrap_or_else(SafetyCheckResult::allowed)
     }
 
     fn check_rule(&self, rule: &SafetyRule, context: &QueryContext) -> Option<SafetyCheckResult> {
@@ -384,7 +399,10 @@ mod tests {
                 "UPDATE users SET name = 'x' WHERE id = 1",
             );
             let result = engine.check(&context);
-            assert!(result.allowed, "UPDATE with WHERE should be allowed in {env:?}");
+            assert!(
+                result.allowed,
+                "UPDATE with WHERE should be allowed in {env:?}"
+            );
         }
     }
 
@@ -398,7 +416,10 @@ mod tests {
                 "UPDATE users SET name = 'x';",
             );
             let result = engine.check(&context);
-            assert!(!result.allowed, "UPDATE without WHERE should require confirmation in {env:?}");
+            assert!(
+                !result.allowed,
+                "UPDATE without WHERE should require confirmation in {env:?}"
+            );
             assert!(result.requires_confirmation);
             assert_eq!(
                 result.triggered_rule.as_deref(),

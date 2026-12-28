@@ -21,6 +21,13 @@ pub mod drivers;
 pub mod fulltext_strategy;
 pub mod mongo_pipeline;
 pub mod mongo_safety;
+#[cfg(any(
+    feature = "driver-sqlite",
+    feature = "driver-sqlserver",
+    feature = "sqlx-mysql",
+    feature = "sqlx-postgres"
+))]
+mod pinned;
 pub mod proxy;
 pub mod query_manager;
 pub mod redis_safety;

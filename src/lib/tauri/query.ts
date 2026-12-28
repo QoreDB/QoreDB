@@ -26,37 +26,103 @@ interface StreamMsgEnvelope {
   v: unknown;
 }
 
-export function createStreamChannel(handlers: QueryStreamHandlers): Channel<ArrayBuffer> {
+const STREAM_STALL_MS = 30_000;
+
+export interface QueryStream {
+  channel: Channel<ArrayBuffer>;
+  /**
+   * Resolves once `expected` messages were handled. The webview fetches a large
+   * message with a second request, so a command's answer can overtake the rows
+   * sent before it: read the rows only after this.
+   */
+  received: (expected: number | undefined) => Promise<void>;
+}
+
+export function createQueryStream(handlers: QueryStreamHandlers): QueryStream {
   const channel = new Channel<ArrayBuffer>();
+  let count = 0;
+  let onProgress: (() => void) | undefined;
+
   channel.onmessage = payload => {
-    // Backend sent InvokeResponseBody::Raw(bytes); payload is an ArrayBuffer
-    // (or similar BufferSource depending on the runtime).
-    let msg: StreamMsgEnvelope;
     try {
-      msg = msgpackDecode(payload as ArrayBuffer) as StreamMsgEnvelope;
-    } catch (err) {
-      console.warn('failed to decode stream message', err);
-      return;
-    }
-    switch (msg.t) {
-      case 'c':
-        handlers.onColumns?.(msg.v as ColumnInfo[]);
-        break;
-      case 'rb':
-        handlers.onRowBatch?.(msg.v as Row[]);
-        break;
-      case 'r':
-        handlers.onRow?.(msg.v as Row);
-        break;
-      case 'e':
-        handlers.onError?.(msg.v as string);
-        break;
-      case 'd':
-        handlers.onDone?.(msg.v as number);
-        break;
+      dispatchStreamMessage(payload, handlers);
+    } finally {
+      count += 1;
+      onProgress?.();
     }
   };
-  return channel;
+
+  return {
+    channel,
+    received: expected =>
+      new Promise((resolve, reject) => {
+        if (expected === undefined || count >= expected) {
+          resolve();
+          return;
+        }
+        let timer: ReturnType<typeof setTimeout>;
+        const watch = () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            onProgress = undefined;
+            reject(new Error(`Result incomplete: ${count} of ${expected} messages received`));
+          }, STREAM_STALL_MS);
+        };
+        onProgress = () => {
+          if (count < expected) {
+            watch();
+            return;
+          }
+          clearTimeout(timer);
+          onProgress = undefined;
+          resolve();
+        };
+        watch();
+      }),
+  };
+}
+
+function dispatchStreamMessage(payload: ArrayBuffer, handlers: QueryStreamHandlers): void {
+  // Backend sent InvokeResponseBody::Raw(bytes); payload is an ArrayBuffer
+  // (or similar BufferSource depending on the runtime).
+  let msg: StreamMsgEnvelope;
+  try {
+    msg = msgpackDecode(payload) as StreamMsgEnvelope;
+  } catch (err) {
+    console.warn('failed to decode stream message', err);
+    return;
+  }
+  switch (msg.t) {
+    case 'c':
+      handlers.onColumns?.(msg.v as ColumnInfo[]);
+      break;
+    case 'rb':
+      handlers.onRowBatch?.(msg.v as Row[]);
+      break;
+    case 'r':
+      handlers.onRow?.(msg.v as Row);
+      break;
+    case 'e':
+      handlers.onError?.(msg.v as string);
+      break;
+    case 'd':
+      handlers.onDone?.(msg.v as number);
+      break;
+  }
+}
+
+export interface ExecuteQueryResponse {
+  success: boolean;
+  result?: QueryResult;
+  extra_results?: QueryResult[];
+  error?: string;
+  query_id?: string;
+  truncated?: boolean;
+  truncated_total?: number;
+  /** Messages sent on the stream channel, possibly still on their way. */
+  streamed_messages?: number;
+  /** Set when the query opened or ended the transaction of the session. */
+  transaction_active?: boolean;
 }
 
 export async function executeQuery(
@@ -79,15 +145,7 @@ export async function executeQuery(
      */
     recordable?: boolean;
   }
-): Promise<{
-  success: boolean;
-  result?: QueryResult;
-  extra_results?: QueryResult[];
-  error?: string;
-  query_id?: string;
-  truncated?: boolean;
-  truncated_total?: number;
-}> {
+): Promise<ExecuteQueryResponse> {
   if (isWeb) {
     return webExecuteQuery(sessionId, query, options);
   }
@@ -97,8 +155,8 @@ export async function executeQuery(
   // The Rust command always expects an `on_stream` Channel — even for
   // non-streaming calls the arg is required. Create one with the caller's
   // handlers (empty object if none).
-  const channel = createStreamChannel(options?.streamHandlers ?? {});
-  return invoke('execute_query', {
+  const stream = createQueryStream(options?.streamHandlers ?? {});
+  const response = await invoke<ExecuteQueryResponse>('execute_query', {
     sessionId,
     query,
     namespace: options?.namespace,
@@ -109,8 +167,10 @@ export async function executeQuery(
     stream: options?.stream,
     bypassLimits: options?.bypassLimits,
     recordable: options?.recordable,
-    onStream: channel,
+    onStream: stream.channel,
   });
+  await stream.received(response.streamed_messages);
+  return response;
 }
 
 export async function listNamespaces(sessionId: string): Promise<{

@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -30,6 +31,7 @@ use sqlx::{Column, Executor, Row, SqlSafeStr, SqliteConnection, Statement, TypeI
 use tokio::sync::{Mutex, RwLock};
 
 use crate::create_table_sql;
+use crate::pinned::{PinnedConnections, StatementConnection, is_open};
 use qore_core::branch::{BranchEngine, UNTOUCHED_FILE_OPTION};
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
@@ -51,15 +53,42 @@ pub struct SqliteSession {
     pub pool: SqlitePool,
     pub transaction_conn: Mutex<Option<PoolConnection<Sqlite>>>,
     pub db_path: String,
+    pinned: PinnedConnections<PoolConnection<Sqlite>>,
+    /// Shared with the pool, which applies it to its connections.
+    read_only: Arc<AtomicBool>,
 }
 
 impl SqliteSession {
-    pub fn new(pool: SqlitePool, db_path: String) -> Self {
+    pub fn new(pool: SqlitePool, db_path: String, read_only: Arc<AtomicBool>) -> Self {
         Self {
             pool,
             transaction_conn: Mutex::new(None),
             db_path,
+            pinned: PinnedConnections::default(),
+            read_only,
         }
+    }
+
+    async fn acquire(&self) -> EngineResult<PoolConnection<Sqlite>> {
+        self.pool
+            .acquire()
+            .await
+            .map_err(|e| EngineError::connection_failed(e.to_string()))
+    }
+
+    async fn statement_connection(
+        &self,
+        query_id: QueryId,
+    ) -> EngineResult<StatementConnection<'_, PoolConnection<Sqlite>>> {
+        if let Some(pinned) = self.pinned.get(query_id).await? {
+            return Ok(StatementConnection::Pinned(pinned));
+        }
+        let transaction = self.transaction_conn.lock().await;
+        if transaction.is_some() {
+            return Ok(StatementConnection::Transaction(transaction));
+        }
+        drop(transaction);
+        Ok(StatementConnection::Pooled(self.acquire().await?))
     }
 }
 
@@ -172,13 +201,35 @@ impl SqliteDriver {
         min_connections: u32,
         acquire_timeout_secs: u64,
         run_test_query: bool,
+        read_only: Arc<AtomicBool>,
     ) -> EngineResult<SqlitePool> {
         let opts = Self::build_connect_options(config);
+        // SQLite itself then refuses a write that the analysis of the SQL missed.
+        async fn apply_read_only(
+            conn: &mut SqliteConnection,
+            read_only: bool,
+        ) -> Result<(), sqlx::Error> {
+            let pragma = match read_only {
+                true => "PRAGMA query_only = ON",
+                false => "PRAGMA query_only = OFF",
+            };
+            sqlx::query(pragma).execute(conn).await.map(|_| ())
+        }
+        let read_only_when_idle = Arc::clone(&read_only);
 
         let pool = SqlitePoolOptions::new()
             .max_connections(max_connections)
             .min_connections(min_connections)
             .acquire_timeout(std::time::Duration::from_secs(acquire_timeout_secs))
+            .after_connect(move |conn, _| {
+                let read_only = read_only.load(Ordering::Acquire);
+                Box::pin(apply_read_only(conn, read_only))
+            })
+            // The setting of the connection may have changed since.
+            .before_acquire(move |conn, _| {
+                let read_only = read_only_when_idle.load(Ordering::Acquire);
+                Box::pin(async move { apply_read_only(conn, read_only).await.map(|()| true) })
+            })
             .connect_with(opts)
             .await
             .map_err(|e| EngineError::connection_failed(e.to_string()))?;
@@ -231,6 +282,12 @@ impl SqliteDriver {
             .bind(rank)
             .fetch_optional(pool)
             .await
+    }
+
+    /// Whether a transaction was open. SQLite ends some by itself, for instance
+    /// when the disk is full, and then refuses the `ROLLBACK`.
+    async fn roll_back(conn: &mut PoolConnection<Sqlite>) -> bool {
+        sqlx::query("ROLLBACK").execute(&mut **conn).await.is_ok()
     }
 
     fn quote_ident(name: &str) -> String {
@@ -461,7 +518,8 @@ impl DataEngine for SqliteDriver {
 
     async fn test_connection(&self, config: &ConnectionConfig) -> EngineResult<()> {
         Self::validate_path(&config.host)?;
-        let pool = Self::create_pool(config, 1, 0, 10, true).await?;
+        let read_only = Arc::new(AtomicBool::new(config.read_only));
+        let pool = Self::create_pool(config, 1, 0, 10, true, read_only).await?;
         pool.close().await;
         Ok(())
     }
@@ -473,17 +531,19 @@ impl DataEngine for SqliteDriver {
         let min_connections = config.pool_min_connections.unwrap_or(0);
         let acquire_timeout = config.pool_acquire_timeout_secs.unwrap_or(30);
 
+        let read_only = Arc::new(AtomicBool::new(config.read_only));
         let pool = Self::create_pool(
             config,
             max_connections,
             min_connections,
             acquire_timeout as u64,
             false,
+            Arc::clone(&read_only),
         )
         .await?;
 
         let session_id = SessionId::new();
-        let session = Arc::new(SqliteSession::new(pool, config.host.clone()));
+        let session = Arc::new(SqliteSession::new(pool, config.host.clone(), read_only));
 
         let mut sessions = self.sessions.write().await;
         sessions.insert(session_id, session);
@@ -501,8 +561,12 @@ impl DataEngine for SqliteDriver {
 
         {
             let mut tx = session.transaction_conn.lock().await;
-            tx.take();
+            if let Some(mut conn) = tx.take() {
+                Self::roll_back(&mut conn).await;
+            }
         }
+        session.pinned.cancel(None);
+        session.pinned.clear();
 
         session.pool.close().await;
         Ok(())
@@ -789,12 +853,6 @@ impl DataEngine for SqliteDriver {
         }
         let sqlite_session = self.get_session(session).await?;
 
-        let mut conn = sqlite_session
-            .pool
-            .acquire()
-            .await
-            .map_err(|e| EngineError::connection_failed(e.to_string()))?;
-
         let returns_rows = safety::returns_rows(self.driver_id(), query)
             .unwrap_or_else(|_| safety::is_select_prefix(query));
 
@@ -808,7 +866,8 @@ impl DataEngine for SqliteDriver {
             return Ok(());
         }
 
-        let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(&mut *conn);
+        let mut conn = sqlite_session.statement_connection(query_id).await?;
+        let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(&mut **conn);
         let mut columns_sent = false;
         let mut decoders: Vec<SqliteDecoder> = Vec::new();
         let mut row_count = 0;
@@ -857,7 +916,7 @@ impl DataEngine for SqliteDriver {
         if !columns_sent && stream_error.is_none() && !sender.is_closed() {
             // An empty result still has a schema. Prepare again only here;
             // populated results keep the runtime types used by their decoders.
-            let statement = (&mut *conn)
+            let statement = (&mut **conn)
                 .prepare(sqlx::AssertSqlSafe(query).into_sql_str())
                 .await
                 .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -904,7 +963,7 @@ impl DataEngine for SqliteDriver {
         session: SessionId,
         _namespace: Option<Namespace>,
         query: &str,
-        _query_id: QueryId,
+        query_id: QueryId,
     ) -> EngineResult<QueryResult> {
         // Block ATTACH DATABASE (mounts arbitrary files past the read-only
         // flag) and the specific destructive PRAGMA assignments
@@ -920,141 +979,59 @@ impl DataEngine for SqliteDriver {
         let returns_rows = safety::returns_rows(self.driver_id(), query)
             .unwrap_or_else(|_| safety::is_select_prefix(query));
 
-        let mut tx_guard = sqlite_session.transaction_conn.lock().await;
-
-        let result = if let Some(ref mut conn) = *tx_guard {
-            if returns_rows {
-                let sqlite_rows: Vec<SqliteRow> = sqlx::query(sqlx::AssertSqlSafe(query))
-                    .fetch_all(&mut **conn)
-                    .await
-                    .map_err(|e| {
-                        let msg = e.to_string();
-                        if msg.contains("syntax") {
-                            EngineError::syntax_error(msg)
-                        } else {
-                            EngineError::execution_error(msg)
-                        }
-                    })?;
-
-                let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
-
-                if sqlite_rows.is_empty() {
-                    Ok(QueryResult {
-                        columns: Vec::new(),
-                        rows: Vec::new(),
-                        affected_rows: None,
-                        execution_time_ms,
-                    })
-                } else {
-                    let columns = Self::get_column_info(&sqlite_rows[0]);
-                    let decoders = build_decoders(sqlite_rows[0].columns());
-                    let rows: Vec<QRow> = sqlite_rows
-                        .iter()
-                        .map(|r| convert_row_with_decoders(r, &decoders))
-                        .collect();
-
-                    Ok(QueryResult {
-                        columns,
-                        rows,
-                        affected_rows: None,
-                        execution_time_ms,
-                    })
-                }
+        let query_error = |e: sqlx::Error| {
+            let msg = e.to_string();
+            if msg.contains("syntax") {
+                EngineError::syntax_error(msg)
             } else {
-                Self::refresh_schema(conn, query).await?;
-                let result = sqlx::query(sqlx::AssertSqlSafe(query))
-                    .execute(&mut **conn)
-                    .await
-                    .map_err(|e| {
-                        let msg = e.to_string();
-                        if msg.contains("syntax") {
-                            EngineError::syntax_error(msg)
-                        } else {
-                            EngineError::execution_error(msg)
-                        }
-                    })?;
-
-                let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
-
-                Ok(QueryResult::with_affected_rows(
-                    result.rows_affected(),
-                    execution_time_ms,
-                ))
-            }
-        } else {
-            // Use pool
-            let mut conn = sqlite_session
-                .pool
-                .acquire()
-                .await
-                .map_err(|e| EngineError::connection_failed(e.to_string()))?;
-
-            if returns_rows {
-                let sqlite_rows: Vec<SqliteRow> = sqlx::query(sqlx::AssertSqlSafe(query))
-                    .fetch_all(&mut *conn)
-                    .await
-                    .map_err(|e| {
-                        let msg = e.to_string();
-                        if msg.contains("syntax") {
-                            EngineError::syntax_error(msg)
-                        } else {
-                            EngineError::execution_error(msg)
-                        }
-                    })?;
-
-                let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
-
-                if sqlite_rows.is_empty() {
-                    Ok(QueryResult {
-                        columns: Vec::new(),
-                        rows: Vec::new(),
-                        affected_rows: None,
-                        execution_time_ms,
-                    })
-                } else {
-                    let columns = Self::get_column_info(&sqlite_rows[0]);
-                    let decoders = build_decoders(sqlite_rows[0].columns());
-                    let rows: Vec<QRow> = sqlite_rows
-                        .iter()
-                        .map(|r| convert_row_with_decoders(r, &decoders))
-                        .collect();
-
-                    Ok(QueryResult {
-                        columns,
-                        rows,
-                        affected_rows: None,
-                        execution_time_ms,
-                    })
-                }
-            } else {
-                Self::refresh_schema(&mut conn, query).await?;
-                let executed = sqlx::query(sqlx::AssertSqlSafe(query))
-                    .execute(&mut *conn)
-                    .await;
-                // A script that stops within its own transaction would leave it
-                // open on a connection of the pool, and the file locked.
-                if executed.is_err() && query.to_ascii_lowercase().contains("begin") {
-                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-                }
-                let result = executed.map_err(|e| {
-                    let msg = e.to_string();
-                    if msg.contains("syntax") {
-                        EngineError::syntax_error(msg)
-                    } else {
-                        EngineError::execution_error(msg)
-                    }
-                })?;
-
-                let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
-
-                Ok(QueryResult::with_affected_rows(
-                    result.rows_affected(),
-                    execution_time_ms,
-                ))
+                EngineError::execution_error(msg)
             }
         };
+        let mut conn = sqlite_session.statement_connection(query_id).await?;
 
-        result
+        if returns_rows {
+            let sqlite_rows: Vec<SqliteRow> = sqlx::query(sqlx::AssertSqlSafe(query))
+                .fetch_all(&mut **conn)
+                .await
+                .map_err(query_error)?;
+
+            let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
+            let Some(first) = sqlite_rows.first() else {
+                return Ok(QueryResult {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    affected_rows: None,
+                    execution_time_ms,
+                });
+            };
+            let decoders = build_decoders(first.columns());
+            return Ok(QueryResult {
+                columns: Self::get_column_info(first),
+                rows: sqlite_rows
+                    .iter()
+                    .map(|r| convert_row_with_decoders(r, &decoders))
+                    .collect(),
+                affected_rows: None,
+                execution_time_ms,
+            });
+        }
+
+        Self::refresh_schema(&mut conn, query).await?;
+        let executed = sqlx::query(sqlx::AssertSqlSafe(query))
+            .execute(&mut **conn)
+            .await;
+        // A script that stops within its own transaction would leave it open on
+        // a connection of the pool, and the file locked.
+        if executed.is_err()
+            && matches!(conn, StatementConnection::Pooled(_))
+            && query.to_ascii_lowercase().contains("begin")
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut **conn).await;
+        }
+        Ok(QueryResult::with_affected_rows(
+            executed.map_err(query_error)?.rows_affected(),
+            start.elapsed().as_micros() as f64 / 1000.0,
+        ))
     }
 
     async fn describe_table(
@@ -1471,23 +1448,23 @@ impl DataEngine for SqliteDriver {
 
         // Cursor binds stay out of `bind_values`: the count must keep counting
         // the filtered set, not what is left after the boundary.
-        let keyset = options
-            .keyset_applies()
-            .then(|| {
-                KeysetPlan::new(
-                    options.sort_column.as_deref(),
-                    matches!(options.sort_direction, Some(SortDirection::Desc)),
-                    options.effective_keyset_columns(),
-                )
-            })
-            .flatten();
+        let keyset = KeysetPlan::new(
+            options.sort_column.as_deref(),
+            matches!(options.sort_direction, Some(SortDirection::Desc)),
+            options.effective_keyset_columns(),
+        );
         let mut cursor_values: Vec<Value> = Vec::new();
         let mut cursor_sql = String::new();
         if let (Some(plan), Some(encoded)) = (keyset.as_ref(), options.cursor.as_deref()) {
-            cursor_sql = plan.predicate(|col| Self::quote_ident(col), |_| "?".to_string());
-            // `?` consumes one bound value per occurrence, and the expanded
-            // predicate names each earlier key again in every later branch.
-            cursor_values = plan.positional_values(&plan.decode(encoded)?.values);
+            let boundary = plan.decode(encoded)?.values;
+            cursor_sql = plan.predicate(
+                &boundary,
+                |col| Self::quote_ident(col),
+                |index| {
+                    cursor_values.push(boundary[index].clone());
+                    "?".to_string()
+                },
+            );
         }
 
         let total_rows = if options.wants_exact_total() {
@@ -1523,11 +1500,12 @@ impl DataEngine for SqliteDriver {
                 (false, false) => format!("{} AND {}", where_sql, cursor_sql),
             };
             format!(
-                "SELECT * FROM {} {} ORDER BY {} LIMIT {}",
+                "SELECT * FROM {} {} ORDER BY {} LIMIT {} OFFSET {}",
                 table_ident,
                 data_where,
                 plan.order_by(|col| Self::quote_ident(col)),
-                fetch_size
+                fetch_size,
+                options.rows_to_skip()
             )
         } else {
             format!(
@@ -1599,7 +1577,7 @@ impl DataEngine for SqliteDriver {
         let mut paginated =
             PaginatedQueryResult::from_optional_total(result, total_rows, page, page_size);
 
-        if let Some(plan) = keyset.as_ref() {
+        if let Some(plan) = keyset.as_ref().filter(|_| options.keyset_applies()) {
             // Minted after truncation: the over-fetched row would otherwise
             // become the boundary and skip one row per page.
             let next_cursor = paginated
@@ -1700,6 +1678,14 @@ impl DataEngine for SqliteDriver {
     }
 
     async fn begin_transaction(&self, session: SessionId) -> EngineResult<()> {
+        self.begin_transaction_with(session, "BEGIN").await
+    }
+
+    async fn begin_transaction_with(
+        &self,
+        session: SessionId,
+        statement: &str,
+    ) -> EngineResult<()> {
         let sqlite_session = self.get_session(session).await?;
         let mut tx = sqlite_session.transaction_conn.lock().await;
 
@@ -1716,7 +1702,7 @@ impl DataEngine for SqliteDriver {
             ))
         })?;
 
-        sqlx::query("BEGIN")
+        sqlx::query(sqlx::AssertSqlSafe(statement))
             .execute(&mut *conn)
             .await
             .map_err(|e| {
@@ -1725,6 +1711,49 @@ impl DataEngine for SqliteDriver {
 
         *tx = Some(conn);
         Ok(())
+    }
+
+    async fn pin_connection(
+        &self,
+        session: SessionId,
+        _namespace: Option<&Namespace>,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let sqlite_session = self.get_session(session).await?;
+        if sqlite_session.transaction_conn.lock().await.is_some() {
+            return Ok(false);
+        }
+        let mut conn = sqlite_session.acquire().await?;
+        // What the script leaves behind must not reach the other queries. A
+        // database in memory only lasts as long as its connection.
+        if sqlite_session.db_path != ":memory:" {
+            conn.close_on_drop();
+        }
+        sqlite_session.pinned.insert(query_id, conn);
+        Ok(true)
+    }
+
+    async fn release_connection(
+        &self,
+        session: SessionId,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let sqlite_session = self.get_session(session).await?;
+        match sqlite_session.pinned.remove(query_id).await {
+            Some(mut conn) => Ok(Self::roll_back(&mut conn).await),
+            None => Ok(false),
+        }
+    }
+
+    async fn set_read_only(&self, session: SessionId, read_only: bool) {
+        if let Ok(sqlite_session) = self.get_session(session).await {
+            sqlite_session.read_only.store(read_only, Ordering::Release);
+        }
+    }
+
+    async fn has_open_transaction(&self, session: SessionId) -> Option<bool> {
+        let sqlite_session = self.get_session(session).await.ok()?;
+        Some(is_open(&sqlite_session.transaction_conn).await)
     }
 
     async fn commit(&self, session: SessionId) -> EngineResult<()> {
@@ -1754,12 +1783,7 @@ impl DataEngine for SqliteDriver {
             .take()
             .ok_or_else(|| EngineError::transaction_error("No active transaction to rollback"))?;
 
-        sqlx::query("ROLLBACK")
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| {
-                EngineError::execution_error(format!("Failed to rollback transaction: {}", e))
-            })?;
+        Self::roll_back(&mut conn).await;
 
         Ok(())
     }

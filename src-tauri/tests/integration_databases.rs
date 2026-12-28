@@ -583,7 +583,7 @@ async fn connect_mysql() -> EngineResult<(Arc<MySqlDriver>, SessionId, Connectio
     Ok((driver, session, config))
 }
 
-async fn connect_mariadb() -> EngineResult<(Arc<MariaDbDriver>, SessionId, ConnectionConfig)> {
+fn mariadb_config() -> ConnectionConfig {
     let mut config = mysql_config();
     config.driver = "mariadb".to_string();
     config.host = env_or_default("QOREDB_TEST_MARIADB_HOST", "127.0.0.1");
@@ -591,6 +591,11 @@ async fn connect_mariadb() -> EngineResult<(Arc<MariaDbDriver>, SessionId, Conne
     config.username = env_or_default("QOREDB_TEST_MARIADB_USER", "qoredb");
     config.password = env_or_default("QOREDB_TEST_MARIADB_PASSWORD", "qoredb_test");
     config.database = Some(env_or_default("QOREDB_TEST_MARIADB_DB", "testdb"));
+    config
+}
+
+async fn connect_mariadb() -> EngineResult<(Arc<MariaDbDriver>, SessionId, ConnectionConfig)> {
+    let config = mariadb_config();
     let driver = Arc::new(MariaDbDriver::new());
     wait_for_connection(driver.as_ref(), &config).await?;
     let session = driver.connect(&config).await?;
@@ -3302,3 +3307,9 @@ mod table_definitions;
 
 #[path = "integration_databases/schema_migrations.rs"]
 mod schema_migrations;
+
+#[path = "integration_databases/scripts.rs"]
+mod scripts;
+
+#[path = "integration_databases/pagination.rs"]
+mod pagination;

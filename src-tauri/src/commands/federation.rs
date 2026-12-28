@@ -42,6 +42,9 @@ pub struct FederationQueryResponse {
     pub error: Option<String>,
     pub query_id: Option<String>,
     pub federation: Option<FederationMeta>,
+    /// See `QueryResponse::streamed_messages`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub streamed_messages: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -122,7 +125,7 @@ pub async fn execute_federation_query(
     };
 
     if streaming {
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<StreamEvent>(1024);
+        let (tx, rx) = tokio::sync::mpsc::channel::<StreamEvent>(1024);
 
         let query_clone = query.clone();
         let _query_id_clone = query_id.clone();
@@ -142,22 +145,22 @@ pub async fn execute_federation_query(
         });
 
         // Uses the Tauri Channel (MessagePack) path identical to execute_query.
-        // A single `StreamDispatcher` is reused so the msgpack buffer-capacity
-        // hint accumulates across batches.
         let window_clone = window.clone();
         let qid = query_id.clone();
         let channel_clone = on_stream.clone();
-        tokio::spawn(async move {
-            let mut dispatcher = StreamDispatcher::new(Some(&channel_clone), &window_clone, &qid);
-            while let Some(event) = rx.recv().await {
-                dispatcher.dispatch(event);
-            }
+        let forwarder = tokio::spawn(async move {
+            StreamDispatcher::new(Some(&channel_clone), &window_clone, &qid)
+                .forward(rx)
+                .await
         });
 
         let meta = handle
             .await
             .map_err(|e| format!("Federation task panicked: {e}"))?
             .map_err(|e| e.sanitized_message())?;
+        let streamed_messages = forwarder
+            .await
+            .map_err(|e| format!("Result stream stopped: {e}"))?;
 
         Ok(FederationQueryResponse {
             success: true,
@@ -165,6 +168,7 @@ pub async fn execute_federation_query(
             error: None,
             query_id: Some(query_id),
             federation: Some(convert_metadata(&meta)),
+            streamed_messages: Some(streamed_messages),
         })
     } else {
         match manager::execute_federation(&query, &resolved_map, &session_manager, &options).await {
@@ -174,6 +178,7 @@ pub async fn execute_federation_query(
                 error: None,
                 query_id: Some(query_id),
                 federation: Some(convert_metadata(&meta)),
+                streamed_messages: None,
             }),
             Err(e) => Ok(FederationQueryResponse {
                 success: false,
@@ -181,6 +186,7 @@ pub async fn execute_federation_query(
                 error: Some(e.sanitized_message()),
                 query_id: Some(query_id),
                 federation: None,
+                streamed_messages: None,
             }),
         }
     }

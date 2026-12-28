@@ -13,6 +13,7 @@ use qore_core::types::{ColumnInfo, Row};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{Emitter, Window};
+use tokio::sync::mpsc::Receiver;
 
 /// Envelope for streaming messages. Internally-tagged so the JS side can
 /// inspect `msg.t` to dispatch.
@@ -48,6 +49,7 @@ pub struct StreamDispatcher<'a> {
     window: &'a Window,
     query_id: &'a str,
     capacity_hint: usize,
+    sent: u32,
 }
 
 impl<'a> StreamDispatcher<'a> {
@@ -61,7 +63,19 @@ impl<'a> StreamDispatcher<'a> {
             window,
             query_id,
             capacity_hint: INITIAL_BUFFER_CAPACITY,
+            sent: 0,
         }
+    }
+
+    /// Forwards every event until the stream closes, then returns how many
+    /// messages went to the channel. The command puts that count in its answer:
+    /// the webview fetches large messages with a second request, so the answer
+    /// can reach the page before them.
+    pub async fn forward(mut self, mut events: Receiver<StreamEvent>) -> u32 {
+        while let Some(event) = events.recv().await {
+            self.dispatch(event);
+        }
+        self.sent
     }
 
     /// Push an event downstream. Falls back to `window.emit` if no channel was
@@ -83,9 +97,9 @@ impl<'a> StreamDispatcher<'a> {
                     if buf.len() > self.capacity_hint {
                         self.capacity_hint = buf.len();
                     }
-                    if ch.send(InvokeResponseBody::Raw(buf)).is_err() {
-                        // Channel closed — degrade silently; the frontend has already
-                        // moved on.
+                    // A closed channel means the frontend has already moved on.
+                    if ch.send(InvokeResponseBody::Raw(buf)).is_ok() {
+                        self.sent += 1;
                     }
                 }
                 Err(err) => {

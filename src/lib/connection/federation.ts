@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { invoke } from '@/lib/transport';
-import { createStreamChannel, type QueryResult, type QueryStreamHandlers } from '../tauri';
+import { createQueryStream, type QueryResult, type QueryStreamHandlers } from '../tauri';
 
 export interface FederationSource {
   alias: string;
@@ -34,6 +34,7 @@ export interface FederationQueryResponse {
   error?: string;
   query_id?: string;
   federation?: FederationMeta;
+  streamed_messages?: number;
 }
 
 export interface FederationQueryOptions {
@@ -50,8 +51,8 @@ export async function executeFederationQuery(
   aliasMap: Record<string, string>,
   options?: FederationQueryOptions
 ): Promise<FederationQueryResponse> {
-  const channel = createStreamChannel(options?.streamHandlers ?? {});
-  return invoke('execute_federation_query', {
+  const stream = createQueryStream(options?.streamHandlers ?? {});
+  const response = await invoke<FederationQueryResponse>('execute_federation_query', {
     query,
     aliasMap,
     options: options
@@ -63,8 +64,10 @@ export async function executeFederationQuery(
           refresh_sources: options.refreshSources,
         }
       : undefined,
-    onStream: channel,
+    onStream: stream.channel,
   });
+  await stream.received(response.streamed_messages);
+  return response;
 }
 
 export async function listFederationSources(): Promise<FederationSource[]> {

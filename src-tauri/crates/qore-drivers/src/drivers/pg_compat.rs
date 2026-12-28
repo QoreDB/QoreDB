@@ -9,6 +9,7 @@
 //! which queries and behaviours to override.
 
 use std::collections::HashMap;
+use std::ops::DerefMut;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -16,7 +17,7 @@ use std::time::Instant;
 use futures::StreamExt;
 use sqlx::pool::PoolConnection;
 use sqlx::postgres::{PgPool, PgPoolOptions, PgRow, PgTypeInfo, Postgres};
-use sqlx::{Executor, PgConnection, Row, SqlSafeStr, Statement};
+use sqlx::{ConnectOptions, Connection, Executor, PgConnection, Row, SqlSafeStr, Statement};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::drivers::pg_binary::{self, DecodeContext};
@@ -24,7 +25,8 @@ use crate::drivers::postgres_utils::{
     column_types, columns_and_rows, convert_row, get_column_info, load_decode_context,
     pg_error_message,
 };
-use qore_core::cursor::KeysetPlan;
+use crate::pinned::{GuardedConnection, PinnedConnections, StatementConnection, is_open};
+use qore_core::cursor::{KeysetPlan, NullOrder};
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{StreamEvent, StreamSender};
 use qore_core::types::{
@@ -37,7 +39,7 @@ use qore_core::types::{
     TriggerDefinition, TriggerEvent, TriggerList, TriggerListOptions, TriggerOperationResult,
     TriggerTiming, TruncateAllResult, Value,
 };
-use qore_sql::safety;
+use qore_sql::safety::{self, TransactionControl};
 
 pub(super) mod capture_read;
 mod describe;
@@ -55,15 +57,19 @@ pub struct PgCompatSession {
     pub pool: PgPool,
     pub transaction_conn: Mutex<Option<PoolConnection<Postgres>>>,
     pub active_queries: Mutex<HashMap<QueryId, i32>>,
+    pinned: PinnedConnections<PoolConnection<Postgres>>,
+    read_only: AtomicBool,
     transaction_failed: AtomicBool,
 }
 
 impl PgCompatSession {
-    pub fn new(pool: PgPool) -> Self {
+    pub fn new(pool: PgPool, read_only: bool) -> Self {
         Self {
             pool,
             transaction_conn: Mutex::new(None),
             active_queries: Mutex::new(HashMap::new()),
+            pinned: PinnedConnections::default(),
+            read_only: AtomicBool::new(read_only),
             transaction_failed: AtomicBool::new(false),
         }
     }
@@ -87,17 +93,50 @@ impl PgCompatSession {
         Ok(transaction)
     }
 
+    fn is_read_only(&self) -> bool {
+        self.read_only.load(Ordering::Acquire)
+    }
+
+    async fn acquire(&self) -> EngineResult<PoolConnection<Postgres>> {
+        self.pool
+            .acquire()
+            .await
+            .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))
+    }
+
+    /// Never waits for the statement to cancel to give its connection back.
+    pub(super) async fn spare_connection(
+        &self,
+    ) -> EngineResult<Box<dyn DerefMut<Target = PgConnection> + Send>> {
+        if let Some(idle) = self.pool.try_acquire() {
+            return Ok(Box::new(idle));
+        }
+        let own = self.pool.connect_options().connect().await;
+        own.map(|conn| Box::new(Box::new(conn)) as Box<_>)
+            .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))
+    }
+
+    async fn statement_connection(
+        &self,
+        query_id: QueryId,
+    ) -> EngineResult<StatementConnection<'_, PoolConnection<Postgres>>> {
+        if let Some(pinned) = self.pinned.get(query_id).await? {
+            return Ok(StatementConnection::Pinned(pinned));
+        }
+        let transaction = self.lock_transaction().await?;
+        if transaction.is_some() {
+            return Ok(StatementConnection::Transaction(transaction));
+        }
+        drop(transaction);
+        Ok(StatementConnection::Pooled(self.acquire().await?))
+    }
+
     /// The connection of the open transaction, or one of the pool's.
     async fn connection(&self) -> EngineResult<SessionConnection<'_>> {
         let transaction = self.lock_transaction().await?;
         let pooled = match *transaction {
             Some(_) => None,
-            None => Some(
-                self.pool
-                    .acquire()
-                    .await
-                    .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?,
-            ),
+            None => Some(self.acquire().await?),
         };
         Ok(SessionConnection {
             transaction,
@@ -385,7 +424,7 @@ pub async fn truncate_all(
 }
 
 pub async fn apply_namespace_on_conn(
-    conn: &mut PoolConnection<Postgres>,
+    conn: &mut PgConnection,
     driver_id: &str,
     namespace: &Option<Namespace>,
     query: &str,
@@ -398,7 +437,7 @@ pub async fn apply_namespace_on_conn(
 
     if let Some(statement) = namespace_statement(driver_id, namespace.as_ref(), in_transaction) {
         sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
-            .execute(&mut **conn)
+            .execute(conn)
             .await
             .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
     }
@@ -449,10 +488,10 @@ async fn untrack_query(pg: &PgCompatSession, query_id: Option<QueryId>) {
     }
 }
 
-pub async fn fetch_backend_pid(conn: &mut PoolConnection<Postgres>) -> EngineResult<i32> {
+pub async fn fetch_backend_pid(conn: &mut PgConnection) -> EngineResult<i32> {
     // CockroachDB returns the same 32 bits as a `bigint`.
     sqlx::query_scalar("SELECT pg_backend_pid()::int4")
-        .fetch_one(&mut **conn)
+        .fetch_one(conn)
         .await
         .map_err(|e| EngineError::execution_error(pg_error_message(&e)))
 }
@@ -475,9 +514,11 @@ pub async fn connect(
     let timeout = config.pool_acquire_timeout_secs.unwrap_or(15) as u64;
 
     let pool = create_pg_pool(conn_str, max, min, timeout, true, false).await?;
+    // DuckDB has no read-only transactions; MotherDuck refuses writes itself.
+    let is_read_only = config.read_only && !config.driver.eq_ignore_ascii_case("motherduck");
 
     let session_id = SessionId::new();
-    let session = Arc::new(PgCompatSession::new(pool));
+    let session = Arc::new(PgCompatSession::new(pool, is_read_only));
 
     let mut map = sessions.write().await;
     map.insert(session_id, session);
@@ -499,12 +540,12 @@ pub async fn disconnect(sessions: &SessionMap, session: SessionId) -> EngineResu
         // expires, which is typically minutes (cf. audit B3-H2).
         let mut tx = session.transaction_conn.lock().await;
         if let Some(mut conn) = tx.take() {
-            if let Err(e) = sqlx::query("ROLLBACK").execute(&mut *conn).await {
-                tracing::warn!(?e, "ROLLBACK on disconnect failed");
-            }
+            roll_back(&mut conn).await;
         }
     }
 
+    session.pinned.cancel(None);
+    session.pinned.clear();
     session.pool.close().await;
     Ok(())
 }
@@ -536,46 +577,101 @@ pub async fn execute_in_namespace(
     let returns_rows =
         safety::returns_rows(driver_id, query).unwrap_or_else(|_| safety::is_select_prefix(query));
 
-    let mut tx_guard = pg.lock_transaction().await?;
-    let in_transaction = tx_guard.is_some();
-    let mut pooled;
-    let conn = match tx_guard.as_mut() {
-        Some(conn) => conn,
-        None => {
-            drop(tx_guard);
-            pooled = pg
-                .pool
-                .acquire()
-                .await
-                .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
-            &mut pooled
-        }
-    };
-
-    let backend_pid = fetch_backend_pid(conn).await?;
-    pg.active_queries.lock().await.insert(query_id, backend_pid);
-
+    let mut conn = pg.statement_connection(query_id).await?;
     let result = async {
-        apply_namespace_on_conn(conn, driver_id, &namespace, query, in_transaction).await?;
-        if returns_rows {
-            exec_rows_on_conn(conn, query, start).await
-        } else {
-            let result = sqlx::query(sqlx::AssertSqlSafe(query))
-                .execute(&mut **conn)
-                .await
-                .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
-            Ok(QueryResult::with_affected_rows(
-                result.rows_affected(),
-                start.elapsed().as_micros() as f64 / 1000.0,
-            ))
-        }
+        let mut conn =
+            guard_statement(&pg, driver_id, &mut conn, &namespace, query, query_id).await?;
+        let result = run_statement(&mut conn, query, returns_rows, start).await?;
+        finish_statement(conn).await?;
+        Ok(result)
     }
     .await;
-
-    // A failed query must go too: its backend soon serves another one, which a
-    // later cancellation would hit.
-    pg.active_queries.lock().await.remove(&query_id);
+    untrack_query(&pg, Some(query_id)).await;
     result
+}
+
+/// Registers the statement, so that it can be cancelled, and prepares its
+/// connection. The caller must call `untrack_query`, failure included: the
+/// backend soon serves another query, which a late cancellation would hit.
+async fn guard_statement<'a>(
+    pg: &PgCompatSession,
+    driver_id: &str,
+    conn: &'a mut StatementConnection<'_, PoolConnection<Postgres>>,
+    namespace: &Option<Namespace>,
+    query: &str,
+    query_id: QueryId,
+) -> EngineResult<GuardedConnection<'a, Postgres>> {
+    let backend_pid = fetch_backend_pid(conn).await?;
+    track_query(pg, Some(query_id), backend_pid).await;
+
+    let is_pooled = matches!(conn, StatementConnection::Pooled(_));
+    let is_pinned = matches!(conn, StatementConnection::Pinned(_));
+    let mut conn = if is_pooled && pg.is_read_only() {
+        let transaction = (&mut ***conn)
+            .begin_with("BEGIN READ ONLY")
+            .await
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+        GuardedConnection::ReadOnly(transaction)
+    } else {
+        GuardedConnection::Plain(&mut ***conn)
+    };
+    if is_pinned && pg.is_read_only() {
+        refuse_writes(&mut conn, driver_id, query).await?;
+    }
+    // A script has its namespace from the start, and may have changed it since.
+    if !is_pinned {
+        let in_transaction = !is_pooled || matches!(conn, GuardedConnection::ReadOnly(_));
+        apply_namespace_on_conn(&mut conn, driver_id, namespace, query, in_transaction).await?;
+    }
+    Ok(conn)
+}
+
+/// The statements of a script share their transactions, and what they set: each
+/// cannot have a read-only transaction of its own.
+async fn refuse_writes(conn: &mut PgConnection, driver_id: &str, query: &str) -> EngineResult<()> {
+    const IN_FAILED_TRANSACTION: &str = "25P02";
+    if matches!(
+        safety::transaction_control(driver_id, query),
+        Some(TransactionControl::Commit | TransactionControl::Rollback)
+    ) {
+        return Ok(());
+    }
+    match sqlx::query("SET default_transaction_read_only = on")
+        .execute(conn)
+        .await
+    {
+        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some(IN_FAILED_TRANSACTION) => {
+            Ok(())
+        }
+        result => result
+            .map(|_| ())
+            .map_err(|e| EngineError::execution_error(pg_error_message(&e))),
+    }
+}
+
+async fn finish_statement(conn: GuardedConnection<'_, Postgres>) -> EngineResult<()> {
+    conn.finish()
+        .await
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))
+}
+
+async fn run_statement(
+    conn: &mut PgConnection,
+    query: &str,
+    returns_rows: bool,
+    start: Instant,
+) -> EngineResult<QueryResult> {
+    if returns_rows {
+        return exec_rows_on_conn(conn, query, start).await;
+    }
+    let result = sqlx::query(sqlx::AssertSqlSafe(query))
+        .execute(conn)
+        .await
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
+    Ok(QueryResult::with_affected_rows(
+        result.rows_affected(),
+        start.elapsed().as_micros() as f64 / 1000.0,
+    ))
 }
 
 /// Execute a SELECT on the given connection
@@ -636,14 +732,6 @@ pub async fn execute_stream_in_namespace(
 ) -> EngineResult<()> {
     let pg = get_session(sessions, session).await?;
 
-    let mut conn = pg
-        .pool
-        .acquire()
-        .await
-        .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
-
-    apply_namespace_on_conn(&mut conn, driver_id, &namespace, query, false).await?;
-
     let returns_rows =
         safety::returns_rows(driver_id, query).unwrap_or_else(|_| safety::is_select_prefix(query));
 
@@ -656,12 +744,26 @@ pub async fn execute_stream_in_namespace(
         return Ok(());
     }
 
-    let backend_pid = fetch_backend_pid(&mut conn).await?;
-    {
-        let mut active = pg.active_queries.lock().await;
-        active.insert(query_id, backend_pid);
+    let mut conn = pg.statement_connection(query_id).await?;
+    let result = async {
+        let mut conn =
+            guard_statement(&pg, driver_id, &mut conn, &namespace, query, query_id).await?;
+        let row_count = stream_rows(&mut conn, query, &sender).await?;
+        finish_statement(conn).await?;
+        Ok::<_, EngineError>(row_count)
     }
+    .await;
+    untrack_query(&pg, Some(query_id)).await;
 
+    let _ = sender.send(StreamEvent::Done(result?)).await;
+    Ok(())
+}
+
+async fn stream_rows(
+    conn: &mut PgConnection,
+    query: &str,
+    sender: &StreamSender,
+) -> EngineResult<u64> {
     // While the rows stream, the connection is busy, and it may be the only one.
     // A query that cannot be prepared reports it below, when it runs.
     let ctx = match (&mut *conn)
@@ -675,7 +777,7 @@ pub async fn execute_stream_in_namespace(
     let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(&mut *conn);
     let mut columns_sent = false;
     let mut row_count = 0;
-    let mut stream_error: Option<String> = None;
+    let mut stream_error = None;
     let mut types: Vec<PgTypeInfo> = Vec::new();
     let mut batch = Vec::with_capacity(500);
 
@@ -725,37 +827,30 @@ pub async fn execute_stream_in_namespace(
         let _ = sender.send(StreamEvent::RowBatch(batch)).await;
     }
 
-    {
-        let mut active = pg.active_queries.lock().await;
-        active.remove(&query_id);
+    match stream_error {
+        Some(error) => Err(EngineError::execution_error(error)),
+        None => Ok(row_count),
     }
-
-    if stream_error.is_none() {
-        let _ = sender.send(StreamEvent::Done(row_count)).await;
-    }
-
-    if let Some(err) = stream_error {
-        return Err(EngineError::execution_error(err));
-    }
-
-    Ok(())
 }
 
 // Cancel
 
+/// Empty for a script that is between two statements, which then stops there.
 pub(super) async fn active_backend_pids(
     pg: &PgCompatSession,
     query_id: Option<QueryId>,
 ) -> EngineResult<Vec<i32>> {
+    let is_script = pg.pinned.cancel(query_id);
     let active = pg.active_queries.lock().await;
     let backend_pids: Vec<i32> = match query_id {
         Some(query_id) => match active.get(&query_id) {
             Some(pid) => vec![*pid],
+            None if is_script => Vec::new(),
             None => return Err(EngineError::execution_error("Query not found")),
         },
         None => active.values().copied().collect(),
     };
-    if backend_pids.is_empty() {
+    if backend_pids.is_empty() && !is_script {
         return Err(EngineError::execution_error("No active queries to cancel"));
     }
     Ok(backend_pids)
@@ -768,12 +863,11 @@ pub async fn cancel(
 ) -> EngineResult<()> {
     let pg = get_session(sessions, session).await?;
     let backend_pids = active_backend_pids(&pg, query_id).await?;
+    if backend_pids.is_empty() {
+        return Ok(());
+    }
 
-    let mut conn = pg
-        .pool
-        .acquire()
-        .await
-        .map_err(|e| EngineError::connection_failed(pg_error_message(&e)))?;
+    let mut conn = pg.spare_connection().await?;
 
     // `pg_cancel_backend` returns `false` when the PID is unknown or already
     // gone. The original code threw the return value away, so the frontend
@@ -786,7 +880,7 @@ pub async fn cancel(
     for pid in &backend_pids {
         let cancelled: bool = sqlx::query_scalar("SELECT pg_cancel_backend($1)")
             .bind(*pid)
-            .fetch_one(&mut *conn)
+            .fetch_one(&mut **conn)
             .await
             .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         if !cancelled {
@@ -796,7 +890,7 @@ pub async fn cancel(
             );
             let terminated: bool = sqlx::query_scalar("SELECT pg_terminate_backend($1)")
                 .bind(*pid)
-                .fetch_one(&mut *conn)
+                .fetch_one(&mut **conn)
                 .await
                 .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
             if !terminated {
@@ -823,6 +917,14 @@ pub fn cancel_support() -> CancelSupport {
 // Transactions
 
 pub async fn begin_transaction(sessions: &SessionMap, session: SessionId) -> EngineResult<()> {
+    begin_transaction_with(sessions, session, "BEGIN").await
+}
+
+pub async fn begin_transaction_with(
+    sessions: &SessionMap,
+    session: SessionId,
+    statement: &str,
+) -> EngineResult<()> {
     let pg = get_session(sessions, session).await?;
     let mut tx = pg.lock_transaction().await?;
 
@@ -839,18 +941,89 @@ pub async fn begin_transaction(sessions: &SessionMap, session: SessionId) -> Eng
         ))
     })?;
 
-    sqlx::query("BEGIN")
-        .execute(&mut *conn)
-        .await
-        .map_err(|e| {
-            EngineError::execution_error(format!(
-                "Failed to begin transaction: {}",
-                pg_error_message(&e)
-            ))
-        })?;
+    let begun = async {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&mut *conn)
+            .await?;
+        if pg.is_read_only() {
+            sqlx::query("SET TRANSACTION READ ONLY")
+                .execute(&mut *conn)
+                .await?;
+        }
+        Ok::<_, sqlx::Error>(())
+    }
+    .await;
+    if let Err(error) = begun {
+        conn.close_on_drop();
+        return Err(EngineError::execution_error(format!(
+            "Failed to begin transaction: {}",
+            pg_error_message(&error)
+        )));
+    }
 
     *tx = Some(conn);
     Ok(())
+}
+
+pub async fn pin_connection(
+    sessions: &SessionMap,
+    driver_id: &str,
+    session: SessionId,
+    namespace: Option<&Namespace>,
+    query_id: QueryId,
+) -> EngineResult<bool> {
+    let pg = get_session(sessions, session).await?;
+    if pg.lock_transaction().await?.is_some() {
+        return Ok(false);
+    }
+    let mut conn = pg.acquire().await?;
+    // What the script leaves behind must not reach the other queries.
+    conn.close_on_drop();
+    apply_namespace_on_conn(&mut conn, driver_id, &namespace.cloned(), "", false).await?;
+    pg.pinned.insert(query_id, conn);
+    Ok(true)
+}
+
+pub async fn release_connection(
+    sessions: &SessionMap,
+    session: SessionId,
+    query_id: QueryId,
+) -> EngineResult<bool> {
+    let pg = get_session_unchecked(sessions, session).await?;
+    if let Some(mut conn) = pg.pinned.remove(query_id).await {
+        roll_back(&mut conn).await;
+    }
+    Ok(false)
+}
+
+pub async fn has_open_transaction(sessions: &SessionMap, session: SessionId) -> Option<bool> {
+    let pg = get_session_unchecked(sessions, session).await.ok()?;
+    // A lost transaction still has to be finished.
+    Some(pg.transaction_failed.load(Ordering::Acquire) || is_open(&pg.transaction_conn).await)
+}
+
+pub async fn set_read_only(sessions: &SessionMap, session: SessionId, read_only: bool) {
+    if let Ok(pg) = get_session_unchecked(sessions, session).await {
+        pg.read_only.store(read_only, Ordering::Release);
+    }
+}
+
+/// Closes the connection when it does not answer, which also ends its
+/// transaction. The first attempt may only collect the error of a statement
+/// that was cancelled.
+async fn roll_back(conn: &mut PoolConnection<Postgres>) {
+    for _ in 0..2 {
+        let rolled_back = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sqlx::query("ROLLBACK").execute(&mut **conn),
+        )
+        .await;
+        if matches!(rolled_back, Ok(Ok(_))) {
+            return;
+        }
+    }
+    tracing::warn!("ROLLBACK got no answer; closing the connection");
+    conn.close_on_drop();
 }
 
 pub async fn commit(sessions: &SessionMap, session: SessionId) -> EngineResult<()> {
@@ -870,16 +1043,7 @@ pub async fn commit(sessions: &SessionMap, session: SessionId) -> EngineResult<(
     // PostgreSQL accepts COMMIT in an aborted transaction but executes ROLLBACK.
     // SQLx exposes no command tag here, so probe before claiming a commit.
     if let Err(error) = sqlx::query("SELECT 1").execute(&mut *conn).await {
-        if !matches!(
-            tokio::time::timeout(
-                std::time::Duration::from_secs(2),
-                sqlx::query("ROLLBACK").execute(&mut *conn)
-            )
-            .await,
-            Ok(Ok(_))
-        ) {
-            conn.close_on_drop();
-        }
+        roll_back(&mut conn).await;
         return Err(EngineError::transaction_error(format!(
             "Transaction cannot be committed: {error}"
         )));
@@ -909,16 +1073,7 @@ pub async fn rollback(sessions: &SessionMap, session: SessionId) -> EngineResult
         .take()
         .ok_or_else(|| EngineError::transaction_error("No active transaction to rollback"))?;
 
-    sqlx::query("ROLLBACK")
-        .execute(&mut *conn)
-        .await
-        .map_err(|e| {
-            EngineError::execution_error(format!(
-                "Failed to rollback transaction: {}",
-                pg_error_message(&e)
-            ))
-        })?;
-
+    roll_back(&mut conn).await;
     Ok(())
 }
 
@@ -1342,7 +1497,15 @@ pub async fn query_table(
     table: &str,
     options: TableQueryOptions,
 ) -> EngineResult<PaginatedQueryResult> {
-    query_table_with_dialect(sessions, session, namespace, table, options, false).await
+    query_table_with_nulls(
+        sessions,
+        session,
+        namespace,
+        table,
+        options,
+        NullOrder::Largest,
+    )
+    .await
 }
 
 /// PostgreSQL-wire table browsing using DuckDB SQL semantics. MotherDuck's
@@ -1355,7 +1518,28 @@ pub async fn query_table_duckdb(
     table: &str,
     options: TableQueryOptions,
 ) -> EngineResult<PaginatedQueryResult> {
-    query_table_with_dialect(sessions, session, namespace, table, options, true).await
+    query_table_with_dialect(
+        sessions,
+        session,
+        namespace,
+        table,
+        options,
+        true,
+        NullOrder::Last,
+    )
+    .await
+}
+
+/// CockroachDB does not sort NULL where PostgreSQL does.
+pub async fn query_table_with_nulls(
+    sessions: &SessionMap,
+    session: SessionId,
+    namespace: &Namespace,
+    table: &str,
+    options: TableQueryOptions,
+    nulls: NullOrder,
+) -> EngineResult<PaginatedQueryResult> {
+    query_table_with_dialect(sessions, session, namespace, table, options, false, nulls).await
 }
 
 async fn query_table_with_dialect(
@@ -1365,6 +1549,7 @@ async fn query_table_with_dialect(
     table: &str,
     options: TableQueryOptions,
     duckdb_dialect: bool,
+    nulls: NullOrder,
 ) -> EngineResult<PaginatedQueryResult> {
     let pg = get_session(sessions, session).await?;
     let start = Instant::now();
@@ -1388,16 +1573,12 @@ async fn query_table_with_dialect(
     // the schema already — so the driver reads no catalog, not even on the
     // first page. Without a unique key there is no total order and `OFFSET`
     // stays the honest answer.
-    let keyset = options
-        .keyset_applies()
-        .then(|| {
-            KeysetPlan::new(
-                options.sort_column.as_deref(),
-                matches!(options.sort_direction, Some(SortDirection::Desc)),
-                options.effective_keyset_columns(),
-            )
-        })
-        .flatten();
+    let keyset = KeysetPlan::new(
+        options.sort_column.as_deref(),
+        matches!(options.sort_direction, Some(SortDirection::Desc)),
+        options.effective_keyset_columns(),
+    )
+    .map(|plan| plan.with_nulls(nulls));
     let cursor = match (keyset.as_ref(), options.cursor.as_deref()) {
         (Some(plan), Some(encoded)) => Some(plan.decode(encoded)?),
         _ => None,
@@ -1603,13 +1784,11 @@ async fn query_table_with_dialect(
     let filter_count = params.len();
     let mut cursor_sql = String::new();
     if let (Some(plan), Some(cursor)) = (keyset.as_ref(), cursor.as_ref()) {
-        let boundary: Vec<String> = cursor
-            .keys
-            .iter()
-            .zip(&cursor.values)
-            .map(|(key, value)| params.push(&key.column, value))
-            .collect();
-        cursor_sql = plan.predicate(|col| quote_ident(col), |index| boundary[index].clone());
+        cursor_sql = plan.predicate(
+            &cursor.values,
+            |col| quote_ident(col),
+            |index| params.push(&cursor.keys[index].column, &cursor.values[index]),
+        );
     }
 
     let order_sql = if let Some(sort_col) = &options.sort_column {
@@ -1679,11 +1858,12 @@ async fn query_table_with_dialect(
             (false, false) => format!("{} AND {}", where_sql, cursor_sql),
         };
         format!(
-            "SELECT * FROM {} {} ORDER BY {} LIMIT {}",
+            "SELECT * FROM {} {} ORDER BY {} LIMIT {} OFFSET {}",
             table_ref,
             data_where,
             plan.order_by(|col| quote_ident(col)),
-            fetch_size
+            fetch_size,
+            options.rows_to_skip()
         )
     } else {
         format!(
@@ -1777,7 +1957,7 @@ async fn query_table_with_dialect(
     let mut paginated =
         PaginatedQueryResult::from_optional_total(result, total_rows, page, page_size);
 
-    if let Some(plan) = keyset.as_ref() {
+    if let Some(plan) = keyset.as_ref().filter(|_| options.keyset_applies()) {
         // Minted from the last row actually returned, so the over-fetched row
         // that `from_optional_total` trimmed never becomes a boundary — it
         // would skip one row per page.

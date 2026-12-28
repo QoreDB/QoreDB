@@ -20,17 +20,19 @@
 //! following the same conceptual pattern as PostgreSQL's `PgPool`.
 
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use bb8::Pool;
+use bb8::{Pool, PooledConnection};
 use bb8_tiberius::ConnectionManager;
 use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel};
 use tokio::net::TcpStream;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard, RwLock};
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
+use crate::pinned::{PinnedConnections, is_open};
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamEvent, StreamSender};
@@ -55,12 +57,109 @@ pub struct SqlServerSession {
     pool: MssqlPool,
     /// Dedicated connection for transactions (same pattern as PostgreSQL).
     transaction_conn: Mutex<Option<MssqlClient>>,
+    pinned: PinnedConnections<MssqlClient>,
     /// Active query tracking: query_id → SPID for cancellation via KILL.
     active_queries: Mutex<HashMap<QueryId, u16>>,
     /// Current database name (from connection config).
     database: String,
     /// Connection config kept for creating raw connections (e.g. transactions).
     config: ConnectionConfig,
+}
+
+impl SqlServerSession {
+    async fn statement_connection(
+        &self,
+        query_id: QueryId,
+    ) -> EngineResult<StatementConnection<'_>> {
+        if let Some(pinned) = self.pinned.get(query_id).await? {
+            return Ok(StatementConnection::Pinned(pinned));
+        }
+        let transaction = self.transaction_conn.lock().await;
+        if transaction.is_some() {
+            return Ok(StatementConnection::Transaction(transaction));
+        }
+        drop(transaction);
+        let conn = self.pool.get().await.map_err(|e| {
+            EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
+        })?;
+        Ok(StatementConnection::Pooled(conn))
+    }
+}
+
+/// The connection a statement runs on.
+enum StatementConnection<'a> {
+    /// The one of the session's transaction, held for as long as it runs.
+    Transaction(MutexGuard<'a, Option<MssqlClient>>),
+    Pinned(OwnedMutexGuard<MssqlClient>),
+    Pooled(PooledConnection<'a, ConnectionManager>),
+}
+
+impl Deref for StatementConnection<'_> {
+    type Target = MssqlClient;
+
+    fn deref(&self) -> &MssqlClient {
+        match self {
+            Self::Transaction(conn) => conn
+                .as_ref()
+                .expect("only built when a transaction is open"),
+            Self::Pinned(conn) => conn,
+            Self::Pooled(conn) => conn,
+        }
+    }
+}
+
+impl DerefMut for StatementConnection<'_> {
+    fn deref_mut(&mut self) -> &mut MssqlClient {
+        match self {
+            Self::Transaction(conn) => conn
+                .as_mut()
+                .expect("only built when a transaction is open"),
+            Self::Pinned(conn) => conn,
+            Self::Pooled(conn) => conn,
+        }
+    }
+}
+
+impl StatementConnection<'_> {
+    /// To call after the statement, failed or not. A deadlock, a trigger or the
+    /// text of a batch can end the transaction of the session, and a batch can
+    /// leave its own open on a connection that others will use.
+    async fn settle<T>(mut self, query: &str, result: EngineResult<T>) -> EngineResult<T> {
+        let may_leave_one = || {
+            let query = query.to_ascii_lowercase();
+            query.contains("tran") || query.contains("exec")
+        };
+        match &mut self {
+            Self::Transaction(conn) => {
+                if let Some(client) = conn.as_mut() {
+                    // Without an answer, the transaction stays to be finished.
+                    if transaction_count(client).await == Some(0) {
+                        **conn = None;
+                    }
+                }
+            }
+            Self::Pooled(conn) if may_leave_one() => {
+                if transaction_count(conn).await.is_some_and(|open| open > 0) {
+                    let rolled_back = conn.simple_query("ROLLBACK").await;
+                    if let Ok(stream) = rolled_back {
+                        let _ = stream.into_results().await;
+                    }
+                    result?;
+                    return Err(EngineError::transaction_error(
+                        "The batch ends without COMMIT: its transaction was rolled back",
+                    ));
+                }
+            }
+            Self::Pooled(_) | Self::Pinned(_) => {}
+        }
+        result
+    }
+}
+
+async fn transaction_count(conn: &mut MssqlClient) -> Option<i32> {
+    let stream = conn.simple_query("SELECT @@TRANCOUNT").await.ok()?;
+    let rows = stream.into_first_result().await.ok()?;
+    rows.first()?.get(0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -388,6 +487,7 @@ impl DataEngine for SqlServerDriver {
         let session = Arc::new(SqlServerSession {
             pool,
             transaction_conn: Mutex::new(None),
+            pinned: PinnedConnections::default(),
             active_queries: Mutex::new(HashMap::new()),
             database,
             config,
@@ -1112,37 +1212,18 @@ impl DataEngine for SqlServerDriver {
         let returns_rows = safety::returns_rows(self.driver_id(), query)
             .unwrap_or_else(|_| safety::is_select_prefix(query));
 
-        let mut tx_guard = mssql_session.transaction_conn.lock().await;
-
+        let mut conn = mssql_session.statement_connection(query_id).await?;
         let start = Instant::now();
-
-        if let Some(ref mut tx_conn) = *tx_guard {
-            // Record SPID so `cancel(query_id)` can KILL this session; otherwise cancel silently no-ops (audit B3-C3).
-            let spid = fetch_spid(tx_conn).await?;
-            register_active_query(&mssql_session, query_id, spid).await;
-            let result = if returns_rows {
-                execute_select(tx_conn, query, start).await
-            } else {
-                execute_dml(tx_conn, query, start).await
-            };
-            unregister_active_query(&mssql_session, query_id).await;
-            result
+        // Record SPID so `cancel(query_id)` can KILL this session; otherwise cancel silently no-ops (audit B3-C3).
+        let spid = fetch_spid(&mut conn).await?;
+        register_active_query(&mssql_session, query_id, spid).await;
+        let result = if returns_rows {
+            execute_select(&mut conn, query, start).await
         } else {
-            drop(tx_guard);
-            let mut conn = mssql_session.pool.get().await.map_err(|e| {
-                EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
-            })?;
-
-            let spid = fetch_spid(&mut conn).await?;
-            register_active_query(&mssql_session, query_id, spid).await;
-            let result = if returns_rows {
-                execute_select(&mut conn, query, start).await
-            } else {
-                execute_dml(&mut conn, query, start).await
-            };
-            unregister_active_query(&mssql_session, query_id).await;
-            result
-        }
+            execute_dml(&mut conn, query, start).await
+        };
+        unregister_active_query(&mssql_session, query_id).await;
+        conn.settle(query, result).await
     }
 
     async fn execute_stream(
@@ -1179,25 +1260,12 @@ impl DataEngine for SqlServerDriver {
             return Ok(());
         }
 
-        let mut tx_guard = mssql_session.transaction_conn.lock().await;
-
-        if let Some(ref mut tx_conn) = *tx_guard {
-            let spid = fetch_spid(tx_conn).await?;
-            register_active_query(&mssql_session, query_id, spid).await;
-            let result = stream_select_results(tx_conn, query, &sender).await;
-            unregister_active_query(&mssql_session, query_id).await;
-            result
-        } else {
-            drop(tx_guard);
-            let mut conn = mssql_session.pool.get().await.map_err(|e| {
-                EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
-            })?;
-            let spid = fetch_spid(&mut conn).await?;
-            register_active_query(&mssql_session, query_id, spid).await;
-            let result = stream_select_results(&mut conn, query, &sender).await;
-            unregister_active_query(&mssql_session, query_id).await;
-            result
-        }
+        let mut conn = mssql_session.statement_connection(query_id).await?;
+        let spid = fetch_spid(&mut conn).await?;
+        register_active_query(&mssql_session, query_id, spid).await;
+        let result = stream_select_results(&mut conn, query, &sender).await;
+        unregister_active_query(&mssql_session, query_id).await;
+        conn.settle(query, result).await
     }
 
     async fn query_table(
@@ -1399,16 +1467,11 @@ impl DataEngine for SqlServerDriver {
 
         // This driver inlines literals rather than binding, so the keyset
         // boundary is rendered through the same escaping as every filter value.
-        let keyset = options
-            .keyset_applies()
-            .then(|| {
-                KeysetPlan::new(
-                    options.sort_column.as_deref(),
-                    matches!(options.sort_direction, Some(SortDirection::Desc)),
-                    options.effective_keyset_columns(),
-                )
-            })
-            .flatten();
+        let keyset = KeysetPlan::new(
+            options.sort_column.as_deref(),
+            matches!(options.sort_direction, Some(SortDirection::Desc)),
+            options.effective_keyset_columns(),
+        );
         let cursor_values = match (keyset.as_ref(), options.cursor.as_deref()) {
             (Some(plan), Some(encoded)) => plan.decode(encoded)?.values,
             _ => Vec::new(),
@@ -1419,6 +1482,7 @@ impl DataEngine for SqlServerDriver {
                 String::new()
             } else {
                 plan.predicate(
+                    &cursor_values,
                     |col| Self::quote_ident(col),
                     |index| format_filter_value(&cursor_values[index]),
                 )
@@ -1428,13 +1492,16 @@ impl DataEngine for SqlServerDriver {
                 (true, false) => format!(" WHERE {}", cursor_sql),
                 (false, false) => format!("{} AND {}", where_sql, cursor_sql),
             };
-            format!(
-                "SELECT TOP {} * FROM {} {} ORDER BY {}",
-                fetch_size,
-                table_ref,
-                data_where,
-                plan.order_by(|col| Self::quote_ident(col))
-            )
+            let order = plan.order_by(|col| Self::quote_ident(col));
+            match options.rows_to_skip() {
+                0 => format!(
+                    "SELECT TOP {fetch_size} * FROM {table_ref} {data_where} ORDER BY {order}"
+                ),
+                skipped => format!(
+                    "SELECT * FROM {table_ref} {data_where} ORDER BY {order} \
+                     OFFSET {skipped} ROWS FETCH NEXT {fetch_size} ROWS ONLY"
+                ),
+            }
         } else {
             format!(
                 "SELECT * FROM {}{}{} OFFSET {} ROWS FETCH NEXT {} ROWS ONLY",
@@ -1470,11 +1537,22 @@ impl DataEngine for SqlServerDriver {
         let mut paginated =
             PaginatedQueryResult::from_optional_total(result, total_rows, page, page_size);
 
-        if let Some(plan) = keyset.as_ref() {
+        if let Some(plan) = keyset.as_ref().filter(|_| options.keyset_applies()) {
             let next_cursor = paginated
                 .has_more
                 .then(|| {
                     let last = paginated.result.rows.last()?;
+                    // Shown rounded, or in a format that `datetime` does not read.
+                    let is_shown_otherwise = |(data_type, value): (&str, &Value)| match data_type {
+                        "Datetime" | "Datetimen" | "Datetime4" => true,
+                        _ => matches!(value, Value::Float(_)) && !data_type.starts_with("Float"),
+                    };
+                    if plan
+                        .boundary_types(&paginated.result)
+                        .any(is_shown_otherwise)
+                    {
+                        return None;
+                    }
                     let columns: Vec<String> = paginated
                         .result
                         .columns
@@ -1557,6 +1635,15 @@ impl DataEngine for SqlServerDriver {
     }
 
     async fn begin_transaction(&self, session: SessionId) -> EngineResult<()> {
+        self.begin_transaction_with(session, "BEGIN TRANSACTION")
+            .await
+    }
+
+    async fn begin_transaction_with(
+        &self,
+        session: SessionId,
+        statement: &str,
+    ) -> EngineResult<()> {
         let mssql_session = self.get_session(session).await?;
         let mut tx = mssql_session.transaction_conn.lock().await;
 
@@ -1576,7 +1663,7 @@ impl DataEngine for SqlServerDriver {
                 ))
             })?;
 
-        conn.simple_query("BEGIN TRANSACTION")
+        conn.simple_query(statement)
             .await
             .map_err(|e| EngineError::execution_error(format!("Failed to begin transaction: {e}")))?
             .into_results()
@@ -1588,6 +1675,54 @@ impl DataEngine for SqlServerDriver {
         *tx = Some(conn);
 
         Ok(())
+    }
+
+    async fn pin_connection(
+        &self,
+        session: SessionId,
+        _namespace: Option<&Namespace>,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let mssql_session = self.get_session(session).await?;
+        if mssql_session.transaction_conn.lock().await.is_some() {
+            return Ok(false);
+        }
+        let conn = Self::connect_raw(&mssql_session.config)
+            .await
+            .map_err(|e| {
+                EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
+            })?;
+        mssql_session.pinned.insert(query_id, conn);
+        Ok(true)
+    }
+
+    async fn release_connection(
+        &self,
+        session: SessionId,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let mssql_session = self.get_session(session).await?;
+        let Some(mut conn) = mssql_session.pinned.remove(query_id).await else {
+            return Ok(false);
+        };
+        let rolled_back = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let rows = conn
+                .simple_query("SELECT @@TRANCOUNT; IF @@TRANCOUNT > 0 ROLLBACK")
+                .await
+                .ok()?
+                .into_first_result()
+                .await
+                .ok()?;
+            rows.first().and_then(|row| row.get::<i32, _>(0))
+        })
+        .await;
+        // Closing the connection, which happens here, ends its transaction too.
+        Ok(matches!(rolled_back, Ok(Some(count)) if count > 0))
+    }
+
+    async fn has_open_transaction(&self, session: SessionId) -> Option<bool> {
+        let mssql_session = self.get_session(session).await.ok()?;
+        Some(is_open(&mssql_session.transaction_conn).await)
     }
 
     async fn commit(&self, session: SessionId) -> EngineResult<()> {
@@ -1616,13 +1751,15 @@ impl DataEngine for SqlServerDriver {
             .take()
             .ok_or_else(|| EngineError::transaction_error("No active transaction to rollback"))?;
 
-        conn.simple_query("ROLLBACK")
-            .await
-            .map_err(|e| EngineError::execution_error(format!("Failed to rollback: {e}")))?
-            .into_results()
-            .await
-            .map_err(|e| EngineError::execution_error(format!("Failed to rollback: {e}")))?;
-
+        let result = match conn.simple_query("ROLLBACK").await {
+            Ok(stream) => stream.into_results().await.map(drop),
+            Err(error) => Err(error),
+        };
+        // `cancel` kills the connection. The server rolls back when it closes,
+        // which happens here.
+        if let Err(error) = result {
+            tracing::debug!(%error, "The transaction connection was already lost");
+        }
         Ok(())
     }
 
@@ -1753,11 +1890,14 @@ impl DataEngine for SqlServerDriver {
     async fn cancel(&self, session: SessionId, query_id: Option<QueryId>) -> EngineResult<()> {
         let mssql_session = self.get_session(session).await?;
 
+        let is_script = mssql_session.pinned.cancel(query_id);
         let spids: Vec<u16> = {
             let active = mssql_session.active_queries.lock().await;
             if let Some(qid) = query_id {
                 match active.get(&qid) {
                     Some(spid) => vec![*spid],
+                    // Between two statements: the next one will not start.
+                    None if is_script => return Ok(()),
                     None => {
                         return Err(EngineError::execution_error(
                             "Query not found or already completed".to_string(),
@@ -1769,21 +1909,25 @@ impl DataEngine for SqlServerDriver {
             }
         };
 
+        if spids.is_empty() && is_script {
+            return Ok(());
+        }
         if spids.is_empty() {
             return Err(EngineError::execution_error(
                 "No active queries to cancel".to_string(),
             ));
         }
 
-        let mut conn = mssql_session.pool.get().await.map_err(|e| {
-            EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
-        })?;
+        // Never waits for the statement to cancel to give its connection back.
+        let mut conn = Self::connect_raw(&mssql_session.config).await?;
 
         for spid in spids {
-            let _ = conn
+            let killed = conn
                 .simple_query(&format!("KILL {}", spid))
                 .await
                 .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            // It may have ended in the meantime.
+            let _ = killed.into_results().await;
         }
 
         Ok(())

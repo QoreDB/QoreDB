@@ -325,10 +325,12 @@ async fn execute_query(state: &AppState, args: &Value) -> Json<Value> {
     Json(json!({
         "success": outcome.success,
         "result": outcome.result,
+        "extra_results": outcome.extra_results,
         "error": outcome.error,
         "query_id": args.get("queryId").and_then(Value::as_str),
         "truncated": outcome.truncated,
         "truncated_total": outcome.truncated_total,
+        "transaction_active": outcome.transaction_active,
     }))
 }
 

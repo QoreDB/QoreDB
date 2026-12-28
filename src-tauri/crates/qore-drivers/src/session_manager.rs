@@ -54,6 +54,51 @@ fn enforce_supported_topology(config: &ConnectionConfig) -> EngineResult<()> {
     Ok(())
 }
 
+/// The proxy or SSH forwarding of a connection, open for as long as it is held.
+pub struct NetworkPath {
+    tunnel: Option<SshTunnel>,
+    proxy_tunnel: Option<ProxyTunnel>,
+}
+
+/// Opens the forwarding `config` asks for. The returned configuration targets
+/// its local end, or `config` itself when the connection is direct.
+pub async fn open_network_path(
+    config: &ConnectionConfig,
+) -> EngineResult<(ConnectionConfig, NetworkPath)> {
+    enforce_ssh_host_key_policy(config)?;
+    enforce_supported_topology(config)?;
+
+    let mut effective_config = config.clone();
+
+    let proxy_tunnel = match config.proxy {
+        Some(ref proxy_config) => {
+            let proxy_tunnel = ProxyTunnel::open(proxy_config, &config.host, config.port).await?;
+            effective_config.host = "127.0.0.1".to_string();
+            effective_config.port = proxy_tunnel.local_port();
+            Some(proxy_tunnel)
+        }
+        None => None,
+    };
+
+    let tunnel = match config.ssh_tunnel {
+        Some(ref ssh_config) => {
+            let tunnel = SshTunnel::open(ssh_config, &config.host, config.port).await?;
+            effective_config.host = "127.0.0.1".to_string();
+            effective_config.port = tunnel.local_port();
+            Some(tunnel)
+        }
+        None => None,
+    };
+
+    Ok((
+        effective_config,
+        NetworkPath {
+            tunnel,
+            proxy_tunnel,
+        },
+    ))
+}
+
 /// Disconnects a session the driver opened when the connect future is cancelled
 /// before registration: nothing else can reach it afterwards.
 struct ConnectCleanup {
@@ -251,9 +296,6 @@ impl SessionManager {
         )
     )]
     pub async fn connect(&self, config: ConnectionConfig) -> EngineResult<SessionId> {
-        enforce_ssh_host_key_policy(&config)?;
-        enforce_supported_topology(&config)?;
-
         let driver = self
             .registry
             .get(&config.driver)
@@ -261,28 +303,13 @@ impl SessionManager {
 
         let connect_future = async {
             let _gate = self.files.enter(&config).await;
-            let mut effective_config = config.clone();
-
-            let proxy_tunnel = match config.proxy {
-                Some(ref proxy_config) => {
-                    let proxy_tunnel =
-                        ProxyTunnel::open(proxy_config, &config.host, config.port).await?;
-                    effective_config.host = "127.0.0.1".to_string();
-                    effective_config.port = proxy_tunnel.local_port();
-                    Some(proxy_tunnel)
-                }
-                None => None,
-            };
-
-            let tunnel = match config.ssh_tunnel {
-                Some(ref ssh_config) => {
-                    let tunnel = SshTunnel::open(ssh_config, &config.host, config.port).await?;
-                    effective_config.host = "127.0.0.1".to_string();
-                    effective_config.port = tunnel.local_port();
-                    Some(tunnel)
-                }
-                None => None,
-            };
+            let (
+                effective_config,
+                NetworkPath {
+                    tunnel,
+                    proxy_tunnel,
+                },
+            ) = open_network_path(&config).await?;
 
             let mut cleanup = ConnectCleanup {
                 driver: Arc::clone(&driver),
@@ -602,13 +629,21 @@ impl SessionManager {
         environment: &str,
         read_only: bool,
     ) {
+        let mut changed = Vec::new();
         let mut sessions = self.sessions.write().await;
-        for session in sessions.values_mut() {
+        for (id, session) in sessions.iter_mut() {
             if session.saved_connection_id.as_deref() == Some(connection_id)
                 && session.workspace_id.as_deref() == Some(workspace_id)
             {
                 session.config.environment = environment.to_owned();
                 session.config.read_only = read_only;
+                changed.push((*id, session.config.driver.clone()));
+            }
+        }
+        drop(sessions);
+        for (id, driver_id) in changed {
+            if let Some(driver) = self.registry.get(&driver_id) {
+                driver.set_read_only(id, read_only).await;
             }
         }
     }

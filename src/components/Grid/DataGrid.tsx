@@ -282,6 +282,8 @@ export function DataGrid({
   const isServerSideMode = isInfiniteScrollMode;
   const resolvedFooterMode =
     footerMode === 'auto' ? (isInfiniteScrollMode ? 'infinite' : 'pagination') : footerMode;
+  // Pages without a pager would hide every row past the first one.
+  const isPaginated = resolvedFooterMode === 'pagination';
   const noopServerSearchChange = useCallback((_term: string) => {}, []);
   const globalFilter = isServerSideMode ? (serverSearchTerm ?? '') : internalGlobalFilter;
   const setGlobalFilter = isServerSideMode
@@ -747,7 +749,7 @@ export function DataGrid({
     state: {
       sorting,
       rowSelection,
-      ...(isInfiniteScrollMode ? {} : { pagination }),
+      ...(isPaginated ? { pagination } : {}),
       globalFilter: deferredGlobalFilter,
       columnVisibility,
       columnPinning,
@@ -755,21 +757,21 @@ export function DataGrid({
     },
     onSortingChange: handleSortingChange,
     onRowSelectionChange: setRowSelection,
-    ...(isInfiniteScrollMode ? {} : { onPaginationChange: setPagination }),
+    ...(isPaginated ? { onPaginationChange: setPagination } : {}),
     onGlobalFilterChange: setGlobalFilter,
     onColumnVisibilityChange: setColumnVisibility,
     onColumnPinningChange: setColumnPinning,
     onColumnFiltersChange: handleColumnFiltersChange,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
-    ...(isInfiniteScrollMode ? {} : { getPaginationRowModel: getPaginationRowModel() }),
+    ...(isPaginated ? { getPaginationRowModel: getPaginationRowModel() } : {}),
     getFilteredRowModel: getFilteredRowModel(),
     ...(getRowId ? { getRowId } : {}),
     enableRowSelection: true,
     globalFilterFn: 'includesString',
     enableColumnResizing: true,
     columnResizeMode: 'onChange',
-    manualPagination: isInfiniteScrollMode,
+    manualPagination: !isPaginated,
     manualSorting: isServerSideSorting,
     manualFiltering: isServerSideMode,
   });

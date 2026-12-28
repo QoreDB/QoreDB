@@ -14,7 +14,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{EngineError, EngineResult};
-use crate::types::Value;
+use crate::types::{QueryResult, Value};
 
 /// Encoded cursors above this length are refused before any parsing.
 const MAX_ENCODED_LEN: usize = 4096;
@@ -97,6 +97,29 @@ impl Cursor {
 #[derive(Debug, Clone)]
 pub struct KeysetPlan {
     keys: Vec<CursorKey>,
+    sorts_outside_key: bool,
+    nulls: NullOrder,
+}
+
+/// Where an engine sorts NULL by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NullOrder {
+    /// First in ascending order, last in descending order.
+    Smallest,
+    /// Last in ascending order, first in descending order.
+    Largest,
+    /// Last in both. Spelled out in the ordering: DuckDB lets a session change it.
+    Last,
+}
+
+impl NullOrder {
+    fn come_first(self, descending: bool) -> bool {
+        match self {
+            Self::Smallest => !descending,
+            Self::Largest => descending,
+            Self::Last => false,
+        }
+    }
 }
 
 impl KeysetPlan {
@@ -109,6 +132,8 @@ impl KeysetPlan {
         unique_key: Option<&[String]>,
     ) -> Option<Self> {
         let unique = unique_key.filter(|cols| !cols.is_empty())?;
+        let sorts_outside_key =
+            sort_column.is_some_and(|sort| !unique.iter().any(|column| column == sort));
         let mut keys: Vec<CursorKey> = Vec::new();
         if let Some(column) = sort_column {
             keys.push(CursorKey {
@@ -124,7 +149,16 @@ impl KeysetPlan {
                 });
             }
         }
-        (!keys.is_empty()).then_some(Self { keys })
+        (!keys.is_empty()).then_some(Self {
+            keys,
+            sorts_outside_key,
+            nulls: NullOrder::Smallest,
+        })
+    }
+
+    pub fn with_nulls(mut self, nulls: NullOrder) -> Self {
+        self.nulls = nulls;
+        self
     }
 
     pub fn keys(&self) -> &[CursorKey] {
@@ -132,11 +166,15 @@ impl KeysetPlan {
     }
 
     pub fn order_by(&self, quote: impl Fn(&str) -> String) -> String {
+        let nulls = match self.nulls {
+            NullOrder::Last => " NULLS LAST",
+            _ => "",
+        };
         self.keys
             .iter()
             .map(|key| {
                 format!(
-                    "{} {}",
+                    "{} {}{nulls}",
                     quote(&key.column),
                     if key.descending { "DESC" } else { "ASC" }
                 )
@@ -149,49 +187,52 @@ impl KeysetPlan {
     ///
     /// Written as `k1 > v1 OR (k1 = v1 AND k2 > v2)` rather than the row
     /// constructor `(k1, k2) > (v1, v2)`: the latter reads better and indexes
-    /// better, but cannot mix ASC and DESC keys.
+    /// better, but cannot mix ASC and DESC keys, nor compare a NULL.
     ///
-    /// `bind` renders the placeholder for the i-th cursor value, 0-based.
+    /// `bind` renders the placeholder for the i-th value of `values`. It is
+    /// called once per occurrence, in the order of the text: a positional
+    /// placeholder consumes one bound value each time.
     pub fn predicate(
         &self,
+        values: &[Value],
         quote: impl Fn(&str) -> String,
-        bind: impl Fn(usize) -> String,
+        mut bind: impl FnMut(usize) -> String,
     ) -> String {
-        let branches: Vec<String> = self
-            .keys
-            .iter()
-            .enumerate()
-            .map(|(index, key)| {
-                let mut terms: Vec<String> = self.keys[..index]
-                    .iter()
-                    .enumerate()
-                    .map(|(prior, earlier)| format!("{} = {}", quote(&earlier.column), bind(prior)))
-                    .collect();
-                terms.push(format!(
-                    "{} {} {}",
-                    quote(&key.column),
-                    if key.descending { "<" } else { ">" },
-                    bind(index)
-                ));
-                format!("({})", terms.join(" AND "))
-            })
-            .collect();
+        let mut branches = Vec::with_capacity(self.keys.len());
+        for (index, key) in self.keys.iter().enumerate() {
+            let is_null = matches!(values[index], Value::Null);
+            let nulls_first = self.nulls.come_first(key.descending);
+            if is_null && !nulls_first {
+                continue;
+            }
+            let mut terms = Vec::with_capacity(index + 1);
+            for (prior, earlier) in self.keys[..index].iter().enumerate() {
+                let column = quote(&earlier.column);
+                terms.push(match values[prior] {
+                    Value::Null => format!("{column} IS NULL"),
+                    _ => format!("{column} = {}", bind(prior)),
+                });
+            }
+            let column = quote(&key.column);
+            terms.push(if is_null {
+                format!("{column} IS NOT NULL")
+            } else {
+                let operator = if key.descending { "<" } else { ">" };
+                let after = format!("{column} {operator} {}", bind(index));
+                if self.may_be_null(index) && !nulls_first {
+                    format!("({after} OR {column} IS NULL)")
+                } else {
+                    after
+                }
+            });
+            branches.push(format!("({})", terms.join(" AND ")));
+        }
         format!("({})", branches.join(" OR "))
     }
 
-    /// Cursor values in the order a positional placeholder consumes them.
-    ///
-    /// `predicate` names each value by index, which a numbered placeholder
-    /// (`$2`, `@p2`) repeats at no cost. A positional one (`?`) cannot: every
-    /// occurrence consumes the next bound value, and the expanded predicate
-    /// mentions each earlier key again in every later branch. Binding the
-    /// cursor values as they come therefore leaves the statement short of
-    /// parameters — a plain error on DuckDB and MySQL, and silently wrong rows
-    /// on SQLite, which reads a missing parameter as NULL.
-    pub fn positional_values(&self, values: &[Value]) -> Vec<Value> {
-        (0..self.keys.len())
-            .flat_map(|index| values.iter().take(index + 1).cloned())
-            .collect()
+    /// The unique key is a primary key: only the requested sort holds NULLs.
+    fn may_be_null(&self, index: usize) -> bool {
+        index == 0 && self.sorts_outside_key
     }
 
     /// Decodes an incoming cursor against this ordering.
@@ -214,9 +255,42 @@ impl KeysetPlan {
             .collect()
     }
 
+    /// `None` when the row cannot be found again from its values: the next page
+    /// is then asked for by its offset, in the same order.
     pub fn mint(&self, columns: &[String], last_row: &[Value]) -> Option<String> {
-        let values = self.boundary(columns, last_row)?;
-        Cursor::new(self.keys.clone(), values).encode().ok()
+        self.mint_values(self.boundary(columns, last_row)?)
+    }
+
+    /// The value of each key in the last row of `result`, with the type that the
+    /// driver gives to its column.
+    pub fn boundary_types<'a>(
+        &self,
+        result: &'a QueryResult,
+    ) -> impl Iterator<Item = (&'a str, &'a Value)> {
+        let row = result.rows.last().map_or(&[][..], |row| &row.values);
+        result
+            .columns
+            .iter()
+            .zip(row)
+            .filter(|(column, _)| self.keys.iter().any(|key| *key.column == *column.name))
+            .map(|(column, value)| (column.data_type.as_ref(), value))
+    }
+
+    pub fn mint_values(&self, values: Vec<Value>) -> Option<String> {
+        let is_exact = values.iter().enumerate().all(|(index, value)| match value {
+            // SQLite accepts several rows without a value for their primary key.
+            Value::Null => self.may_be_null(index),
+            Value::Bool(_) | Value::Int(_) | Value::Text(_) => true,
+            Value::Float(number) => number.is_finite(),
+            Value::Bytes(_) | Value::Json(_) | Value::Array(_) => false,
+        });
+        if !is_exact {
+            return None;
+        }
+        let encoded = Cursor::new(self.keys.clone(), values).encode().ok()?;
+        // Too long, or a number that JSON does not read back to the last digit.
+        let read_back = self.decode(&encoded).ok()?.encode().ok()?;
+        (read_back == encoded).then_some(encoded)
     }
 }
 
@@ -275,8 +349,14 @@ mod tests {
                     descending: false,
                 },
             ],
+            sorts_outside_key: false,
+            nulls: NullOrder::Smallest,
         };
-        let sql = mixed.predicate(|col| format!("\"{col}\""), |i| format!("${}", i + 1));
+        let sql = mixed.predicate(
+            &[Value::Int(1), Value::Int(2)],
+            |col| format!("\"{col}\""),
+            |i| format!("${}", i + 1),
+        );
         assert_eq!(sql, "((\"a\" < $1) OR (\"a\" = $1 AND \"b\" > $2))");
         assert_eq!(
             mixed.order_by(|col| format!("\"{col}\"")),
@@ -391,45 +471,94 @@ mod tests {
         assert!(Cursor::decode(&cursor.encode().unwrap(), &[]).is_err());
     }
 
-    /// The count and order must match what `predicate` emits, or a positional
-    /// dialect binds the wrong values — silently, on an engine that reads a
-    /// missing parameter as NULL.
     #[test]
-    fn positional_values_follow_the_placeholders() {
-        let plan = KeysetPlan::new(
-            Some("bucket"),
-            false,
-            Some(&["id".to_string(), "shard".to_string()]),
-        )
-        .expect("a unique key yields a plan");
+    fn a_row_that_its_values_cannot_find_again_has_no_cursor() {
+        let mint = |sort: Value, id: Value| plan().mint_values(vec![sort, id]);
+        let id = || Value::Int(7);
+        assert!(mint(Value::Null, id()).is_some());
+        assert!(mint(Value::Float(1.5), id()).is_some());
+        for sort in [
+            Value::Float(f64::NAN),
+            Value::Float(f64::INFINITY),
+            Value::Float(3.3e300),
+            Value::Bytes(vec![1]),
+            Value::Json(serde_json::json!({ "a": 1 })),
+            Value::Array(vec![Value::Int(1)]),
+            Value::Text("x".repeat(MAX_TEXT_LEN + 1)),
+            Value::Text("\u{1}".repeat(MAX_TEXT_LEN)),
+        ] {
+            assert!(mint(sort, id()).is_none());
+        }
+        assert!(mint(Value::Int(1), Value::Null).is_none());
+    }
 
-        let values = vec![Value::Text("a".into()), Value::Int(7), Value::Int(3)];
-        let bound = plan.positional_values(&values);
-
-        let placeholders = plan
-            .predicate(|col| col.to_string(), |_| "?".to_string())
-            .matches('?')
-            .count();
-        assert_eq!(bound.len(), placeholders);
-
-        let rendered: Vec<String> = bound.iter().map(|v| format!("{v:?}")).collect();
+    /// Every `?` takes the next bound value, whatever key it stands for.
+    #[test]
+    fn values_are_bound_in_the_order_of_the_text() {
+        let unique = ["id".to_string(), "shard".to_string()];
+        let plan = KeysetPlan::new(Some("bucket"), false, Some(&unique)).unwrap();
+        let values = [Value::Text("a".into()), Value::Int(7), Value::Int(3)];
+        let mut bound = Vec::new();
+        let sql = plan.predicate(&values, str::to_string, |index| {
+            bound.push(index);
+            "?".to_string()
+        });
         assert_eq!(
-            rendered,
-            vec![
-                format!("{:?}", values[0]),
-                format!("{:?}", values[0]),
-                format!("{:?}", values[1]),
-                format!("{:?}", values[0]),
-                format!("{:?}", values[1]),
-                format!("{:?}", values[2]),
-            ]
+            sql,
+            "((bucket > ?) OR (bucket = ? AND id > ?) OR (bucket = ? AND id = ? AND shard > ?))"
         );
+        assert_eq!(bound, [0, 0, 1, 0, 1, 2]);
     }
 
     #[test]
-    fn a_single_key_binds_once() {
-        let plan = KeysetPlan::new(None, false, Some(&["id".to_string()])).expect("plan");
-        let bound = plan.positional_values(&[Value::Int(42)]);
-        assert_eq!(bound.len(), 1);
+    fn rows_without_a_value_are_where_the_engine_sorts_them() {
+        let after = |nulls, descending, value: Value| {
+            KeysetPlan::new(Some("a"), descending, Some(&["id".to_string()]))
+                .unwrap()
+                .with_nulls(nulls)
+                .predicate(&[value, Value::Int(7)], str::to_string, |index| {
+                    format!("${}", index + 1)
+                })
+        };
+        let value = || Value::Int(1);
+        let up = "((a > $1) OR (a = $1 AND id > $2))";
+        let up_then_nulls = "(((a > $1 OR a IS NULL)) OR (a = $1 AND id > $2))";
+        let down = "((a < $1) OR (a = $1 AND id < $2))";
+        let down_then_nulls = "(((a < $1 OR a IS NULL)) OR (a = $1 AND id < $2))";
+        assert_eq!(after(NullOrder::Smallest, false, value()), up);
+        assert_eq!(after(NullOrder::Smallest, true, value()), down_then_nulls);
+        assert_eq!(after(NullOrder::Largest, false, value()), up_then_nulls);
+        assert_eq!(after(NullOrder::Largest, true, value()), down);
+        assert_eq!(after(NullOrder::Last, false, value()), up_then_nulls);
+        assert_eq!(after(NullOrder::Last, true, value()), down_then_nulls);
+
+        let nulls_then_up = "((a IS NOT NULL) OR (a IS NULL AND id > $2))";
+        let nulls_then_down = "((a IS NOT NULL) OR (a IS NULL AND id < $2))";
+        assert_eq!(
+            after(NullOrder::Smallest, false, Value::Null),
+            nulls_then_up
+        );
+        assert_eq!(
+            after(NullOrder::Largest, true, Value::Null),
+            nulls_then_down
+        );
+        assert_eq!(
+            after(NullOrder::Smallest, true, Value::Null),
+            "((a IS NULL AND id < $2))"
+        );
+        assert_eq!(
+            after(NullOrder::Last, false, Value::Null),
+            "((a IS NULL AND id > $2))"
+        );
+    }
+
+    /// Without this an index on the key would no longer bound the walk.
+    #[test]
+    fn the_unique_key_is_not_searched_for_nulls() {
+        let plan = KeysetPlan::new(Some("id"), false, Some(&["id".to_string()]))
+            .unwrap()
+            .with_nulls(NullOrder::Largest);
+        let sql = plan.predicate(&[Value::Int(42)], str::to_string, |_| "?".to_string());
+        assert_eq!(sql, "((id > ?))");
     }
 }

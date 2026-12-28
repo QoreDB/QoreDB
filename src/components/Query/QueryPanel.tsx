@@ -55,7 +55,6 @@ import { addToHistory } from '../../lib/query/history';
 import { formatSql } from '../../lib/query/sqlFormatter';
 import {
   incrementTransactionStatements,
-  resetTransactionState,
   setTransactionActive,
   useTransactionStore,
 } from '../../lib/stores/transactionStore';
@@ -321,15 +320,8 @@ export function QueryPanel({
   }, [sessionId, isActive, tourManager.startTour, tourManager.shouldShowTour]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Transaction state
-  const transactionState = useTransactionStore();
+  const transactionState = useTransactionStore(sessionId);
   const supportsTransactions = driverCapabilities?.transactions ?? false;
-
-  // Reset transaction state when session changes
-  const currentSessionId = sessionId;
-  useEffect(() => {
-    void currentSessionId;
-    resetTransactionState();
-  }, [currentSessionId]);
 
   // Federation state
   const [federationSources, setFederationSources] = useState<FederationSource[]>([]);
@@ -556,6 +548,12 @@ export function QueryPanel({
 
         cancelAnimationFrame(streamRafId);
 
+        const transactionActive =
+          'transaction_active' in response ? response.transaction_active : undefined;
+        if (typeof transactionActive === 'boolean') {
+          setTransactionActive(sessionId, transactionActive);
+        }
+
         if (response.success) {
           let finalResult = response.result;
           if (!finalResult && driverCapabilities?.streaming && kind === 'query' && !isDocument) {
@@ -667,7 +665,7 @@ export function QueryPanel({
 
             if (kind === 'query') {
               recordQueryAndMaybeNotify(tier, t);
-              incrementTransactionStatements();
+              if (transactionActive === undefined) incrementTransactionStatements(sessionId);
             }
 
             if (shouldRefreshSchema(queryToRun, isDocument, dialect)) {
@@ -1219,7 +1217,7 @@ export function QueryPanel({
     if (!sessionId) return;
     const result = await beginTransaction(sessionId);
     if (result.success) {
-      setTransactionActive(true);
+      setTransactionActive(sessionId, true);
       toast.success(t('transaction.beginSuccess'));
     } else {
       toast.error(t('transaction.beginError', { error: result.error }));
@@ -1229,8 +1227,9 @@ export function QueryPanel({
   const handleCommitTransaction = useCallback(async () => {
     if (!sessionId) return;
     const result = await commitTransaction(sessionId);
+    // A failed commit ends the transaction too.
+    setTransactionActive(sessionId, false);
     if (result.success) {
-      resetTransactionState();
       toast.success(t('transaction.commitSuccess'));
     } else {
       toast.error(t('transaction.commitError', { error: result.error }));
@@ -1240,8 +1239,8 @@ export function QueryPanel({
   const handleRollbackTransaction = useCallback(async () => {
     if (!sessionId) return;
     const result = await rollbackTransaction(sessionId);
+    setTransactionActive(sessionId, false);
     if (result.success) {
-      resetTransactionState();
       toast.success(t('transaction.rollbackSuccess'));
     } else {
       toast.error(t('transaction.rollbackError', { error: result.error }));

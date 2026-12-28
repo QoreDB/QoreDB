@@ -111,9 +111,19 @@ pub async fn run_query(
     if let Some(err) = outcome.error {
         return Err(err);
     }
-    outcome
+    let mut result = outcome
         .result
-        .ok_or_else(|| "Query produced no result".to_string())
+        .ok_or_else(|| "Query produced no result".to_string())?;
+    // Of a script, what it read last, or all that it wrote.
+    for other in outcome.extra_results {
+        if !other.columns.is_empty() {
+            result = other;
+        } else if result.columns.is_empty() {
+            let written = result.affected_rows.unwrap_or(0) + other.affected_rows.unwrap_or(0);
+            result.affected_rows = Some(written);
+        }
+    }
+    Ok(result)
 }
 
 pub async fn list_namespaces(
@@ -721,6 +731,41 @@ mod tests {
         .unwrap();
         assert_eq!(result.rows.len(), 1);
         assert!(matches!(result.rows[0].values[0], qore_core::Value::Int(3)));
+    }
+
+    #[tokio::test]
+    async fn an_agent_leaves_the_transaction_of_the_user_alone() {
+        let f = fixture().await;
+        let run = async |sql: &str| {
+            let source = QuerySource::Mcp;
+            run_query(&f.ctx, f.session, sql, None, true, None, source).await
+        };
+        let driver = f.ctx.session_manager.get_driver(f.session).await.unwrap();
+        run("BEGIN").await.unwrap_err();
+
+        driver.begin_transaction(f.session).await.unwrap();
+        run("DELETE FROM users").await.unwrap();
+        for sql in [
+            "COMMIT",
+            "SELECT 1; COMMIT",
+            "ROLLBACK",
+            "BEGIN; DELETE FROM users; COMMIT",
+        ] {
+            let error = run(sql).await.unwrap_err();
+            assert!(error.contains("only they can end it"), "{sql}: {error}");
+        }
+        driver.rollback(f.session).await.unwrap();
+
+        let count = "SELECT count(*) FROM users";
+        let read = run(&format!("BEGIN; {count}; COMMIT")).await.unwrap();
+        assert!(matches!(read.rows[0].values[0], qore_core::Value::Int(3)));
+        let written = run("BEGIN; DELETE FROM users; COMMIT").await.unwrap();
+        assert_eq!(written.affected_rows, Some(3));
+        run("BEGIN; INSERT INTO users(id) VALUES (1)")
+            .await
+            .unwrap_err();
+        let left = run(count).await.unwrap();
+        assert!(matches!(left.rows[0].values[0], qore_core::Value::Int(0)));
     }
 
     #[tokio::test]

@@ -34,7 +34,7 @@ interface StatusBarProps {
 export function StatusBar({ sessionId, connection, connectionHealth = 'healthy' }: StatusBarProps) {
   const { t } = useTranslation();
   const isConnected = Boolean(sessionId && connection);
-  const transactionState = useTransactionStore();
+  const transactionState = useTransactionStore(sessionId);
   const { alerts, regressions } = useInterceptorAlerts();
   const performanceAlerts = alerts.length + regressions;
 

@@ -1028,17 +1028,22 @@ impl DataEngine for SqliteDriver {
                 }
             } else {
                 Self::refresh_schema(&mut conn, query).await?;
-                let result = sqlx::query(sqlx::AssertSqlSafe(query))
+                let executed = sqlx::query(sqlx::AssertSqlSafe(query))
                     .execute(&mut *conn)
-                    .await
-                    .map_err(|e| {
-                        let msg = e.to_string();
-                        if msg.contains("syntax") {
-                            EngineError::syntax_error(msg)
-                        } else {
-                            EngineError::execution_error(msg)
-                        }
-                    })?;
+                    .await;
+                // A script that stops within its own transaction would leave it
+                // open on a connection of the pool, and the file locked.
+                if executed.is_err() && query.to_ascii_lowercase().contains("begin") {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                }
+                let result = executed.map_err(|e| {
+                    let msg = e.to_string();
+                    if msg.contains("syntax") {
+                        EngineError::syntax_error(msg)
+                    } else {
+                        EngineError::execution_error(msg)
+                    }
+                })?;
 
                 let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
@@ -1730,12 +1735,13 @@ impl DataEngine for SqliteDriver {
             .take()
             .ok_or_else(|| EngineError::transaction_error("No active transaction to commit"))?;
 
-        sqlx::query("COMMIT")
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| {
-                EngineError::execution_error(format!("Failed to commit transaction: {}", e))
-            })?;
+        if let Err(e) = sqlx::query("COMMIT").execute(&mut *conn).await {
+            // The connection goes back to the pool: not with an open transaction.
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return Err(EngineError::execution_error(format!(
+                "Failed to commit transaction: {e}"
+            )));
+        }
 
         Ok(())
     }
@@ -2152,7 +2158,10 @@ mod tests {
     #[tokio::test]
     async fn the_number_of_collections_includes_the_views() {
         let (driver, session, namespace) = memory().await;
-        for sql in ["CREATE TABLE t (id INT)", "CREATE VIEW v AS SELECT id FROM t"] {
+        for sql in [
+            "CREATE TABLE t (id INT)",
+            "CREATE VIEW v AS SELECT id FROM t",
+        ] {
             driver.execute(session, sql, QueryId::new()).await.unwrap();
         }
         let listed = driver
@@ -2786,6 +2795,37 @@ mod tests {
         assert_eq!(result.rows.len(), 0);
 
         driver.disconnect(session_id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_script_that_fails_does_not_keep_its_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let driver = SqliteDriver::new();
+        let config = ConnectionConfig {
+            driver: "sqlite".into(),
+            host: dir.path().join("script.db").display().to_string(),
+            ..Default::default()
+        };
+        std::fs::File::create(&config.host).unwrap();
+        let session = driver.connect(&config).await.unwrap();
+        let run = |sql: &'static str| driver.execute(session, sql, QueryId::new());
+        run("CREATE TABLE t(id INTEGER PRIMARY KEY)").await.unwrap();
+        run("BEGIN; INSERT INTO t VALUES (1); INSERT INTO t VALUES (1); COMMIT;")
+            .await
+            .unwrap_err();
+        // On any connection of the pool, and nothing of the script remains.
+        for _ in 0..4 {
+            run("INSERT INTO t(id) SELECT coalesce(max(id), 10) + 1 FROM t")
+                .await
+                .unwrap();
+        }
+        let rows = run("SELECT count(*), min(id) FROM t").await.unwrap().rows;
+        assert!(matches!(
+            rows[0].values[..],
+            [Value::Int(4), Value::Int(11)]
+        ));
+        run("BEGIN; DELETE FROM t; COMMIT;").await.unwrap();
+        driver.disconnect(session).await.unwrap();
     }
 
     /// A column declared without a type leaves SQLx unable to infer a static

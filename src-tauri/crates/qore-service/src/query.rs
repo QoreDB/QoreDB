@@ -21,6 +21,7 @@ use crate::interceptor::{
 };
 use crate::policy::SafetyPolicy;
 use crate::ratelimit::QueryRateLimiter;
+use crate::script::Script;
 use crate::virtual_relations::VirtualRelationStore;
 
 const READ_ONLY_BLOCKED: &str = "Operation blocked: read-only mode";
@@ -646,25 +647,26 @@ pub async fn execute(
     }
 
     let start_time = std::time::Instant::now();
+    let script = Script::new(driver.as_ref(), session);
     let execution = async {
         if let Some(statements) = sql_statements {
             let mut results = Vec::with_capacity(statements.len());
             for (idx, statement) in statements.iter().enumerate() {
-                match driver
-                    .execute_in_namespace(session, namespace.clone(), statement, query_id)
-                    .await
-                {
+                match script.run(namespace.clone(), statement, query_id).await {
                     Ok(result) => results.push(result),
                     Err(e) => {
+                        let outcome = match script.abandon().await {
+                            true => "and the transaction was rolled back".to_string(),
+                            false => format!("after {} succeeded", results.len()),
+                        };
                         return Err(EngineError::execution_error(format!(
-                            "Statement {} failed after {} succeeded: {}",
+                            "Statement {} failed {outcome}: {e}",
                             idx + 1,
-                            results.len(),
-                            e
                         )));
                     }
                 }
             }
+            script.finish().await?;
             if results.is_empty() {
                 return Err(EngineError::syntax_error("Empty SQL".to_string()));
             }
@@ -682,6 +684,7 @@ pub async fn execute(
             Ok(res) => res,
             Err(_) => {
                 let _ = driver.cancel(session, Some(query_id)).await;
+                script.abandon().await;
                 query_manager.finish(query_id).await;
                 crate::metrics::record_timeout();
 

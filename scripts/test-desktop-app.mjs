@@ -243,6 +243,16 @@ async function drive() {
     assert.match(stored, /renamed/);
     console.log('PASS a cell edited in the grid is written to the database');
 
+    const runLedger = last =>
+      query(
+        session,
+        `begin; create table ledger (id integer primary key); insert into ledger values (1); insert into ledger values (${last}); commit;`
+      );
+    await assert.rejects(runLedger(1), /rolled back/);
+    await runLedger(2);
+    assert.deepEqual(await query(session, 'select count(*) from ledger'), [[2]]);
+    console.log('PASS a script is one transaction, rolled back when it fails');
+
     // https://github.com/QoreDB/QoreDB/issues/85
     const scroll = action =>
       page.run(action => {

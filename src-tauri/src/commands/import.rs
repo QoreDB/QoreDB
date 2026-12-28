@@ -12,6 +12,7 @@ use super::parse_session_id;
 use crate::engine::sql_safety::split_sql_statements;
 use crate::engine::types::{Namespace, QueryId, RowData, Value};
 use crate::interceptor::{QueryExecutionResult, SafetyAction, map_environment};
+use qore_service::script::Script;
 
 const READ_ONLY_BLOCKED: &str = "Operation blocked: read-only mode";
 const MUTATIONS_NOT_SUPPORTED: &str = "Mutations are not supported by this driver";
@@ -696,14 +697,15 @@ pub async fn import_sql(
     let total = statements.len();
     let mut executed = 0usize;
     let mut errors: Vec<ImportSqlError> = Vec::new();
+    let script = Script::new(driver.as_ref(), session);
 
     for (idx, stmt) in statements.iter().enumerate() {
         let trimmed = stmt.trim();
         if trimmed.is_empty() {
             continue;
         }
-        match driver
-            .execute_in_namespace(session, Some(namespace.clone()), trimmed, QueryId::new())
+        match script
+            .run(Some(namespace.clone()), trimmed, QueryId::new())
             .await
         {
             Ok(_) => executed += 1,
@@ -718,6 +720,19 @@ pub async fn import_sql(
                 }
             }
         }
+    }
+
+    if stop && !errors.is_empty() {
+        if script.abandon().await {
+            executed = 0;
+        }
+    } else if let Err(error) = script.finish().await {
+        executed = 0;
+        errors.push(ImportSqlError {
+            statement_index: total.saturating_sub(1),
+            message: error.sanitized_message(),
+            statement_preview: String::new(),
+        });
     }
 
     let failed = errors.len();

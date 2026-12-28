@@ -310,6 +310,49 @@ fn split_sql_statements_uncached(driver_id: &str, trimmed: &str) -> Result<Vec<S
     Ok(rendered)
 }
 
+/// What a statement does to the transaction of its session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransactionControl {
+    Begin,
+    Commit,
+    Rollback,
+}
+
+/// `None` also for a transaction with options: `begin_transaction` has none.
+pub fn transaction_control(driver_id: &str, sql: &str) -> Option<TransactionControl> {
+    let sql = strip_leading_sql_noise(sql);
+    let word = sql
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default();
+    let is_known = ["BEGIN", "START", "COMMIT", "END", "ROLLBACK"]
+        .iter()
+        .any(|known| word.eq_ignore_ascii_case(known));
+    if !is_known {
+        return None;
+    }
+    let statements = Parser::parse_sql(&*dialect_for_driver(driver_id), sql).ok()?;
+    match statements.as_slice() {
+        [
+            Statement::StartTransaction {
+                modes,
+                statements,
+                exception: None,
+                has_end_keyword: false,
+                ..
+            },
+        ] if modes.is_empty() && statements.is_empty() => Some(TransactionControl::Begin),
+        [Statement::Commit { chain: false, .. }] => Some(TransactionControl::Commit),
+        [
+            Statement::Rollback {
+                chain: false,
+                savepoint: None,
+            },
+        ] => Some(TransactionControl::Rollback),
+        _ => None,
+    }
+}
+
 pub fn is_select_prefix(sql: &str) -> bool {
     let trimmed = sql.trim_start().to_ascii_uppercase();
     trimmed.starts_with("SELECT")
@@ -1366,5 +1409,34 @@ mod tests {
         );
         assert_eq!(classify_sqlite_dangerous("PRAGMA index_list(users)"), None);
         assert_eq!(classify_sqlite_dangerous("SELECT 1"), None);
+    }
+
+    #[test]
+    fn transaction_statements_are_recognised() {
+        use TransactionControl::*;
+        for (driver, sql, expected) in [
+            ("sqlite", "BEGIN", Some(Begin)),
+            (
+                "sqlite",
+                "-- note\nbegin immediate transaction",
+                Some(Begin),
+            ),
+            ("postgres", "START TRANSACTION", Some(Begin)),
+            ("mysql", "BEGIN", Some(Begin)),
+            ("sqlserver", "BEGIN TRANSACTION", Some(Begin)),
+            ("sqlite", "END", Some(Commit)),
+            ("postgres", "COMMIT", Some(Commit)),
+            ("mysql", "ROLLBACK", Some(Rollback)),
+            ("postgres", "ROLLBACK TO SAVEPOINT a", None),
+            ("postgres", "BEGIN ISOLATION LEVEL SERIALIZABLE", None),
+            ("postgres", "SELECT 'BEGIN'", None),
+            ("sqlserver", "BEGIN SELECT 1; END", None),
+        ] {
+            assert_eq!(
+                transaction_control(driver, sql),
+                expected,
+                "{driver}: {sql}"
+            );
+        }
     }
 }

@@ -49,6 +49,12 @@ export const CHANGELOG: ChangelogEntry[] = [
         proOnly: true,
       },
       {
+        title: 'Scripts with their own transaction',
+        description:
+          'In the editor and the SQL import, a script with BEGIN and COMMIT could run on several connections: SQLite answered that the database was locked, and other engines did not group the changes. It now runs as one transaction, rolled back if a statement fails.',
+        type: 'fix',
+      },
+      {
         title: 'SQLite table count includes views',
         description:
           'The total shown for a SQLite database left out its views while the list showed them.',

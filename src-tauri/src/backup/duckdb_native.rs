@@ -173,9 +173,11 @@ impl StagingDir {
     fn publish(&self, target: &Path) -> std::io::Result<()> {
         // DuckDB writes where it exported to in `load.sql`.
         let load = self.0.join("load.sql");
-        let script = std::fs::read_to_string(&load)?.replace(
-            &escape_sql_literal(&self.0.to_string_lossy()),
-            &escape_sql_literal(&target.to_string_lossy()),
+        let script = std::fs::read_to_string(&load)?;
+        let script = relocate(
+            &script,
+            &self.0.to_string_lossy(),
+            &target.to_string_lossy(),
         );
         std::fs::write(&load, script)?;
 
@@ -224,6 +226,14 @@ fn checked_path(path: &Path) -> Result<String, String> {
     } else {
         Err(format!("Unsafe path: {path:?}"))
     }
+}
+
+/// DuckDB writes a Windows path with slashes, whatever the one it was given.
+fn relocate(script: &str, from: &str, to: &str) -> String {
+    let (from, to) = (escape_sql_literal(from), escape_sql_literal(to));
+    script
+        .replace(&from, &to)
+        .replace(&from.replace('\\', "/"), &to.replace('\\', "/"))
 }
 
 /// Escapes single quotes for inclusion in a DuckDB SQL string literal.
@@ -300,6 +310,22 @@ mod tests {
         let result = file.driver.execute(file.session, sql, QueryId::new()).await;
         file.close().await;
         format!("{:?}", result.unwrap().rows)
+    }
+
+    #[test]
+    fn a_load_script_follows_its_directory() {
+        for (from, to, written, expected) in [
+            (
+                "/a/it's/.p",
+                "/a/it's",
+                "'/a/it''s/.p/t.csv'",
+                "'/a/it''s/t.csv'",
+            ),
+            (r"C:\a\.p", r"C:\a", "'C:/a/.p/t.csv'", "'C:/a/t.csv'"),
+            (r"C:\a\.p", r"C:\a", r"'C:\a\.p\t.csv'", r"'C:\a\t.csv'"),
+        ] {
+            assert_eq!(relocate(written, from, to), expected);
+        }
     }
 
     #[tokio::test]

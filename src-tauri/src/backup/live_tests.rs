@@ -88,6 +88,7 @@ async fn backup(
         mode: BackupMode::Full,
         format,
         tables: Vec::new(),
+        stored_code: Vec::new(),
         output_path: output.to_path_buf(),
     };
     let binary = detect_tool(tool, &BackupToolPaths::new()).path.unwrap();
@@ -218,6 +219,69 @@ async fn mysql_round_trip() {
         )
         .await;
     }
+}
+
+/// The account that makes the backup may read the tables alone.
+#[tokio::test]
+async fn mysql_backup_has_its_routines_and_events() {
+    if !requested() {
+        return;
+    }
+    let server = server("mysql");
+    let name = format!("qoredb_backup_{}", uuid::Uuid::new_v4().simple());
+    query(&server, &[&format!("CREATE DATABASE {name}")]).await;
+    let config = ConnectionConfig {
+        database: Some(name.clone()),
+        ..server.clone()
+    };
+    let drops = [
+        "DROP PROCEDURE one".to_string(),
+        "DROP EVENT nightly".to_string(),
+    ];
+    query(
+        &config,
+        &[
+            SEED[0],
+            "CREATE PROCEDURE one() BEGIN SELECT 1; SELECT 2; END",
+            "CREATE EVENT nightly ON SCHEDULE EVERY 1 DAY DISABLE DO DELETE FROM people",
+        ],
+    )
+    .await;
+    let stored = format!(
+        "SELECT (SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = '{name}') \
+         + 10 * (SELECT COUNT(*) FROM information_schema.events WHERE event_schema = '{name}')"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("dump.sql");
+    let (dump, format) = (BackupTool::MysqlDump, BackupFormat::Sql);
+
+    let made = backup(&config, dump, format, &output).await.unwrap();
+    assert!(made.success && made.left_out.is_empty(), "{made:?}");
+    query(&config, &[&drops[0], &drops[1]]).await;
+    let restored = restore(&config, BackupTool::Mysql, format, &output).await;
+    assert!(restored.unwrap().success);
+    assert!(query(&config, &[&stored]).await.contains("11"));
+
+    // `root` of the test server creates the account.
+    let account = ConnectionConfig {
+        username: name[name.len() - 20..].to_string(),
+        password: "Reader_1!".into(),
+        ..config.clone()
+    };
+    let admin = ConnectionConfig {
+        username: env("QOREDB_TEST_MYSQL_ADMIN_USER", &server.username),
+        password: env("QOREDB_TEST_MYSQL_ADMIN_PASSWORD", &server.password),
+        ..server.clone()
+    };
+    let user = format!("'{}'@'%'", account.username);
+    let grant = format!("GRANT SELECT, LOCK TABLES, SHOW VIEW, TRIGGER ON {name}.* TO {user}");
+    let create = format!("CREATE USER {user} IDENTIFIED BY '{}'", account.password);
+    query(&admin, &[&create, &grant]).await;
+    let made = backup(&account, dump, format, &output).await.unwrap();
+    assert!(made.success, "{made:?}");
+    assert!(made.left_out.contains(&"events"), "{made:?}");
+    query(&admin, &[&format!("DROP USER {user}")]).await;
+    query(&server, &[&format!("DROP DATABASE {name}")]).await;
 }
 
 #[tokio::test]

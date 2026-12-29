@@ -4088,6 +4088,10 @@
     "outputDir": "输出目录",
     "duckdbHint": "DuckDB EXPORT DATABASE 会写入一个包含 schema.sql 以及每张表对应一个文件的目录。",
     "maskingWarning": "此连接设有脱敏规则，但备份仍会包含真实值。",
+    "leftOut": {
+      "routines": "备份不包含存储过程和函数：此账户无权读取。",
+      "events": "备份不包含计划事件：此账户无权读取。"
+    },
     "errors": {
       "backup_blocked_by_policy": "恢复已被安全规则阻止。",
       "backup_confirmation_required": "恢复到此连接需要确认。",

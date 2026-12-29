@@ -3,6 +3,9 @@
 import { usesBackslashStringEscapes } from '@/lib/connection/driverCapabilities';
 import type { Driver } from '@/lib/connection/drivers';
 
+/** Whether `\` is an escape depends on the session: not in the ones of QoreDB. */
+const SESSION_DECIDES = ['mysql', 'mariadb', 'planetscale', 'tidb'];
+
 /**
  * Quotes `value` as a single-quoted SQL string literal for `driver`. NUL bytes
  * are dropped; dialects that read `\` as an escape get it doubled, otherwise
@@ -10,6 +13,11 @@ import type { Driver } from '@/lib/connection/drivers';
  */
 export function quoteSqlString(value: string, driver?: Driver | string): string {
   let escaped = value.replace(/\0/g, '');
+  if (driver && SESSION_DECIDES.includes(driver) && escaped.includes('\\')) {
+    const bytes = Array.from(new TextEncoder().encode(escaped));
+    // The introducer, unlike CONVERT, leaves its collation to the column.
+    return `_utf8mb4 X'${bytes.map(byte => byte.toString(16).padStart(2, '0')).join('')}'`;
+  }
   if (driver && usesBackslashStringEscapes(driver)) {
     escaped = escaped.replace(/\\/g, '\\\\');
   }

@@ -26,6 +26,7 @@ import type { SavedConnection } from '@/lib/tauri';
 import {
   type BackupEvent,
   type BackupFormat,
+  type BackupJobOutcome,
   type BackupMode,
   type BackupOptions,
   cancelBackup,
@@ -62,6 +63,7 @@ export function BackupDialog({ connection, database, open, onClose }: BackupDial
   const [phase, setPhase] = useState<Phase>('idle');
   const [logs, setLogs] = useState<{ id: number; line: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [leftOut, setLeftOut] = useState<BackupJobOutcome['left_out']>([]);
   const [jobId, setJobId] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const logEndRef = useRef<HTMLDivElement | null>(null);
@@ -122,6 +124,7 @@ export function BackupDialog({ connection, database, open, onClose }: BackupDial
     setPhase('running');
     setLogs([]);
     setError(null);
+    setLeftOut([]);
 
     const tables = tablesRaw
       .split(/[\s,]+/)
@@ -159,6 +162,7 @@ export function BackupDialog({ connection, database, open, onClose }: BackupDial
       setPhase('done');
       setJobId(null);
       setCancelling(false);
+      setLeftOut(outcome.left_out);
       if (!outcome.success) {
         setError(t('backup.exitedWithCode', { code: outcome.exit_code ?? 'signal' }));
       }
@@ -306,6 +310,13 @@ export function BackupDialog({ connection, database, open, onClose }: BackupDial
           {phase === 'done' && !error && (
             <p className="text-sm text-green-500">{t('backup.completed')}</p>
           )}
+          {phase === 'done' &&
+            !error &&
+            leftOut.map(part => (
+              <p key={part} className="text-sm text-warning">
+                {t(`backup.leftOut.${part}`)}
+              </p>
+            ))}
         </div>
 
         <DialogFooter>

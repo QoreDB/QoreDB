@@ -209,6 +209,7 @@ pub async fn start_backup(
         mode: options.mode,
         format: options.format,
         tables: options.tables,
+        stored_code: Vec::new(),
         output_path: options.output_path,
     };
 

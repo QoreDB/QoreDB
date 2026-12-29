@@ -101,6 +101,8 @@ export interface BackupJobOutcome {
   job_id: string;
   success: boolean;
   exit_code: number | null;
+  /** What the backup does not hold, for want of a privilege. */
+  left_out: ('routines' | 'events')[];
 }
 
 export type BackupEvent =

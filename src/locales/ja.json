@@ -4088,6 +4088,10 @@
     "outputDir": "出力ディレクトリ",
     "duckdbHint": "DuckDB の EXPORT DATABASE は schema.sql とテーブルごとのファイルを含むディレクトリを書き出します。",
     "maskingWarning": "この接続にはマスキングルールがあります。バックアップには実際の値が含まれます。",
+    "leftOut": {
+      "routines": "バックアップにプロシージャと関数は含まれていません。このアカウントには読み取り権限がありません。",
+      "events": "バックアップにスケジュールイベントは含まれていません。このアカウントには読み取り権限がありません。"
+    },
     "errors": {
       "backup_blocked_by_policy": "安全ルールにより復元がブロックされました。",
       "backup_confirmation_required": "この接続への復元には確認が必要です。",

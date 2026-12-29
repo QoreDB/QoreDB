@@ -424,14 +424,15 @@ fn string_literal(raw: &str, dialect: ParamDialect) -> Result<String, ApiError> 
             format!("E'{escaped}'")
         }
         // A UTF-8 hex expression avoids both quote and backslash ambiguity,
-        // including sessions using NO_BACKSLASH_ESCAPES.
+        // including sessions using NO_BACKSLASH_ESCAPES. The introducer, unlike
+        // CONVERT, can be compared with a column of any collation.
         ParamDialect::MySql => {
             let hex = raw
                 .as_bytes()
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
-            format!("CONVERT(X'{hex}' USING utf8mb4)")
+            format!("_utf8mb4 X'{hex}'")
         }
         // All three honour backslash escapes inside a literal.
         ParamDialect::ClickHouse | ParamDialect::Snowflake | ParamDialect::BigQuery => {
@@ -936,7 +937,7 @@ mod tests {
 
         assert_eq!(
             sql,
-            "SELECT * FROM users WHERE name = CONVERT(X'5c27204f5220313d31202d2d20' USING utf8mb4)"
+            "SELECT * FROM users WHERE name = _utf8mb4 X'5c27204f5220313d31202d2d20'"
         );
         assert!(!sql.contains("OR 1=1 --"));
         let analysis = sql_safety::analyze_sql("mysql", &sql).expect("valid MySQL query");

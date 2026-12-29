@@ -4131,6 +4131,10 @@
     "outputDir": "Output directory",
     "duckdbHint": "DuckDB EXPORT DATABASE writes a directory containing schema.sql and one file per table.",
     "maskingWarning": "This connection has masking rules. The backup will still contain the real values.",
+    "leftOut": {
+      "routines": "The backup has no procedures or functions: this account may not read them.",
+      "events": "The backup has no scheduled events: this account may not read them."
+    },
     "errors": {
       "backup_blocked_by_policy": "Restore blocked by the safety rules.",
       "backup_confirmation_required": "Restoring into this connection requires a confirmation.",

@@ -52,6 +52,8 @@ pub struct BackupOptions {
     pub format: BackupFormat,
     /// Empty = dump everything. Each entry must be a bare identifier.
     pub tables: Vec<String>,
+    /// Those of [`MYSQL_STORED_CODE`] to add to the dump.
+    pub stored_code: Vec<&'static str>,
     pub output_path: PathBuf,
 }
 
@@ -357,6 +359,30 @@ fn mysql_env(config: &ConnectionConfig) -> Vec<(String, String)> {
     env
 }
 
+/// What `mysqldump` leaves out of a complete dump unless it is asked, and then
+/// fails without when the user may not read it.
+pub const MYSQL_STORED_CODE: [&str; 2] = ["routines", "events"];
+
+/// The dump of `part` alone, on the standard output.
+pub fn build_mysql_part_args(
+    config: &ConnectionConfig,
+    mariadb_client: bool,
+    part: &str,
+) -> Result<(Vec<String>, Vec<(String, String)>), String> {
+    let mut args = mysql_connection_args(config, mariadb_client)?;
+    for flag in [
+        "no-data",
+        "no-create-info",
+        "skip-triggers",
+        "skip-lock-tables",
+        part,
+    ] {
+        args.push(format!("--{flag}"));
+    }
+    args.push(required_database(config)?);
+    Ok((args, mysql_env(config)))
+}
+
 fn build_mysql_dump_args(
     opts: &BackupOptions,
     mariadb_client: bool,
@@ -371,6 +397,7 @@ fn build_mysql_dump_args(
             args.push("--skip-triggers".into());
         }
     }
+    args.extend(opts.stored_code.iter().map(|part| format!("--{part}")));
 
     args.push(format!(
         "--result-file={}",
@@ -688,6 +715,7 @@ mod tests {
             mode: BackupMode::Full,
             format: BackupFormat::Sql,
             tables: Vec::new(),
+            stored_code: Vec::new(),
             output_path: PathBuf::from("/tmp/orders.sql"),
         }
     }

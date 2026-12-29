@@ -13,9 +13,10 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use rust_decimal::Decimal;
+use sqlx::mysql::types::MySqlTime;
 use sqlx::mysql::{
     MySql, MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlRow,
-    MySqlSslMode,
+    MySqlSslMode, MySqlTypeInfo,
 };
 use sqlx::pool::PoolConnection;
 use sqlx::{Column, ConnectOptions, Connection, Executor, Row, TypeInfo};
@@ -301,6 +302,23 @@ impl MySqlDriver {
             Value::Json(j) => query.bind(j),
             // MySQL has no native array binding — drop to NULL rather than emit garbage.
             Value::Array(_) => query.bind(Option::<String>::None),
+        }
+    }
+
+    /// A number shown as text because it is past `i64` goes back as a number:
+    /// a `BIT` column would take the digits for its bytes.
+    fn bind_written<'q>(
+        query: sqlx::query::Query<'q, MySql, sqlx::mysql::MySqlArguments>,
+        value: &'q Value,
+    ) -> sqlx::query::Query<'q, MySql, sqlx::mysql::MySqlArguments> {
+        match value {
+            Value::Text(text) => match text.parse::<u64>() {
+                Ok(number) if number > i64::MAX as u64 && number.to_string() == *text => {
+                    query.bind(number)
+                }
+                _ => query.bind(text),
+            },
+            value => Self::bind_param(query, value),
         }
     }
 
@@ -613,7 +631,7 @@ impl MySqlDriver {
     fn build_decoders(row: &MySqlRow) -> Vec<MysqlDecoder> {
         row.columns()
             .iter()
-            .map(|col| MysqlDecoder::for_type(col.type_info().name()))
+            .map(|col| MysqlDecoder::for_type(type_name(col.type_info())))
             .collect()
     }
 
@@ -637,11 +655,49 @@ impl MySqlDriver {
             .iter()
             .map(|col| ColumnInfo {
                 name: col.name().into(),
-                data_type: col.type_info().name().into(),
+                data_type: type_name(col.type_info()).into(),
                 nullable: true,
                 masked: false,
             })
             .collect()
+    }
+}
+
+/// The name that sqlx gives, except that it takes any text with a `_bin`
+/// collation for bytes: only the `binary` collation holds some.
+fn type_name(info: &MySqlTypeInfo) -> &str {
+    let name = info.name();
+    if !<String as sqlx::Type<MySql>>::compatible(info) {
+        return name;
+    }
+    match name {
+        "BINARY" => "CHAR",
+        "VARBINARY" => "VARCHAR",
+        "TINYBLOB" => "TINYTEXT",
+        "BLOB" => "TEXT",
+        "MEDIUMBLOB" => "MEDIUMTEXT",
+        "LONGBLOB" => "LONGTEXT",
+        name => name,
+    }
+}
+
+fn unsigned(number: u64) -> Value {
+    i64::try_from(number).map_or_else(|_| Value::Text(number.to_string()), Value::Int)
+}
+
+/// As the server writes it: up to 838 hours, before or after zero.
+fn time_text(time: &MySqlTime) -> String {
+    let sign = if time.is_negative() { "-" } else { "" };
+    let text = format!(
+        "{sign}{:02}:{:02}:{:02}",
+        time.hours(),
+        time.minutes(),
+        time.seconds()
+    );
+    match time.microseconds() {
+        0 => text,
+        micros if micros % 1000 == 0 => format!("{text}.{:03}", micros / 1000),
+        micros => format!("{text}.{micros:06}"),
     }
 }
 
@@ -703,11 +759,22 @@ impl MysqlDecoder {
 
     fn decode(self, row: &MySqlRow, idx: usize) -> Value {
         match self {
-            Self::Bool => match row.try_get::<Option<bool>, _>(idx) {
-                Ok(Some(v)) => Value::Bool(v),
-                Ok(None) => Value::Null,
-                Err(_) => Self::fallback_extract(row, idx),
-            },
+            // `TINYINT(1)` also holds other numbers than those of a boolean.
+            Self::Bool => {
+                let number = row
+                    .try_get::<Option<i8>, _>(idx)
+                    .map(|number| number.map(i64::from))
+                    .or_else(|_| {
+                        row.try_get::<Option<u8>, _>(idx)
+                            .map(|number| number.map(i64::from))
+                    });
+                match number {
+                    Ok(Some(number @ (0 | 1))) => Value::Bool(number == 1),
+                    Ok(Some(number)) => Value::Int(number),
+                    Ok(None) => Value::Null,
+                    Err(_) => Self::fallback_extract(row, idx),
+                }
+            }
             Self::TinyI => match row.try_get::<Option<i8>, _>(idx) {
                 Ok(Some(v)) => Value::Int(v as i64),
                 Ok(None) => Value::Null,
@@ -744,9 +811,7 @@ impl MysqlDecoder {
                 Err(_) => Self::fallback_extract(row, idx),
             },
             Self::BigU => match row.try_get::<Option<u64>, _>(idx) {
-                Ok(Some(v)) => {
-                    i64::try_from(v).map_or_else(|_| Value::Text(v.to_string()), Value::Int)
-                }
+                Ok(Some(v)) => unsigned(v),
                 Ok(None) => Value::Null,
                 Err(_) => Self::fallback_extract(row, idx),
             },
@@ -760,8 +825,9 @@ impl MysqlDecoder {
                 Ok(None) => Value::Null,
                 Err(_) => Self::fallback_extract(row, idx),
             },
-            Self::Decimal => match row.try_get::<Option<Decimal>, _>(idx) {
-                Ok(Some(v)) => Value::from_decimal_text(v.to_string()),
+            // Sent as text, with up to 65 digits.
+            Self::Decimal => match row.try_get_unchecked::<Option<String>, _>(idx) {
+                Ok(Some(v)) => Value::from_decimal_text(v),
                 Ok(None) => Value::Null,
                 Err(_) => Self::fallback_extract(row, idx),
             },
@@ -785,8 +851,8 @@ impl MysqlDecoder {
                 Ok(None) => Value::Null,
                 Err(_) => Self::fallback_extract(row, idx),
             },
-            Self::Time => match row.try_get::<Option<chrono::NaiveTime>, _>(idx) {
-                Ok(Some(v)) => Value::Text(v.format("%H:%M:%S%.f").to_string()),
+            Self::Time => match row.try_get::<Option<MySqlTime>, _>(idx) {
+                Ok(Some(v)) => Value::Text(time_text(&v)),
                 Ok(None) => Value::Null,
                 Err(_) => Self::fallback_extract(row, idx),
             },
@@ -819,7 +885,7 @@ impl MysqlDecoder {
     /// MySQL type name.
     fn fallback_extract(row: &MySqlRow, idx: usize) -> Value {
         if let Ok(v) = row.try_get::<Option<u64>, _>(idx) {
-            return v.map(|u| Value::Int(u as i64)).unwrap_or(Value::Null);
+            return v.map(unsigned).unwrap_or(Value::Null);
         }
         if let Ok(v) = row.try_get::<Option<i64>, _>(idx) {
             return v.map(Value::Int).unwrap_or(Value::Null);
@@ -2668,7 +2734,7 @@ impl DataEngine for MySqlDriver {
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for k in &keys {
             let val = data.columns.get(*k).unwrap();
-            query = Self::bind_param(query, val);
+            query = Self::bind_written(query, val);
         }
 
         let start = Instant::now();
@@ -2743,7 +2809,7 @@ impl DataEngine for MySqlDriver {
 
         for k in &data_keys {
             let val = data.columns.get(*k).unwrap();
-            query = Self::bind_param(query, val);
+            query = Self::bind_written(query, val);
         }
 
         for k in &pk_keys {
@@ -3036,6 +3102,16 @@ impl DataEngine for MySqlDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_run_past_a_day_and_below_zero() {
+        use sqlx::mysql::types::MySqlTimeSign::{Negative, Positive};
+        let time =
+            |sign, hours, micros| time_text(&MySqlTime::new(sign, hours, 4, 5, micros).unwrap());
+        assert_eq!(time(Positive, 0, 0), "00:04:05");
+        assert_eq!(time(Negative, 837, 0), "-837:04:05");
+        assert_eq!(time(Negative, 7, 1_200), "-07:04:05.001200");
+    }
 
     #[test]
     fn wire_compatible_flavors_have_distinct_identities_and_safe_capabilities() {

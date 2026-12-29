@@ -7,11 +7,11 @@ use super::*;
 use qore_core::types::{ColumnFilter, FilterOperator};
 
 /// What the interface sends back for a value that it was given.
-fn through_the_interface(value: &Value) -> Value {
+pub(super) fn through_the_interface(value: &Value) -> Value {
     serde_json::from_str(&serde_json::to_string(value).unwrap()).unwrap()
 }
 
-fn row(columns: &[(&str, Value)]) -> RowData {
+pub(super) fn row(columns: &[(&str, Value)]) -> RowData {
     RowData {
         columns: columns
             .iter()
@@ -20,7 +20,7 @@ fn row(columns: &[(&str, Value)]) -> RowData {
     }
 }
 
-async fn run(driver: &dyn DataEngine, session: SessionId, sql: &str) -> Option<u64> {
+pub(super) async fn run(driver: &dyn DataEngine, session: SessionId, sql: &str) -> Option<u64> {
     driver
         .execute(session, sql, QueryId::new())
         .await
@@ -28,7 +28,7 @@ async fn run(driver: &dyn DataEngine, session: SessionId, sql: &str) -> Option<u
         .affected_rows
 }
 
-async fn count(driver: &dyn DataEngine, session: SessionId, from: &str) -> i64 {
+pub(super) async fn count(driver: &dyn DataEngine, session: SessionId, from: &str) -> i64 {
     let sql = format!("SELECT COUNT(*) FROM {from}");
     let result = driver.execute(session, &sql, QueryId::new()).await.unwrap();
     match result.rows[0].values[0] {

@@ -3316,3 +3316,6 @@ mod pagination;
 
 #[path = "integration_databases/row_writes.rs"]
 mod row_writes;
+
+#[path = "integration_databases/exact_values.rs"]
+mod exact_values;

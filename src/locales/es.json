@@ -4110,6 +4110,10 @@
     "outputDir": "Directorio de salida",
     "duckdbHint": "DuckDB EXPORT DATABASE escribe un directorio con schema.sql y un archivo por tabla.",
     "maskingWarning": "Esta conexión tiene reglas de enmascaramiento. La copia contendrá igualmente los valores reales.",
+    "leftOut": {
+      "routines": "La copia no contiene procedimientos ni funciones: esta cuenta no puede leerlos.",
+      "events": "La copia no contiene eventos programados: esta cuenta no puede leerlos."
+    },
     "errors": {
       "backup_blocked_by_policy": "Restauración bloqueada por las reglas de seguridad.",
       "backup_confirmation_required": "Restaurar en esta conexión requiere una confirmación.",

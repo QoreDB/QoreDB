@@ -71,6 +71,13 @@ pub fn init_tracing() {
             "PANIC: unknown cause".to_string()
         };
 
+        // The SQL Server driver catches those of its library, which has them for
+        // the types it cannot read, and reports an error.
+        if location.contains("tiberius") {
+            tracing::warn!(target: "panic", location = %location, message = %msg, "Unreadable answer");
+            return;
+        }
+
         tracing::error!(target: "panic", location = %location, message = %msg, "Application panicked");
         write_crash_report(
             "Native panic",

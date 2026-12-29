@@ -4088,6 +4088,10 @@
     "outputDir": "출력 디렉터리",
     "duckdbHint": "DuckDB EXPORT DATABASE 는 schema.sql 과 테이블당 하나의 파일이 들어 있는 디렉터리를 생성합니다.",
     "maskingWarning": "이 연결에는 마스킹 규칙이 있습니다. 백업에는 실제 값이 그대로 포함됩니다.",
+    "leftOut": {
+      "routines": "백업에 프로시저와 함수가 없습니다. 이 계정에는 읽기 권한이 없습니다.",
+      "events": "백업에 예약 이벤트가 없습니다. 이 계정에는 읽기 권한이 없습니다."
+    },
     "errors": {
       "backup_blocked_by_policy": "안전 규칙에 의해 복원이 차단되었습니다.",
       "backup_confirmation_required": "이 연결에 복원하려면 확인이 필요합니다.",

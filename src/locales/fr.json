@@ -4134,6 +4134,10 @@
     "outputDir": "Dossier de sortie",
     "duckdbHint": "DuckDB EXPORT DATABASE écrit un dossier contenant schema.sql et un fichier par table.",
     "maskingWarning": "Cette connexion a des règles de masquage. La sauvegarde contiendra quand même les vraies valeurs.",
+    "leftOut": {
+      "routines": "Procédures et fonctions absentes de la sauvegarde : ce compte n'a pas le droit de les lire.",
+      "events": "Événements planifiés absents de la sauvegarde : ce compte n'a pas le droit de les lire."
+    },
     "errors": {
       "backup_blocked_by_policy": "Restauration bloquée par les règles de sécurité.",
       "backup_confirmation_required": "Restaurer dans cette connexion exige une confirmation.",

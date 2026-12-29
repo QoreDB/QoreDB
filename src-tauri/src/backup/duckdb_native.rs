@@ -155,6 +155,7 @@ async fn run_statement(
         job_id,
         success,
         exit_code,
+        left_out: Vec::new(),
     })
 }
 
@@ -290,6 +291,7 @@ mod tests {
             mode: BackupMode::Full,
             format: BackupFormat::Sql,
             tables: Vec::new(),
+            stored_code: Vec::new(),
             output_path: PathBuf::from("/tmp/out"),
         }
     }

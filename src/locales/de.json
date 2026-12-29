@@ -4106,6 +4106,10 @@
     "outputDir": "Ausgabeverzeichnis",
     "duckdbHint": "DuckDB EXPORT DATABASE schreibt ein Verzeichnis mit schema.sql und einer Datei pro Tabelle.",
     "maskingWarning": "Diese Verbindung hat Maskierungsregeln. Das Backup enthält trotzdem die echten Werte.",
+    "leftOut": {
+      "routines": "Die Sicherung enthält keine Prozeduren und Funktionen: Dieses Konto darf sie nicht lesen.",
+      "events": "Die Sicherung enthält keine geplanten Ereignisse: Dieses Konto darf sie nicht lesen."
+    },
     "errors": {
       "backup_blocked_by_policy": "Wiederherstellung durch die Sicherheitsregeln blockiert.",
       "backup_confirmation_required": "Die Wiederherstellung in diese Verbindung erfordert eine Bestätigung.",

@@ -18,7 +18,7 @@ A table is paged by keyset when its unique key is known. The walk goes on by
 offset, in the same order, after a row whose values cannot find it again: binary
 values, JSON, arrays, texts over 1,024 bytes, numbers that the driver rounds, and
 the types that a server sorts otherwise than the text shown (MySQL `ENUM`, `SET`,
-`BIT`, `TIME`; SQL Server `datetime`). A deep page of such a sort costs more, and
+`BIT`, `TIME`; SQL Server `sql_variant`). A deep page of such a sort costs more, and
 rows written in the meantime may shift it.
 
 ### Filter operators
@@ -70,8 +70,14 @@ the user when picking `text` without a matching index.
 - On a read-only connection, reads run in a read-only transaction. A server that
   does not know them (Vitess, MySQL before 5.6) is only protected by the
   classification of the statements.
-- Backups hold tables, views and triggers. Stored procedures, functions and
-  events are not included.
+- Complete and schema-only backups hold the stored procedures, functions and
+  events that the account may read. The dialog says when it may not read some; it
+  cannot know of those that the server hides from the account.
+- The sessions of QoreDB set `NO_BACKSLASH_ESCAPES`: a backslash in a quoted text
+  is a backslash, so `'a\nb'` holds no line break and `'it\'s'` is a syntax error.
+  To run a statement written for the default mode, start its script with
+  `SET sql_mode = '';`.
+- Zero dates (`0000-00-00`) are shown as `NULL`.
 
 ## PlanetScale
 
@@ -140,6 +146,17 @@ user must select the matching identity. DSN detection only selects TiDB Cloud
 - `yugabytedb_wire_compatible_a1_e2e` runs against the local PostgreSQL
   stand-in. Distributed transactions, topology and Yugabyte-specific catalog
   extensions have not been verified against a live cluster.
+
+## SQL Server
+
+- Cancelling a statement, or giving up on it after its timeout, closes its
+  connection: the server stops it and rolls back its transaction. No permission
+  is needed.
+- `sql_variant`, `hierarchyid`, `geography`, `geometry` and other CLR types are
+  converted to text in the table browser. In the editor, and in an export, they
+  are an error that asks for a `CAST`.
+- In the editor, `money` goes through a double: amounts over 900 billion can be
+  wrong in their last digits. The table browser reads them exactly.
 
 ## Azure SQL and Azure Synapse
 

@@ -24,8 +24,9 @@ use qore_core::types::ConnectionConfig;
 use qore_service::paths::PendingOutput;
 
 use super::args::{
-    BackupMode, BackupOptions, ChildStdin, RestoreOptions, TlsMode, backup_stdin,
-    build_backup_args, build_restore_args, restore_stdin, tls_mode,
+    BackupMode, BackupOptions, ChildStdin, MYSQL_STORED_CODE, RestoreOptions, TlsMode,
+    backup_stdin, build_backup_args, build_mysql_part_args, build_restore_args, restore_stdin,
+    tls_mode,
 };
 use super::tools::BackupTool;
 use super::{FILE_UNREADABLE, INCOMPLETE, TLS_NOT_OFFERED, TRUNCATED};
@@ -93,6 +94,8 @@ pub struct BackupJobOutcome {
     pub job_id: String,
     pub success: bool,
     pub exit_code: Option<i32>,
+    /// What the user may not read, and the backup does not hold.
+    pub left_out: Vec<&'static str>,
 }
 
 /// Sink that receives each emitted event. The Tauri command wires this to
@@ -122,10 +125,17 @@ pub async fn run_backup(
     let output = PendingOutput::new(&destination).map_err(write_error)?;
     opts.output_path = output.path().to_path_buf();
 
+    let is_mysql = matches!(tool, BackupTool::MysqlDump | BackupTool::MariaDbDump);
+    let mut left_out = Vec::new();
+    if is_mysql && opts.mode != BackupMode::DataOnly && opts.tables.is_empty() {
+        opts.stored_code = readable_stored_code(&binary, &opts.config, mariadb_client).await?;
+        left_out.extend(MYSQL_STORED_CODE);
+        left_out.retain(|part| !opts.stored_code.contains(part));
+    }
     let (args, env) = build_backup_args(tool, &opts, mariadb_client)?;
     let stdin = backup_stdin(tool, &opts);
     let redirect = (tool == BackupTool::Sqlite3).then(|| opts.output_path.clone());
-    let outcome = spawn_and_stream(
+    let mut outcome = spawn_and_stream(
         binary,
         args,
         env,
@@ -135,6 +145,10 @@ pub async fn run_backup(
         active,
     )
     .await?;
+    // The engines that only speak its protocol have none to lose.
+    if matches!(opts.config.driver.as_str(), "mysql" | "mariadb") {
+        outcome.left_out = left_out;
+    }
 
     let mut published = Ok(());
     if outcome.success {
@@ -236,6 +250,34 @@ async fn file_ends(path: &Path) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
     let mut tail = Vec::new();
     file.read_to_end(&mut tail).await?;
     Ok((head, tail))
+}
+
+/// The parts of [`MYSQL_STORED_CODE`] that the tool can dump: it stops at the
+/// first one that it may not read.
+async fn readable_stored_code(
+    binary: &Path,
+    config: &ConnectionConfig,
+    mariadb_client: bool,
+) -> Result<Vec<&'static str>, String> {
+    let mut readable = Vec::new();
+    for part in MYSQL_STORED_CODE {
+        let (args, env) = build_mysql_part_args(config, mariadb_client, part)?;
+        let dump = Command::new(binary)
+            .args(args)
+            .envs(env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .status();
+        // The backup itself says why it cannot connect.
+        if let Ok(Ok(status)) = tokio::time::timeout(std::time::Duration::from_secs(60), dump).await
+            && status.success()
+        {
+            readable.push(part);
+        }
+    }
+    Ok(readable)
 }
 
 /// Tells MariaDB's client from MySQL's: either can be installed under the same
@@ -431,6 +473,7 @@ async fn spawn_and_stream(
         job_id,
         success,
         exit_code: code,
+        left_out: Vec::new(),
     })
 }
 
@@ -731,6 +774,7 @@ mod tests {
                 mode: BackupMode::Full,
                 format: BackupFormat::Sql,
                 tables: Vec::new(),
+                stored_code: Vec::new(),
                 output_path: output.to_path_buf(),
             };
             run_backup(binary, BackupTool::MysqlDump, opts, sink(), new_active()).await

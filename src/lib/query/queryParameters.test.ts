@@ -126,9 +126,12 @@ describe('dialect-aware parameters', () => {
     expect(extractQueryParameters(sql, Driver.Mysql)).toEqual([':id']);
   });
 
-  it('escapes backslashes for MySQL-family drivers', () => {
+  it('writes a backslash so that no MySQL session reads it as an escape', () => {
     const value = { value: "x\\' OR 1=1 -- ", type: 'text' as const };
-    expect(formatQueryParameter(value, Driver.Mariadb)).toBe("'x\\\\'' OR 1=1 -- '");
+    expect(formatQueryParameter(value, Driver.Mariadb)).toBe(
+      "_utf8mb4 X'785c27204f5220313d31202d2d20'"
+    );
+    expect(formatQueryParameter(value, Driver.StarRocks)).toBe("'x\\\\'' OR 1=1 -- '");
     expect(formatQueryParameter(value, Driver.Postgres)).toBe("'x\\'' OR 1=1 -- '");
   });
 

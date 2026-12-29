@@ -21,14 +21,8 @@ impl Editor {
         service: Option<Service>,
     ) -> EngineResult<Option<Self>> {
         let ctx = ServiceContext::new();
-        let session = async {
-            let session = ctx.session_manager.connect(config.clone()).await?;
-            // SQL Server opens its first connection with its first query.
-            let driver = ctx.session_manager.get_driver(session).await?;
-            driver.ping(session).await?;
-            Ok(session)
-        };
-        let session = match (session.await, service) {
+        let session = ctx.session_manager.connect(config.clone()).await;
+        let session = match (session, service) {
             (session, Some(service)) => connect_or_skip(session, service, "editor scripts")?,
             (session, None) => Some(session?),
         };

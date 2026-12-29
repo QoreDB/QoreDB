@@ -109,6 +109,42 @@ export const CHANGELOG: ChangelogEntry[] = [
         type: 'fix',
       },
       {
+        title: 'Work in progress is kept',
+        description:
+          'Escape no longer closes the tab you are working in, a notebook comes back as you left it, sandbox changes survive a restart, and editing a text keeps its line breaks. An export no longer runs a statement that writes a second time.',
+        type: 'fix',
+      },
+      {
+        title: 'Actions run on the connection of their tab',
+        description:
+          'After switching to another connection, a tab left open could send its query or its edit to the wrong database. Each tab now stays bound to its own connection.',
+        type: 'fix',
+      },
+      {
+        title: 'An edit that changes nothing is an error',
+        description:
+          'Editing or deleting a row that no longer exists, or whose key is binary, was reported as successful. QoreDB now finds the rows with a binary key, and says when a row was not found.',
+        type: 'fix',
+      },
+      {
+        title: 'Exact values on SQL Server and MySQL',
+        description:
+          'Long decimals, money, time zones, negative times and values other than 0 and 1 in a TINYINT(1) are shown as the server holds them, and MySQL texts with a binary collation are shown as text. On SQL Server, a login in a language that writes the day first no longer swaps the day and the month, and sql_variant, hierarchyid and geography columns can be displayed.',
+        type: 'fix',
+      },
+      {
+        title: 'SQL Server statements really stop',
+        description:
+          'A cancelled statement, or one past its time limit, kept running on the server and could still write. It is now stopped, without any special permission. Connecting to a server that is down fails at once, with the reason.',
+        type: 'fix',
+      },
+      {
+        title: 'MySQL backups include routines and events',
+        description:
+          'Complete and schema-only backups left out stored procedures, functions and scheduled events without saying so. They are now included, and QoreDB warns you when your account may not read them.',
+        type: 'fix',
+      },
+      {
         title: 'SQLite table count includes views',
         description:
           'The total shown for a SQLite database left out its views while the list showed them.',

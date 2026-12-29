@@ -117,7 +117,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       {
         title: 'Actions run on the connection of their tab',
         description:
-          'After switching to another connection, a tab left open could send its query or its edit to the wrong database. Each tab now stays bound to its own connection.',
+          'After switching to another connection, a tab left open could send its query or its edit to the wrong database. Each tab now stays bound to its own connection. When that connection is unreachable, the tab says so and lets you copy its query.',
         type: 'fix',
       },
       {

@@ -429,6 +429,12 @@ pub async fn update_row(
         }
         Err(e) => {
             let duration_ms = start_time.elapsed().as_micros() as f64 / 1000.0;
+            // A trigger may have written something else in its place.
+            if e == qore_service::mutation::ROW_NOT_FOUND
+                && let Some(key) = session_manager.connection_key(session).await
+            {
+                query_cache.invalidate_connection(&key);
+            }
             interceptor.post_execute(
                 &interceptor_context,
                 &QueryExecutionResult {
@@ -614,6 +620,12 @@ pub async fn delete_row(
         }
         Err(e) => {
             let duration_ms = start_time.elapsed().as_micros() as f64 / 1000.0;
+            // A trigger may have written something else in its place.
+            if e == qore_service::mutation::ROW_NOT_FOUND
+                && let Some(key) = session_manager.connection_key(session).await
+            {
+                query_cache.invalidate_connection(&key);
+            }
             interceptor.post_execute(
                 &interceptor_context,
                 &QueryExecutionResult {

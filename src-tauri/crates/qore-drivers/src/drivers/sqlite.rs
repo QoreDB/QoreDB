@@ -335,6 +335,16 @@ impl SqliteDriver {
         if !bytes::has_text(row) {
             return Ok(Cow::Borrowed(row));
         }
+        let mut written_as_bytes = Self::binary_columns(session, table).await?;
+        written_as_bytes.retain(|name| {
+            let text = row.columns.get(name).and_then(Value::as_text);
+            text.is_some_and(|text| bytes::from_text(text).is_some())
+        });
+        bytes::restore(row, &written_as_bytes)
+    }
+
+    /// The columns declared to hold bytes. They can hold anything all the same.
+    async fn binary_columns(session: &SqliteSession, table: &str) -> EngineResult<HashSet<String>> {
         let query = sqlx::query_scalar::<_, String>(
             "SELECT name FROM pragma_table_info(?) \
              WHERE type LIKE '%BLOB%' OR type LIKE '%BINARY%'",
@@ -346,27 +356,33 @@ impl SqliteDriver {
             None => query.fetch_all(&session.pool).await,
         }
         .map_err(|e| EngineError::execution_error(e.to_string()))?;
-        let written_as_bytes: HashSet<String> = names
-            .into_iter()
-            .filter(|name| {
-                let text = row.columns.get(name).and_then(Value::as_text);
-                text.is_some_and(|text| bytes::from_text(text).is_some())
-            })
-            .collect();
-        bytes::restore(row, &written_as_bytes)
+        Ok(names.into_iter().collect())
     }
 
-    /// The condition that finds `value` in `column`, and what it binds.
+    /// The condition that finds the value shown in `column`, and what it binds.
     ///
-    /// Bytes come back as base64, whatever the declared type of their column, and
-    /// a text in a binary column is shown as bytes too. Each term can use an index.
-    fn key_condition(column: &str, value: &Value, bound: &mut Vec<Value>) -> String {
-        bound.push(value.clone());
+    /// Bytes are shown as base64, whatever the declared type of their column. In
+    /// one of `binary`, a text is too. Each term can use an index.
+    fn key_condition(
+        column: &str,
+        value: &Value,
+        binary: &HashSet<String>,
+        bound: &mut Vec<Value>,
+    ) -> String {
+        let is_binary = binary.contains(column);
+        let column = Self::quote_ident(column);
         let Some(key) = value.as_text().and_then(bytes::from_text) else {
+            bound.push(value.clone());
             return format!("{column} = ?");
         };
-        bound.extend([Value::Bytes(key.clone()), Value::Bytes(key)]);
-        format!("({column} = ? OR {column} = ? OR {column} = CAST(? AS TEXT))")
+        let key = Value::Bytes(key);
+        if is_binary {
+            bound.extend([key.clone(), key]);
+            format!("({column} = ? OR {column} = CAST(? AS TEXT))")
+        } else {
+            bound.extend([value.clone(), key]);
+            format!("({column} = ? OR {column} = ?)")
+        }
     }
 
     fn bind_param<'q>(
@@ -1350,6 +1366,11 @@ impl DataEngine for SqliteDriver {
 
         let mut where_clauses: Vec<String> = Vec::new();
         let mut bind_values: Vec<Value> = Vec::new();
+        let binary = if bytes::may_filter(&options.filters) {
+            Self::binary_columns(&sqlite_session, table).await?
+        } else {
+            HashSet::new()
+        };
 
         if let Some(filters) = &options.filters {
             for filter in filters {
@@ -1357,7 +1378,15 @@ impl DataEngine for SqliteDriver {
 
                 let clause = match filter.operator {
                     FilterOperator::Eq => {
-                        Self::key_condition(&col_ident, &filter.value, &mut bind_values)
+                        // As shown, or as typed.
+                        let shown = Self::key_condition(
+                            &filter.column,
+                            &filter.value,
+                            &binary,
+                            &mut bind_values,
+                        );
+                        bind_values.push(filter.value.clone());
+                        format!("({shown} OR {col_ident} = ?)")
                     }
                     FilterOperator::Neq => {
                         bind_values.push(filter.value.clone());
@@ -1657,12 +1686,12 @@ impl DataEngine for SqliteDriver {
         let limit = limit.max(1).min(50);
 
         let table_ref = Self::quote_ident(&foreign_key.referenced_table);
-        let column_ref = Self::quote_ident(&foreign_key.referenced_column);
+        let binary = Self::binary_columns(&sqlite_session, &foreign_key.referenced_table).await?;
         let mut bound = Vec::new();
         let sql = format!(
             "SELECT * FROM {} WHERE {} LIMIT {}",
             table_ref,
-            Self::key_condition(&column_ref, value, &mut bound),
+            Self::key_condition(&foreign_key.referenced_column, value, &binary, &mut bound),
             limit
         );
 
@@ -1909,10 +1938,11 @@ impl DataEngine for SqliteDriver {
             .map(|k| format!("{}=?", Self::quote_ident(k)))
             .collect();
 
+        let binary = Self::binary_columns(&sqlite_session, table).await?;
         let mut key = Vec::new();
         let where_clauses: Vec<String> = pk_keys
             .iter()
-            .map(|k| Self::key_condition(&Self::quote_ident(k), &primary_key.columns[*k], &mut key))
+            .map(|k| Self::key_condition(k, &primary_key.columns[*k], &binary, &mut key))
             .collect();
 
         let sql = format!(
@@ -1971,10 +2001,11 @@ impl DataEngine for SqliteDriver {
         let mut pk_keys: Vec<&String> = primary_key.columns.keys().collect();
         pk_keys.sort();
 
+        let binary = Self::binary_columns(&sqlite_session, table).await?;
         let mut key = Vec::new();
         let where_clauses: Vec<String> = pk_keys
             .iter()
-            .map(|k| Self::key_condition(&Self::quote_ident(k), &primary_key.columns[*k], &mut key))
+            .map(|k| Self::key_condition(k, &primary_key.columns[*k], &binary, &mut key))
             .collect();
 
         let sql = format!(

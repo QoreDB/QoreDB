@@ -149,10 +149,7 @@ export function QueryPanelResults({
               <span>{t('query.multiStatementNotice', { count: statementCount })}</span>
             </div>
           )}
-          {activeResult.truncated &&
-          activeResult.result &&
-          !activeResult.writes &&
-          onOverrideLimits ? (
+          {activeResult.truncated && activeResult.result ? (
             <div className="shrink-0 mx-4 mt-4 p-3 rounded-md bg-warning/10 border border-warning/30 text-warning-foreground flex items-start gap-3">
               <Scissors className="mt-0.5 shrink-0 text-warning" size={16} />
               <div className="flex-1 min-w-0">
@@ -164,14 +161,16 @@ export function QueryPanelResults({
                   })}
                 </div>
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 shrink-0 gap-1.5 text-xs border-warning/40 text-warning hover:bg-warning/10 hover:text-warning"
-                onClick={() => onOverrideLimits(activeResult.query, 'truncated')}
-              >
-                {t('query.truncated.rerun')}
-              </Button>
+              {onOverrideLimits && !activeResult.writes && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 shrink-0 gap-1.5 text-xs border-warning/40 text-warning hover:bg-warning/10 hover:text-warning"
+                  onClick={() => onOverrideLimits(activeResult.query, 'truncated')}
+                >
+                  {t('query.truncated.rerun')}
+                </Button>
+              )}
             </div>
           ) : null}
           {activeResult.error ? (
@@ -245,7 +244,10 @@ export function QueryPanelResults({
                   environment={environment}
                   readOnly={readOnly}
                   exportQuery={exportQuery}
-                  onExplainResultWithAi={onExplainResultWithAi}
+                  onExplainResultWithAi={
+                    onExplainResultWithAi &&
+                    ((_, summary) => onExplainResultWithAi(activeResult.query, summary))
+                  }
                   footerMode="none"
                 />
               </div>

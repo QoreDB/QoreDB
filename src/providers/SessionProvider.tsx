@@ -477,6 +477,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           );
           return false;
         }
+        if (targetTabId && activeTabIdRef.current !== targetTabId) {
+          // The user has gone to another tab in the meantime.
+          await disconnect(result.session_id).catch(err =>
+            console.warn('Failed to close a session no longer wanted', err)
+          );
+          return false;
+        }
         const previousSessionId = sessionId;
         notify.success(t('sidebar.connectedTo', { name: connection.name }));
         handleConnected(result.session_id, connection);

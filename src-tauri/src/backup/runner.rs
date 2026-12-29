@@ -253,14 +253,13 @@ async fn file_ends(path: &Path) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
 }
 
 /// The parts of [`MYSQL_STORED_CODE`] that the tool can dump: it stops at the
-/// first one that it may not read.
+/// first one that it may not read. One that takes long to tell is asked for.
 async fn readable_stored_code(
     binary: &Path,
     config: &ConnectionConfig,
     mariadb_client: bool,
 ) -> Result<Vec<&'static str>, String> {
-    let mut readable = Vec::new();
-    for part in MYSQL_STORED_CODE {
+    let is_readable = async |part| {
         let (args, env) = build_mysql_part_args(config, mariadb_client, part)?;
         let dump = Command::new(binary)
             .args(args)
@@ -271,13 +270,20 @@ async fn readable_stored_code(
             .kill_on_drop(true)
             .status();
         // The backup itself says why it cannot connect.
-        if let Ok(Ok(status)) = tokio::time::timeout(std::time::Duration::from_secs(60), dump).await
-            && status.success()
-        {
-            readable.push(part);
-        }
-    }
-    Ok(readable)
+        let limit = std::time::Duration::from_secs(20);
+        Ok::<_, String>(match tokio::time::timeout(limit, dump).await {
+            Ok(status) => status.is_ok_and(|status| status.success()),
+            Err(_) => true,
+        })
+    };
+    let [routines, events] = MYSQL_STORED_CODE;
+    let (has_routines, has_events) = tokio::try_join!(is_readable(routines), is_readable(events))?;
+    let parts = [(routines, has_routines), (events, has_events)];
+    Ok(parts
+        .into_iter()
+        .filter(|(_, readable)| *readable)
+        .map(|(part, _)| part)
+        .collect())
 }
 
 /// Tells MariaDB's client from MySQL's: either can be installed under the same

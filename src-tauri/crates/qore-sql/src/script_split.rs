@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use crate::migration_split::{
     SplitDialect, SplitError, comment_end, dialect_for, executable_comment_body, is_comment_only,
-    is_procedural, is_word_byte, scan_go_batches, skip_opaque,
+    is_procedural, is_word_byte, push_go_batches, skip_opaque,
 };
 use crate::safety::writes_again;
 
@@ -50,7 +50,16 @@ pub fn statement_spans(driver_id: &str, sql: &str) -> Vec<StatementSpan> {
     let mut texts: Vec<&str> = splitter.statements.iter().map(|s| s.text).collect();
     if !is_split {
         let end = texts.last().map_or(0, |last| start_of(last) + last.len());
-        let rest = sql[end..]
+        let rest = &sql[end..];
+        // What separates the batches is not part of the next one.
+        let is_separator = |line: &str| {
+            let line = line.trim();
+            line.is_empty() || line == ";" || line.eq_ignore_ascii_case("go")
+        };
+        let separators = rest
+            .split_inclusive('\n')
+            .take_while(|line| splitter.dialect.go_batch && is_separator(line));
+        let rest = rest[separators.map(str::len).sum::<usize>()..]
             .trim_start_matches(|c: char| c == ';' || c.is_whitespace())
             .trim_end();
         texts.extend((!rest.is_empty()).then_some(rest));
@@ -123,14 +132,17 @@ impl<'a> Splitter<'a> {
         if !self.dialect.go_batch {
             return self.split(0..self.sql.len());
         }
-        for batch in scan_go_batches(self.sql, self.dialect)? {
+        let mut batches = Vec::new();
+        let scanned = push_go_batches(self.sql, self.dialect, &mut batches);
+        batches.extend(scanned.as_ref().ok().map(|start| *start..self.sql.len()));
+        for batch in batches {
             if is_one_batch(&self.sql[batch.clone()], self.dialect)? {
                 self.push(batch);
             } else {
                 self.split(batch)?;
             }
         }
-        Ok(())
+        scanned.map(drop)
     }
 
     fn split(&mut self, range: Range<usize>) -> Result<(), SplitError> {
@@ -713,6 +725,11 @@ SELECT 1;
         ] {
             assert_eq!(spans("sqlserver", sql), [write(sql)]);
         }
+        let read = |sql: &str| (sql.to_string(), false);
+        assert_eq!(
+            spans("sqlserver", "SELECT 1;\nGO\n\nSELECT 'oops\nGO\nSELECT 2"),
+            [read("SELECT 1"), write("SELECT 'oops\nGO\nSELECT 2")]
+        );
         assert!(statement_spans("sqlite", " ; -- nothing").is_empty());
     }
 

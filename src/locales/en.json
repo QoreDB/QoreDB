@@ -1549,7 +1549,7 @@
     "updateConfirmDescription": "You are about to update {{column}} in {{table}}.",
     "updateConfirmLabel": "Update value",
     "updateSuccess": "Row updated successfully",
-    "rowNotFound": "This row no longer exists, or its key has changed. Nothing was modified: refresh the table.",
+    "rowNotFound": "No row was changed: it no longer exists, its key has changed, or a trigger replaced the operation. Refresh the table.",
     "updateReloaded": "Change saved. Reloading the table to keep the view consistent.",
     "updateError": "Failed to update row",
     "updateNoPrimaryKey": "Inline edit requires a primary key",

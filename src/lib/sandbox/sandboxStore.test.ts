@@ -4,9 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notify } from '../notify';
 import {
   acknowledgeSandboxChanges,
+  addSandboxChange,
   createBulkInsertChanges,
+  deactivateSandbox,
   getSandboxBackup,
   getSandboxSession,
+  keepSandboxOf,
   saveSandboxBackup,
   saveSandboxState,
 } from './sandboxStore';
@@ -66,6 +69,15 @@ describe('sandbox confirmed revisions', () => {
 
     save([]);
     saveSandboxBackup('connection', 'session');
+    expect(getSandboxBackup('connection')?.changes).toEqual([]);
+  });
+
+  it('follows the changes whatever is on screen', () => {
+    keepSandboxOf('session', 'connection');
+    save([change('one')]);
+    addSandboxChange(change('two'));
+    expect(getSandboxBackup('connection')?.changes).toHaveLength(2);
+    deactivateSandbox('session', true);
     expect(getSandboxBackup('connection')?.changes).toEqual([]);
   });
 

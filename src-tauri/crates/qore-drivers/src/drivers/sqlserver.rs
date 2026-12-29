@@ -206,9 +206,22 @@ impl StatementConnection<'_> {
         match &mut self {
             Self::Transaction(conn) => {
                 if let Some(client) = conn.as_mut() {
-                    // Without an answer, the transaction stays to be finished.
-                    if transaction_count(client).await == Some(0) {
+                    // Without an answer, the transaction stays to be finished: what
+                    // follows must not be committed on its own.
+                    let was_closed = client.is_unusable();
+                    let has_ended = !was_closed && transaction_count(client).await == Some(0);
+                    if has_ended {
                         **conn = None;
+                    }
+                    if was_closed || has_ended {
+                        return result.map_err(|error| match error {
+                            EngineError::ExecutionError { message } => {
+                                EngineError::execution_error(format!(
+                                    "{message} (the open transaction was rolled back)"
+                                ))
+                            }
+                            error => error,
+                        });
                     }
                 }
             }
@@ -865,9 +878,13 @@ impl DataEngine for SqlServerDriver {
         limit: u32,
     ) -> EngineResult<QueryResult> {
         let schema = namespace.schema.as_deref().unwrap_or("dbo");
+        let select = {
+            let session = self.get_session(session).await?;
+            let mut conn = session.statement_connection(QueryId::new()).await?;
+            ReadableColumns::of(&mut conn, schema, table).await.select
+        };
         let query = format!(
-            "SELECT TOP {} * FROM {}.{}",
-            limit,
+            "SELECT TOP {limit} {select} FROM {}.{}",
             Self::quote_ident(schema),
             Self::quote_ident(table)
         );
@@ -1454,10 +1471,18 @@ impl DataEngine for SqlServerDriver {
             let binary = Self::binary_columns(&mssql_session, schema, table).await;
             bytes::restore_filters(&mut options.filters, &binary);
         }
-        let mut conn = mssql_session.statement_connection(QueryId::new()).await?;
         let active = options
             .query_id
             .map(|id| mssql_session.active_queries.start(id));
+        let connection = || async {
+            let conn = mssql_session.statement_connection(QueryId::new());
+            match &active {
+                Some(active) => active.run(conn).await,
+                None => conn.await,
+            }
+        };
+        let mut conn = connection().await?;
+        let in_transaction = matches!(conn, StatementConnection::Transaction(_));
         let readable = ReadableColumns::of(&mut conn, schema, table).await;
 
         let table_ref = format!("{}.{}", Self::quote_ident(schema), Self::quote_ident(table));
@@ -1620,8 +1645,19 @@ impl DataEngine for SqlServerDriver {
 
         let total_rows = if options.wants_exact_total() {
             let count_sql = format!("SELECT COUNT_BIG(*) FROM {}{}", table_ref, where_sql);
-            let total_rows = read_rows(&mut conn, &count_sql, active.as_ref())
-                .await?
+            let aside = if in_transaction {
+                drop(conn);
+                let rows = read_aside(&mssql_session, &count_sql, active.as_ref()).await;
+                conn = connection().await?;
+                rows?
+            } else {
+                None
+            };
+            let rows = match aside {
+                Some(rows) => rows,
+                None => read_rows(&mut conn, &count_sql, active.as_ref()).await?,
+            };
+            let total_rows = rows
                 .first()
                 .and_then(|row| row.get::<i64, _>(0))
                 .unwrap_or(0);
@@ -1678,7 +1714,23 @@ impl DataEngine for SqlServerDriver {
             )
         };
 
-        let data_rows = read_rows(&mut conn, &data_sql, active.as_ref()).await?;
+        let has_values = !where_sql.is_empty() || !cursor_values.is_empty();
+        if in_transaction && has_values {
+            // A value that does not fit its column would end the transaction.
+            read_aside(&mssql_session, &data_sql, active.as_ref()).await?;
+        }
+        let data_rows = read_rows(&mut conn, &data_sql, active.as_ref()).await;
+        let estimate = match &data_rows {
+            Ok(_)
+                if total_rows.is_none()
+                    && options.wants_any_total()
+                    && options.estimate_matches_scope() =>
+            {
+                Some(partition_row_estimate(&mut conn, schema, table).await)
+            }
+            _ => None,
+        };
+        let data_rows = conn.settle(&data_sql, data_rows).await?;
 
         let columns = if let Some(first) = data_rows.first() {
             get_column_info(first.columns())
@@ -1722,8 +1774,7 @@ impl DataEngine for SqlServerDriver {
             paginated = paginated.with_keyset(next_cursor);
         }
 
-        if total_rows.is_none() && options.wants_any_total() && options.estimate_matches_scope() {
-            let estimate = partition_row_estimate(&mut conn, schema, table).await;
+        if let Some(estimate) = estimate {
             return Ok(paginated.with_estimate(estimate, None));
         }
 
@@ -2350,6 +2401,31 @@ async fn read_rows(
     }
 }
 
+/// Reads outside the transaction of the session, which neither an error nor a
+/// cancellation can then end. It sees what the transaction has written, but for
+/// the tables it holds whole, such as a new one: `None`.
+async fn read_aside(
+    session: &SqlServerSession,
+    sql: &str,
+    active: Option<&ActiveQuery<'_>>,
+) -> EngineResult<Option<Vec<tiberius::Row>>> {
+    let conn = session.pool.get().await.map_err(|e| {
+        EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
+    })?;
+    let mut conn = StatementConnection::Pooled(conn);
+    // The settings end with the batch. The one inside is compiled, which waits for
+    // locks too, once they apply.
+    let nested = |sql: &str| format!("EXEC sys.sp_executesql N'{}'", sql.replace('\'', "''"));
+    let sql = nested(&format!(
+        "SET LOCK_TIMEOUT 2000; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; {}",
+        nested(&with_iso_dates(sql.to_string()))
+    ));
+    match read_rows(&mut conn, &sql, active).await {
+        Err(error) if error.to_string().contains("code: 1222,") => Ok(None),
+        rows => rows.map(Some),
+    }
+}
+
 /// `datetime` reads `2024-03-05` in the order that the language of the login
 /// gives to its dates. The setting ends with the batch of `sp_executesql`.
 fn with_iso_dates(sql: String) -> String {
@@ -2497,7 +2573,15 @@ fn format_filter_value(value: &Value) -> String {
         Value::Null => "NULL".to_string(),
         Value::Bool(b) => if *b { "1" } else { "0" }.to_string(),
         Value::Int(i) => i.to_string(),
-        Value::Float(f) => format!("{}", f),
+        Value::Float(f) => {
+            // A literal has 38 digits at most without an exponent.
+            let plain = f.to_string();
+            if plain.len() > 38 {
+                format!("{f:e}")
+            } else {
+                plain
+            }
+        }
         Value::Text(s) => format!("N'{}'", s.replace('\'', "''")),
         Value::Bytes(b) => {
             let hex: String = b.iter().map(|byte| format!("{:02X}", byte)).collect();
@@ -2609,6 +2693,8 @@ mod tests {
             format_filter_value(&Value::Text("it's".to_string())),
             "N'it''s'"
         );
+        assert_eq!(format_filter_value(&Value::Float(0.5)), "0.5");
+        assert_eq!(format_filter_value(&Value::Float(3.3e300)), "3.3e300");
     }
 
     fn base_config() -> ConnectionConfig {

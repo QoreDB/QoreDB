@@ -5,7 +5,8 @@
 use lru::LruCache;
 use sqlparser::{
     ast::{
-        Query, Select, SetExpr, Statement, TransactionAccessMode, TransactionMode, UtilityOption,
+        OutputClause, Query, Select, SetExpr, Statement, TransactionAccessMode, TransactionMode,
+        UtilityOption,
     },
     dialect::{
         BigQueryDialect, Dialect, DuckDbDialect, GenericDialect, MsSqlDialect, MySqlDialect,
@@ -592,6 +593,15 @@ fn statement_returns_rows(statement: &Statement) -> bool {
             | SetExpr::Merge(write) => statement_returns_rows(write),
             _ => true,
         },
+        Statement::Merge { output, .. } => output.as_ref().is_some_and(|output| {
+            !matches!(
+                output,
+                OutputClause::Output {
+                    into_table: Some(_),
+                    ..
+                }
+            )
+        }),
         Statement::Explain { .. }
         | Statement::ExplainTable { .. }
         | Statement::ShowFunctions { .. }
@@ -1372,6 +1382,13 @@ mod tests {
         ] {
             let sql = format!("WITH c AS (SELECT 1 AS a) {write}");
             assert_eq!(returns_rows("postgres", &sql), Ok(expected), "{sql}");
+        }
+        for (output, expected) in [("", false), (" OUTPUT $action, inserted.a", true)] {
+            let sql = format!(
+                "WITH c AS (SELECT 1 AS a) MERGE INTO t USING c ON t.a = c.a \
+                 WHEN NOT MATCHED THEN INSERT (a) VALUES (c.a){output}"
+            );
+            assert_eq!(returns_rows("sqlserver", &sql), Ok(expected), "{sql}");
         }
         assert_eq!(
             returns_rows("motherduck", "INSERT INTO t VALUES (1); SELECT * FROM t"),

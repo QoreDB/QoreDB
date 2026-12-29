@@ -5,7 +5,7 @@
 
 use super::row_writes::{count, row, run, through_the_interface};
 use super::*;
-use qore_core::types::{ColumnFilter, FilterOperator};
+use qore_core::types::{ColumnFilter, CountMode, FilterOperator};
 use std::time::Instant;
 
 fn text(value: &str) -> Value {
@@ -380,4 +380,151 @@ async fn sqlserver_says_at_once_that_it_cannot_connect() {
     let error = connected.expect_err("nothing listens there").to_string();
     assert!(error.contains(&format!(":{port} - ")), "{error}");
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// Neither a filter that does not fit its column nor a cancelled count may cost
+/// the user what is not committed yet.
+#[tokio::test]
+async fn sqlserver_grid_spares_the_transaction() -> EngineResult<()> {
+    let Some((driver, session, config)) = connect_or_skip(
+        connect_sqlserver().await,
+        Service::SqlServer,
+        "grid transaction",
+    )?
+    else {
+        return Ok(());
+    };
+    let driver: &dyn DataEngine = driver.as_ref();
+    let namespace = Namespace::with_schema(config.database.unwrap(), "dbo");
+    let (table, new, wide) = (unique_name("grid"), unique_name("new"), unique_name("wide"));
+    for sql in [
+        format!("CREATE TABLE {table} (id INT PRIMARY KEY, code VARCHAR(10))"),
+        format!(
+            "CREATE VIEW {wide} AS SELECT 1 AS id \
+             FROM sys.all_columns a, sys.all_columns b, sys.all_columns c"
+        ),
+    ] {
+        run(driver, session, &sql).await;
+    }
+    driver.begin_transaction(session).await?;
+    run(
+        driver,
+        session,
+        &format!("INSERT INTO {table} VALUES (1, 'a'), (2, '7')"),
+    )
+    .await;
+    run(
+        driver,
+        session,
+        &format!("CREATE TABLE {new} (id INT PRIMARY KEY)"),
+    )
+    .await;
+    run(driver, session, &format!("INSERT INTO {new} VALUES (1)")).await;
+
+    let options = |column: &str, value| TableQueryOptions {
+        page_size: Some(10),
+        filters: Some(vec![ColumnFilter {
+            column: column.into(),
+            operator: FilterOperator::Eq,
+            value,
+            options: Default::default(),
+        }]),
+        count_mode: Some(CountMode::Exact),
+        ..Default::default()
+    };
+    for (name, value, found) in [(&table, 2, 1), (&table, 3, 0), (&new, 1, 1)] {
+        let page = driver
+            .query_table(session, &namespace, name, options("id", Value::Int(value)))
+            .await?;
+        assert_eq!(page.result.rows.len(), found);
+        assert_eq!(page.total_rows, Some(found as u64));
+    }
+    for (column, value) in [("id", text("abc")), ("code", Value::Int(7))] {
+        for count_mode in [CountMode::Exact, CountMode::None] {
+            let mut wrong = options(column, value.clone());
+            wrong.count_mode = Some(count_mode);
+            let error = driver.query_table(session, &namespace, &table, wrong).await;
+            assert!(!error.unwrap_err().to_string().contains("rolled back"));
+        }
+    }
+
+    let query_id = QueryId::new();
+    let count_all = TableQueryOptions {
+        page_size: Some(1),
+        count_mode: Some(CountMode::Exact),
+        query_id: Some(query_id),
+        ..Default::default()
+    };
+    let (counted, cancelled) = tokio::join!(
+        driver.query_table(session, &namespace, &wide, count_all),
+        async {
+            sleep(Duration::from_millis(500)).await;
+            driver.cancel(session, Some(query_id)).await
+        }
+    );
+    cancelled?;
+    counted.expect_err("it was cancelled");
+
+    assert_eq!(count(driver, session, &table).await, 2);
+    let settings = "SELECT CAST(transaction_isolation_level AS INT), lock_timeout \
+                    FROM sys.dm_exec_sessions WHERE session_id = @@SPID";
+    driver.rollback(session).await?;
+    for _ in 0..3 {
+        let kept = driver.execute(session, settings, QueryId::new()).await?;
+        assert_eq!(format!("{:?}", kept.rows[0].values), "[Int(2), Int(-1)]");
+    }
+    assert_eq!(count(driver, session, &table).await, 0);
+
+    // What ends the transaction says so.
+    driver.begin_transaction(session).await?;
+    let unreadable = "SELECT SERVERPROPERTY('ProductVersion')";
+    let error = driver.execute(session, unreadable, QueryId::new()).await;
+    assert!(error.unwrap_err().to_string().contains("rolled back"));
+    let insert = format!("INSERT INTO {table} VALUES (9, 'z')");
+    assert!(
+        driver
+            .execute(session, &insert, QueryId::new())
+            .await
+            .is_err()
+    );
+    driver.rollback(session).await?;
+    assert_eq!(count(driver, session, &table).await, 0);
+
+    run(driver, session, &format!("DROP VIEW {wide}")).await;
+    run(driver, session, &format!("DROP TABLE {table}")).await;
+    driver.disconnect(session).await
+}
+
+/// `TWFu` is a text, and what the bytes of `Man` are shown as.
+#[tokio::test]
+async fn sqlite_tells_a_text_from_the_bytes_it_could_stand_for() -> EngineResult<()> {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let driver = SqliteDriver::new();
+    let config = ConnectionConfig {
+        driver: "sqlite".into(),
+        host: file.path().to_str().unwrap().into(),
+        ..Default::default()
+    };
+    let session = driver.connect(&config).await?;
+    let namespace = Namespace::new("main");
+    for (table, column) in [("texts", "TEXT"), ("bytes", "BLOB")] {
+        run(
+            &driver,
+            session,
+            &format!("CREATE TABLE {table} (id {column} PRIMARY KEY)"),
+        )
+        .await;
+        run(
+            &driver,
+            session,
+            &format!("INSERT INTO {table} VALUES ('TWFu'), ('Man')"),
+        )
+        .await;
+        let key = row(&[("id", text("TWFu"))]);
+        let deleted = driver.delete_row(session, &namespace, table, &key).await?;
+        assert_eq!(deleted.affected_rows, Some(1), "{table}");
+    }
+    assert_eq!(count(&driver, session, "texts WHERE id = 'Man'").await, 1);
+    assert_eq!(count(&driver, session, "bytes WHERE id = 'TWFu'").await, 1);
+    driver.disconnect(session).await
 }

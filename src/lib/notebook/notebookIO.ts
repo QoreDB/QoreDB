@@ -7,7 +7,7 @@ import i18n from '../../i18n';
 import { notify } from '../notify';
 import { getWorkspaceState } from '../stores/workspaceStore';
 import type { QoreNotebook } from './notebookTypes';
-import { draftKey, isNotebookClosed } from './openNotebooks';
+import { copyKey, draftKey, isNotebookClosed } from './openNotebooks';
 
 const QNB_FILTER = [{ name: 'QoreDB Notebook', extensions: ['qnb'] }];
 
@@ -187,12 +187,25 @@ export function saveDraft(tabId: string, notebook: QoreNotebook): boolean {
   }
 }
 
-export function loadDraft(tabId: string): QoreNotebook | null {
+function loadStored(key: string): QoreNotebook | null {
   try {
-    const raw = localStorage.getItem(draftKey(tabId));
+    const raw = localStorage.getItem(key);
     return raw ? parseNotebook(raw) : null;
   } catch {
     return null;
+  }
+}
+
+export const loadDraft = (tabId: string) => loadStored(draftKey(tabId));
+export const loadCopy = (tabId: string) => loadStored(copyKey(tabId));
+
+/** Without its results, and without a word when there is no room left. */
+export function saveCopy(tabId: string, notebook: QoreNotebook): void {
+  if (isNotebookClosed(tabId)) return;
+  try {
+    localStorage.setItem(copyKey(tabId), JSON.stringify(stripForSave(notebook, false)));
+  } catch {
+    localStorage.removeItem(copyKey(tabId));
   }
 }
 

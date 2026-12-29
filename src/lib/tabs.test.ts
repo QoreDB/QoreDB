@@ -8,6 +8,7 @@ import {
   createMigrationsTab,
   createNotebookTab,
   createQueryTab,
+  createSchemaDiffTab,
   createTableTab,
   createTimeTravelTab,
   showsSameContent,
@@ -28,6 +29,12 @@ describe('showsSameContent', () => {
   it('finds a table that is already open', () => {
     expect(showsSameContent(createTableTab(ns, 'a'), createTableTab(ns, 'a'))).toBe(true);
     expect(showsSameContent(createTableTab(ns, 'a'), createTableTab(ns, 'b'))).toBe(false);
+  });
+
+  it('compares the connections of a schema diff', () => {
+    const [ab, ac] = ['b', 'c'].map(right => createSchemaDiffTab('a', right));
+    expect(showsSameContent(ab, ab)).toBe(true);
+    expect(showsSameContent(ab, ac)).toBe(false);
   });
 
   it('never takes a notebook, a query or a comparison for another', () => {

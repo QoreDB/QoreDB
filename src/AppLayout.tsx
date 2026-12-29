@@ -12,7 +12,12 @@ import {
   UI_EVENT_REFRESH_TABLE,
   UI_EVENT_TOGGLE_SANDBOX,
 } from '@/lib/events/uiEvents';
-import { activateSandbox, isSandboxActive, subscribeSandbox } from '@/lib/sandbox/sandboxStore';
+import {
+  activateSandbox,
+  isSandboxActive,
+  keepSandboxOf,
+  subscribeSandbox,
+} from '@/lib/sandbox/sandboxStore';
 import { getShortcut } from '@/utils/platform';
 import { AppOverlays } from './components/AppOverlays';
 import { DatabaseBrowser, type DatabaseBrowserTab } from './components/Browser/DatabaseBrowser';
@@ -253,6 +258,8 @@ export function AppLayout() {
 
   const [unreachableTabId, setUnreachableTabId] = useState<string | null>(null);
   const connectingTabId = useRef<string | null>(null);
+  const shownTabId = useRef(activeTabId);
+  shownTabId.current = activeTabId;
   const isForeignTab =
     activeTab !== undefined &&
     activeConnection !== null &&
@@ -265,7 +272,7 @@ export function AppLayout() {
     setUnreachableTabId(null);
     void switchToConnection(activeTab.connectionId, tabId).then(connected => {
       if (connectingTabId.current === tabId) connectingTabId.current = null;
-      if (!connected) setUnreachableTabId(tabId);
+      if (!connected && shownTabId.current === tabId) setUnreachableTabId(tabId);
     });
   }, [activeTab?.connectionId, activeTab?.id, switchToConnection]);
 
@@ -383,13 +390,13 @@ export function AppLayout() {
   const handleTabSelect = useCallback(
     (tabId: string) => {
       const target = tabs.find(t => t.id === tabId);
-      if (target?.connectionId && target.connectionId !== activeConnection?.id) {
-        void switchToConnection(target.connectionId, tabId);
-        return;
-      }
       setActiveTabId(tabId);
+      // With a session open, the tab connects by itself, or says why it cannot.
+      if (!activeConnection && target?.connectionId && belongsToAnotherConnection(target)) {
+        void switchToConnection(target.connectionId, tabId);
+      }
     },
-    [tabs, activeConnection?.id, switchToConnection, setActiveTabId]
+    [tabs, activeConnection, switchToConnection, setActiveTabId]
   );
 
   const handleNewNotebook = useCallback(() => {
@@ -617,6 +624,10 @@ export function AppLayout() {
     }
     emitUiEvent(UI_EVENT_OPEN_HISTORY);
   }, [activeTab?.namespace, activeTab?.type, openTab, sessionId, t]);
+
+  useEffect(() => {
+    if (sessionId && activeConnection?.id) keepSandboxOf(sessionId, activeConnection.id);
+  }, [sessionId, activeConnection?.id]);
 
   const { exitSandbox, exitDialog: sandboxExitDialog } = useSandboxExit(sessionId);
   const handleToggleSandbox = useCallback(() => {

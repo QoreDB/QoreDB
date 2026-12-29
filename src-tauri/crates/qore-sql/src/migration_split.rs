@@ -498,9 +498,21 @@ fn match_go(bytes: &[u8], i: usize) -> Result<Option<usize>, SplitError> {
 }
 
 pub(crate) fn scan_go_batches(sql: &str, d: SplitDialect) -> Result<Vec<Range<usize>>, SplitError> {
+    let mut out = Vec::new();
+    let start = push_go_batches(sql, d, &mut out)?;
+    out.push(start..sql.len());
+    Ok(out)
+}
+
+/// The batches that end with `GO`, up to an error if there is one. Returns where
+/// the last batch starts.
+pub(crate) fn push_go_batches(
+    sql: &str,
+    d: SplitDialect,
+    out: &mut Vec<Range<usize>>,
+) -> Result<usize, SplitError> {
     let bytes = sql.as_bytes();
     let len = bytes.len();
-    let mut out = Vec::new();
     let mut start = 0usize;
     let mut i = 0usize;
     while i < len {
@@ -516,8 +528,7 @@ pub(crate) fn scan_go_batches(sql: &str, d: SplitDialect) -> Result<Vec<Range<us
         }
         i += 1;
     }
-    out.push(start..len);
-    Ok(out)
+    Ok(start)
 }
 
 fn scan_semicolons(

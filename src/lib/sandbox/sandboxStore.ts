@@ -46,7 +46,16 @@ function generateChangeId(): string {
   return `change_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
 }
 
+const connections = new Map<string, string>();
+
+/** The changes of `sessionId` are kept from now on under its connection. */
+export function keepSandboxOf(sessionId: string, connectionId: string): void {
+  connections.set(sessionId, connectionId);
+}
+
 function notifyListeners(sessionId: string): void {
+  const connectionId = connections.get(sessionId);
+  if (connectionId) saveSandboxBackup(connectionId, sessionId);
   listeners.forEach(listener => {
     try {
       listener(sessionId);

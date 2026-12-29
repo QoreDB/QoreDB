@@ -107,6 +107,11 @@ export function showsSameContent(open: OpenTab, tab: OpenTab): boolean {
         open.timeTravelNamespace?.database === tab.timeTravelNamespace?.database &&
         open.timeTravelNamespace?.schema === tab.timeTravelNamespace?.schema
       );
+    case 'schema-diff':
+      return (
+        open.schemaDiffLeftConnectionId === tab.schemaDiffLeftConnectionId &&
+        open.schemaDiffRightConnectionId === tab.schemaDiffRightConnectionId
+      );
     default:
       return true;
   }

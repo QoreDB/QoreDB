@@ -50,7 +50,6 @@ import {
   getSandboxSession,
   importChanges,
   isSandboxActive,
-  saveSandboxBackup,
   subscribeSandbox,
   subscribeSandboxPreferences,
 } from '@/lib/sandbox/sandboxStore';
@@ -554,12 +553,11 @@ export function TableBrowser({
     const unsubscribe = subscribeSandbox(changedSessionId => {
       if (changedSessionId === sessionId) {
         loadSandboxState();
-        if (connectionId) saveSandboxBackup(connectionId, sessionId);
       }
     });
 
     return unsubscribe;
-  }, [sessionId, namespace, tableName, sandboxPrefs.autoCollapsePanel, connectionId]);
+  }, [sessionId, namespace, tableName, sandboxPrefs.autoCollapsePanel]);
 
   useEffect(() => {
     return () => {
@@ -1071,7 +1069,12 @@ export function TableBrowser({
             }
           }}
         >
-          <DialogContent className="max-w-md">
+          {/* The next change would replace them: the user has to choose. */}
+          <DialogContent
+            className="max-w-md [&>button]:hidden"
+            onEscapeKeyDown={event => event.preventDefault()}
+            onInteractOutside={event => event.preventDefault()}
+          >
             <DialogHeader>
               <DialogTitle>{t('sandbox.restore.title')}</DialogTitle>
             </DialogHeader>

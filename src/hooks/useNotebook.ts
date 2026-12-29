@@ -19,6 +19,7 @@ import {
   clearDraft,
   loadDraft,
   openNotebookFromFile,
+  saveCopy,
   saveDraft,
   saveNotebookToFile,
 } from '../lib/notebook/notebookIO';
@@ -218,6 +219,10 @@ export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
     },
     [tabId]
   );
+
+  useEffect(() => {
+    if (!isDirty && (path || initialQuery)) saveCopy(tabId, notebookRef.current);
+  }, [tabId, isDirty, path, initialQuery]);
 
   // --- Auto-save draft every 30s ---
   useEffect(() => {

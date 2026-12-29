@@ -10,8 +10,8 @@ import {
   getCrashRecoverySnapshot,
   saveCrashRecoverySnapshot,
 } from '@/lib/diagnostics/crashRecovery';
-import { loadDraft, readNotebook } from '@/lib/notebook/notebookIO';
-import { keepNotebook } from '@/lib/notebook/openNotebooks';
+import { loadCopy, loadDraft, readNotebook } from '@/lib/notebook/notebookIO';
+import { getOpenNotebook, keepNotebook } from '@/lib/notebook/openNotebooks';
 import { notify } from '@/lib/notify';
 import type { OpenTab } from '@/lib/tabs';
 import { connectSavedConnection, findConnection, type SavedConnection } from '@/lib/tauri';
@@ -130,12 +130,14 @@ export function useRecovery() {
 
       const lostTabs = new Set<string>();
       for (const { id, type, title, notebookPath: path } of state.snapshot.tabs) {
-        if (type !== 'notebook' || !path || loadDraft(id)) continue;
-        // A file picked before the restart may no longer be readable. Its tab
-        // would come back empty.
-        try {
-          keepNotebook(id, { notebook: await readNotebook(path), path, isDirty: false });
-        } catch {
+        if (type !== 'notebook' || loadDraft(id)) continue;
+        const notebook = path && (await readNotebook(path).catch(() => null));
+        // A file picked before the restart is usually no longer readable: what the
+        // tab showed comes back as changes to save again.
+        const copy = notebook ? null : loadCopy(id);
+        if (notebook) keepNotebook(id, { notebook, path, isDirty: false });
+        else if (copy) keepNotebook(id, { notebook: copy, path: null, isDirty: Boolean(path) });
+        else if (path) {
           lostTabs.add(id);
           notify.warning(t('recovery.notebookToReopen', { name: title }), { description: path });
         }
@@ -158,6 +160,12 @@ export function useRecovery() {
           if (query) {
             restored.initialQuery = query;
           }
+        }
+
+        if (tab.type === 'notebook') {
+          const open = getOpenNotebook(tab.id);
+          restored.notebookPath = open?.path ?? undefined;
+          restored.notebookDirty = open ? open.isDirty : loadDraft(tab.id) !== null;
         }
 
         return restored;

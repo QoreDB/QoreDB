@@ -1550,7 +1550,7 @@
     "updateConfirmDescription": "Vous êtes sur le point de modifier {{column}} dans {{table}}.",
     "updateConfirmLabel": "Modifier la valeur",
     "updateSuccess": "Ligne modifiée avec succès",
-    "rowNotFound": "Cette ligne n’existe plus, ou sa clé a changé. Rien n’a été modifié : actualisez le tableau.",
+    "rowNotFound": "Aucune ligne modifiée : elle n’existe plus, sa clé a changé, ou un déclencheur a remplacé l’opération. Actualisez le tableau.",
     "updateReloaded": "Modification enregistrée. Actualisation du tableau pour garder une vue cohérente.",
     "updateError": "Échec de la modification de la ligne",
     "updateNoPrimaryKey": "L’édition inline nécessite une clé primaire",

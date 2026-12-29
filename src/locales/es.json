@@ -221,7 +221,8 @@
     "discard": "Descartar",
     "missingConnection": "Conexión guardada no encontrada.",
     "restoreFailed": "Error al restaurar la sesión.",
-    "differentWorkspace": "La sesión anterior pertenece a otro espacio de trabajo. Cambie a ese espacio para restaurarla."
+    "differentWorkspace": "La sesión anterior pertenece a otro espacio de trabajo. Cambie a ese espacio para restaurarla.",
+    "notebookToReopen": "No se pudo volver a leer el notebook «{{name}}»: ábralo de nuevo desde su archivo."
   },
   "updates": {
     "available": "Actualización {{version}} disponible",
@@ -463,7 +464,15 @@
       "clientKey": "Clave privada de cliente",
       "clientKeyHint": "Clave PEM sin cifrar del certificado de cliente (sslkey)."
     },
-    "createFile": "Crear un nuevo archivo de base de datos"
+    "createFile": "Crear un nuevo archivo de base de datos",
+    "unavailable": {
+      "connecting": "Conectando a {{name}}…",
+      "title": "{{name}} no está conectada",
+      "description": "Esta pestaña permanece oculta para no mostrar los datos de otra conexión.",
+      "retry": "Volver a conectar",
+      "copyQuery": "Copiar la consulta",
+      "unknown": "La conexión de esta pestaña"
+    }
   },
   "sidebar": {
     "connections": "Conexiones",
@@ -1400,7 +1409,8 @@
         "null": "NULL"
       }
     },
-    "success": "Consulta ejecutada en {{time}} ms"
+    "success": "Consulta ejecutada en {{time}} ms",
+    "explainOneStatement": "El plan se aplica a una sola instrucción: selecciónela o coloque el cursor en ella."
   },
   "results": {
     "affectedRows": "{{count}} fila(s) afectada(s) en {{time}}ms",
@@ -2134,7 +2144,8 @@
     "updateSuccess": "Documento actualizado exitosamente",
     "deleteConfirm": "¿Estás seguro de que quieres eliminar este documento?",
     "idLabel": "ID del documento (_id)",
-    "jsonLabel": "Documento JSON"
+    "jsonLabel": "Documento JSON",
+    "noTarget": "Indique primero la base de datos y la colección en la consulta."
   },
   "onboarding": {
     "skip": "Omitir",

@@ -2,10 +2,10 @@
 
 import { Trash } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import type { TableColumn } from '../../lib/tauri';
 import { Checkbox } from '../ui/checkbox';
 import { Label } from '../ui/label';
+import { RowValueInput } from './RowValueInput';
 
 interface RowModalExtraFieldsProps {
   columns: TableColumn[];
@@ -73,12 +73,11 @@ export function RowModalExtraFields({
             </div>
           </div>
 
-          <Input
+          <RowValueInput
             id={col.name}
             value={formData[col.name] || ''}
-            onChange={e => onInputChange(col.name, e.target.value)}
+            onValueChange={value => onInputChange(col.name, value)}
             disabled={nulls[col.name] || readOnly}
-            className="font-mono text-sm"
           />
         </div>
       ))}

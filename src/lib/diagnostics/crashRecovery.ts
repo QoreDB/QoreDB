@@ -21,6 +21,8 @@ export interface RecoveryTab {
   };
   tableName?: string;
   notebookPath?: string;
+  /** Missing from the snapshots of earlier versions. */
+  connectionId?: string;
 }
 
 export interface CrashRecoverySnapshot {

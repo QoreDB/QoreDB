@@ -5,26 +5,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { TooltipContent, TooltipRoot, TooltipTrigger } from '@/components/ui/tooltip';
-import {
-  activateSandbox,
-  deactivateSandbox,
-  getSandboxPreferences,
-  hasPendingChanges,
-  isSandboxActive,
-  subscribeSandbox,
-} from '@/lib/sandbox/sandboxStore';
+import { activateSandbox, isSandboxActive, subscribeSandbox } from '@/lib/sandbox/sandboxStore';
 import type { Environment } from '@/lib/tauri';
 import { cn } from '@/lib/utils';
 import { useLicense } from '@/providers/LicenseProvider';
 import { getShortcut } from '@/utils/platform';
+import { useSandboxExit } from './useSandboxExit';
 
 interface SandboxToggleProps {
   sessionId: string;
@@ -45,7 +32,7 @@ export function SandboxToggle({
   const { isFeatureEnabled } = useLicense();
   const sandboxUnlocked = isFeatureEnabled('sandbox');
   const [isActive, setIsActive] = useState(() => isSandboxActive(sessionId));
-  const [showConfirm, setShowConfirm] = useState(false);
+  const { exitSandbox, exitDialog } = useSandboxExit(sessionId, () => onToggle?.(false));
 
   // Subscribe to sandbox changes
   useEffect(() => {
@@ -59,14 +46,7 @@ export function SandboxToggle({
 
   const handleToggle = useCallback(() => {
     if (isActive) {
-      // Deactivating - check if there are pending changes
-      const prefs = getSandboxPreferences();
-      if (prefs.confirmOnDiscard && hasPendingChanges(sessionId)) {
-        setShowConfirm(true);
-        return;
-      }
-      deactivateSandbox(sessionId);
-      onToggle?.(false);
+      exitSandbox();
     } else {
       if (!sandboxUnlocked) {
         toast.info(t('license.features.sandbox'));
@@ -81,16 +61,7 @@ export function SandboxToggle({
         toast.warning(t('sandbox.envWarningProduction'));
       }
     }
-  }, [isActive, sessionId, onToggle, environment, t, sandboxUnlocked]);
-
-  const handleConfirmDeactivate = useCallback(
-    (clearChanges: boolean) => {
-      setShowConfirm(false);
-      deactivateSandbox(sessionId, clearChanges);
-      onToggle?.(false);
-    },
-    [sessionId, onToggle]
-  );
+  }, [isActive, sessionId, onToggle, environment, t, sandboxUnlocked, exitSandbox]);
 
   return (
     <>
@@ -119,25 +90,7 @@ export function SandboxToggle({
         </TooltipContent>
       </TooltipRoot>
 
-      <Dialog open={showConfirm} onOpenChange={setShowConfirm}>
-        <DialogContent className="">
-          <DialogHeader>
-            <DialogTitle>{t('sandbox.confirmDeactivate.title')}</DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">{t('sandbox.confirmDeactivate.message')}</p>
-          <DialogFooter className="gap-2">
-            <Button variant="outline" size="sm" onClick={() => setShowConfirm(false)}>
-              {t('common.cancel')}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => handleConfirmDeactivate(false)}>
-              {t('sandbox.confirmDeactivate.keepChanges')}
-            </Button>
-            <Button variant="destructive" size="sm" onClick={() => handleConfirmDeactivate(true)}>
-              {t('sandbox.confirmDeactivate.discardChanges')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {exitDialog}
     </>
   );
 }

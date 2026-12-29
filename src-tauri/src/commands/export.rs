@@ -8,6 +8,9 @@ use uuid::Uuid;
 use super::parse_session_id;
 use crate::export::types::{ExportCancelResponse, ExportConfig, ExportStartResponse};
 
+/// An export runs its query again.
+const MUTATION_BLOCKED: &str = "Only a query that reads can be exported";
+
 fn parse_export_id(id: &str) -> Result<String, String> {
     Uuid::parse_str(id).map_err(|e| format!("Invalid export ID: {}", e))?;
     Ok(id.to_string())
@@ -38,7 +41,7 @@ pub async fn start_export(
     // execute_query: read-only mode, production guards, dangerous-query and
     // safety-rule checks. Without this, an export could run an arbitrary
     // `DELETE … RETURNING *` on a read-only or production connection.
-    qore_service::query::preflight(
+    let preflight = qore_service::query::preflight(
         &session_manager,
         &query_rate_limiter,
         &interceptor,
@@ -50,6 +53,13 @@ pub async fn start_export(
         false,
     )
     .await?;
+    let writes = match preflight.is_sql_driver {
+        true => qore_sql::safety::writes_again(preflight.driver.driver_id(), &config.query),
+        false => preflight.is_mutation,
+    };
+    if writes {
+        return Err(MUTATION_BLOCKED.to_string());
+    }
 
     let export_id = match export_id {
         Some(id) => parse_export_id(&id)?,

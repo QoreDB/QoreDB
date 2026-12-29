@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Toaster } from 'sonner';
 import { ResizeHandle } from '@/components/ui/resize-handle';
@@ -12,24 +12,18 @@ import {
   UI_EVENT_REFRESH_TABLE,
   UI_EVENT_TOGGLE_SANDBOX,
 } from '@/lib/events/uiEvents';
-import {
-  activateSandbox,
-  deactivateSandbox,
-  getSandboxPreferences,
-  hasPendingChanges,
-  isSandboxActive,
-  subscribeSandbox,
-} from '@/lib/sandbox/sandboxStore';
+import { activateSandbox, isSandboxActive, subscribeSandbox } from '@/lib/sandbox/sandboxStore';
 import { getShortcut } from '@/utils/platform';
 import { AppOverlays } from './components/AppOverlays';
 import { DatabaseBrowser, type DatabaseBrowserTab } from './components/Browser/DatabaseBrowser';
 import { TableBrowser, type TableBrowserTab } from './components/Browser/TableBrowser';
+import { ConnectionUnavailable } from './components/Connection/ConnectionUnavailable';
 import { CustomTitlebar } from './components/CustomTitlebar';
 import { ConnectionDashboard } from './components/Dashboard/ConnectionDashboard';
 import { WelcomeScreen } from './components/Home/WelcomeScreen';
 import { LicenseGate } from './components/License/LicenseGate';
 import { QueryPanel } from './components/Query/QueryPanel';
-import { SandboxBorder } from './components/Sandbox';
+import { SandboxBorder, useSandboxExit } from './components/Sandbox';
 import type { SearchResult } from './components/Search/GlobalSearch';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import { useOpenNotebook } from './hooks/useOpenNotebook';
@@ -111,6 +105,7 @@ import { notify } from './lib/notify';
 import { splitContributionId } from './lib/plugins';
 import type { HistoryEntry } from './lib/query/history';
 import type { QueryLibraryItem } from './lib/query/queryLibrary';
+import { confirmDialog } from './lib/stores/confirmStore';
 import {
   handleEditConnection,
   openCreateBranchDialog,
@@ -126,6 +121,7 @@ import {
   useModalStore,
 } from './lib/stores/modalStore';
 import {
+  belongsToAnotherConnection,
   createChatTab,
   createDatabaseTab,
   createDiffTab,
@@ -255,17 +251,39 @@ export function AppLayout() {
     }
   }, [zenMode, t]);
 
+  const [unreachableTabId, setUnreachableTabId] = useState<string | null>(null);
+  const connectingTabId = useRef<string | null>(null);
+  const isForeignTab =
+    activeTab !== undefined &&
+    activeConnection !== null &&
+    belongsToAnotherConnection(activeTab, activeConnection.id);
+
+  const connectActiveTab = useCallback(() => {
+    if (!activeTab?.connectionId || connectingTabId.current === activeTab.id) return;
+    const tabId = activeTab.id;
+    connectingTabId.current = tabId;
+    setUnreachableTabId(null);
+    void switchToConnection(activeTab.connectionId, tabId).then(connected => {
+      if (connectingTabId.current === tabId) connectingTabId.current = null;
+      if (!connected) setUnreachableTabId(tabId);
+    });
+  }, [activeTab?.connectionId, activeTab?.id, switchToConnection]);
+
+  // Once: a connection that failed is only tried again on demand.
   useEffect(() => {
-    if (!sessionId || !activeConnection || !activeTab?.connectionId) return;
-    if (activeTab.connectionId === activeConnection.id) return;
-    void switchToConnection(activeTab.connectionId, activeTab.id);
-  }, [sessionId, activeConnection, activeTab?.connectionId, activeTab?.id, switchToConnection]);
+    if (!sessionId || !isForeignTab || activeTab?.id === unreachableTabId) return;
+    connectActiveTab();
+  }, [sessionId, isForeignTab, activeTab?.id, unreachableTabId, connectActiveTab]);
 
   useEffect(() => {
     setBeforeCloseTab((tabId: string) => {
       const tab = tabs.find(t => t.id === tabId);
       if (tab?.type === 'notebook' && tab.notebookDirty) {
-        return window.confirm(t('notebook.unsavedChanges'));
+        return confirmDialog({
+          title: t('notebook.unsavedChangesTitle'),
+          description: t('notebook.unsavedChanges'),
+          confirmLabel: t('notebook.unsavedDiscard'),
+        });
       }
       return true;
     });
@@ -600,31 +618,21 @@ export function AppLayout() {
     emitUiEvent(UI_EVENT_OPEN_HISTORY);
   }, [activeTab?.namespace, activeTab?.type, openTab, sessionId, t]);
 
+  const { exitSandbox, exitDialog: sandboxExitDialog } = useSandboxExit(sessionId);
   const handleToggleSandbox = useCallback(() => {
     if (!sessionId) {
       notify.error(t('query.noConnectionError'));
       return;
     }
-    const isActive = isSandboxActive(sessionId);
-    if (isActive) {
-      const prefs = getSandboxPreferences();
-      if (prefs.confirmOnDiscard && hasPendingChanges(sessionId)) {
-        const confirmExit = window.confirm(
-          `${t('sandbox.confirmDeactivate.title')}\n\n${t('sandbox.confirmDeactivate.message')}`
-        );
-        if (!confirmExit) return;
-        const discard = window.confirm(t('sandbox.confirmDeactivate.discardChanges'));
-        deactivateSandbox(sessionId, discard);
-        return;
-      }
-      deactivateSandbox(sessionId);
+    if (isSandboxActive(sessionId)) {
+      exitSandbox();
       return;
     }
     activateSandbox(sessionId);
     if (activeConnection?.environment === 'staging') notify.warning(t('sandbox.envWarningStaging'));
     if (activeConnection?.environment === 'production')
       notify.warning(t('sandbox.envWarningProduction'));
-  }, [activeConnection?.environment, sessionId, t]);
+  }, [activeConnection?.environment, exitSandbox, sessionId, t]);
 
   useEffect(() => {
     window.addEventListener(UI_EVENT_TOGGLE_SANDBOX, handleToggleSandbox);
@@ -1141,6 +1149,11 @@ export function AppLayout() {
               <ErrorBoundary fallbackLabel={t('errorBoundary.panelCrashed')}>
                 <Suspense fallback={<LazyTabFallback />}>
                   <AppContent
+                    connectionName={
+                      savedConnections.find(saved => saved.id === activeTab?.connectionId)?.name
+                    }
+                    isUnreachable={activeTab?.id === unreachableTabId}
+                    onConnectTab={connectActiveTab}
                     sessionId={sessionId}
                     driver={driver}
                     driverCapabilities={driverCapabilities}
@@ -1203,6 +1216,8 @@ export function AppLayout() {
         </Suspense>
       )}
 
+      {sandboxExitDialog}
+
       <AppOverlays
         onConnected={handleConnected}
         onConnectionSaved={handleConnectionSaved}
@@ -1240,6 +1255,10 @@ export function AppLayout() {
 // --- AppContent: main content area based on active tab ---
 
 interface AppContentProps {
+  /** Of the connection of the tab, which may not be the active one. */
+  connectionName?: string;
+  isUnreachable: boolean;
+  onConnectTab: () => void;
   sessionId: string | null;
   driver: Driver;
   driverCapabilities: DriverCapabilities | null;
@@ -1293,6 +1312,9 @@ function LazyTabFallback() {
 }
 
 function AppContent({
+  connectionName,
+  isUnreachable,
+  onConnectTab,
   sessionId,
   driver,
   driverCapabilities,
@@ -1345,6 +1367,17 @@ function AppContent({
         onRestoreSession={onRestoreSession}
         onDiscardRecovery={recovery.discard}
         onOpenSearch={onOpenSearch}
+      />
+    );
+  }
+
+  if (activeTab && belongsToAnotherConnection(activeTab, activeConnection?.id)) {
+    return (
+      <ConnectionUnavailable
+        connectionName={connectionName}
+        isConnecting={!isUnreachable}
+        query={queryDrafts[activeTab.id]}
+        onRetry={onConnectTab}
       />
     );
   }
@@ -1478,10 +1511,10 @@ function AppContent({
           connectionName={activeConnection?.name}
           connectionDatabase={activeConnection?.database}
           activeNamespace={activeTab.namespace}
-          initialPath={activeTab.notebookPath}
           initialQuery={queryDrafts[activeTab.id] ?? activeTab.initialQuery}
           onSchemaChange={onSchemaChange}
           onDirtyChange={dirty => onUpdateTab(activeTab.id, { notebookDirty: dirty })}
+          onPathChange={path => onUpdateTab(activeTab.id, { notebookPath: path ?? undefined })}
         />
       </div>
     );

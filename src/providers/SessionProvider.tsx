@@ -306,6 +306,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             title: tab.title,
             namespace: tab.namespace,
             tableName: tab.tableName,
+            notebookPath: tab.notebookPath,
+            connectionId: tab.connectionId,
           },
         ];
       }),
@@ -348,6 +350,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setSchemaRefreshTrigger(prev => prev + 1);
   }, []);
 
+  /** The tabs stay, with what they were editing. */
+  const closeSession = useCallback(() => {
+    sessionIdRef.current = null;
+    setSessionId(null);
+    setActiveConnection(null);
+    setDriverCapabilities(null);
+    setConnectionHealth('healthy');
+    setCurrentConnectionId(null);
+  }, [setCurrentConnectionId]);
+
   const disconnectActiveConnection = useCallback(async (): Promise<boolean> => {
     if (!sessionId) return true;
 
@@ -368,14 +380,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
     if (sessionIdRef.current !== currentSessionId) return false;
 
-    sessionIdRef.current = null;
-    setSessionId(null);
-    setActiveConnection(null);
-    setDriverCapabilities(null);
-    setConnectionHealth('healthy');
-    setCurrentConnectionId(null);
+    closeSession();
     return true;
-  }, [sessionId, setCurrentConnectionId]);
+  }, [closeSession, sessionId]);
 
   useEffect(() => {
     if (!sessionId) return;
@@ -555,9 +562,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               } catch (err) {
                 console.warn('Failed to disconnect previous session after reconnect failure', err);
               }
-              setSessionId(null);
-              setActiveConnection(null);
-              resetTabs({ currentConnectionId: null });
+              closeSession();
             }
           } catch (err) {
             if (attemptId !== reconnectAttemptRef.current) return;
@@ -571,14 +576,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
                 disconnectErr
               );
             }
-            setSessionId(null);
-            setActiveConnection(null);
-            resetTabs();
+            closeSession();
           }
         })();
       }
     },
-    [activeConnection, handleConnected, projectId, resetTabs, sessionId, t]
+    [activeConnection, closeSession, handleConnected, projectId, sessionId, t]
   );
 
   const value = useMemo<SessionContextValue>(

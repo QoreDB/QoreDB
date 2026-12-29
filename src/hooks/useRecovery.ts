@@ -10,6 +10,9 @@ import {
   getCrashRecoverySnapshot,
   saveCrashRecoverySnapshot,
 } from '@/lib/diagnostics/crashRecovery';
+import { loadDraft, readNotebook } from '@/lib/notebook/notebookIO';
+import { keepNotebook } from '@/lib/notebook/openNotebooks';
+import { notify } from '@/lib/notify';
 import type { OpenTab } from '@/lib/tabs';
 import { connectSavedConnection, findConnection, type SavedConnection } from '@/lib/tauri';
 import { useWorkspace } from '@/providers/WorkspaceProvider';
@@ -125,13 +128,29 @@ export function useRecovery() {
         return null;
       }
 
-      const restoredTabs: OpenTab[] = state.snapshot?.tabs.map(tab => {
+      const lostTabs = new Set<string>();
+      for (const { id, type, title, notebookPath: path } of state.snapshot.tabs) {
+        if (type !== 'notebook' || !path || loadDraft(id)) continue;
+        // A file picked before the restart may no longer be readable. Its tab
+        // would come back empty.
+        try {
+          keepNotebook(id, { notebook: await readNotebook(path), path, isDirty: false });
+        } catch {
+          lostTabs.add(id);
+          notify.warning(t('recovery.notebookToReopen', { name: title }), { description: path });
+        }
+      }
+
+      const snapshotConnectionId = state.snapshot.connectionId;
+      const keptTabs = state.snapshot.tabs.filter(tab => !lostTabs.has(tab.id));
+      const restoredTabs: OpenTab[] = keptTabs.map(tab => {
         const restored: OpenTab = {
           id: tab.id,
           type: tab.type,
           title: tab.title,
           namespace: tab.namespace,
           tableName: tab.tableName,
+          connectionId: tab.connectionId ?? snapshotConnectionId,
         };
 
         if (tab.type === 'query') {
@@ -162,7 +181,9 @@ export function useRecovery() {
           read_only: match.read_only,
         },
         tabs: restoredTabs,
-        activeTabId: state.snapshot?.activeTabId,
+        activeTabId: lostTabs.has(state.snapshot.activeTabId ?? '')
+          ? null
+          : state.snapshot.activeTabId,
         queryDrafts: state.snapshot?.queryDrafts,
         tableBrowserTabs: sanitizeTableBrowserTabs(state.snapshot?.tableBrowserTabs),
         databaseBrowserTabs: sanitizeDatabaseBrowserTabs(state.snapshot?.databaseBrowserTabs),

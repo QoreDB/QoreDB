@@ -221,7 +221,8 @@
     "discard": "放弃",
     "missingConnection": "未找到已保存的连接。",
     "restoreFailed": "恢复会话失败。",
-    "differentWorkspace": "上一个会话属于不同的工作区。请切换到该工作区以恢复它。"
+    "differentWorkspace": "上一个会话属于不同的工作区。请切换到该工作区以恢复它。",
+    "notebookToReopen": "无法重新读取笔记本“{{name}}”：请从文件中重新打开。"
   },
   "updates": {
     "available": "更新 {{version}} 可用",
@@ -463,7 +464,15 @@
       "clientKey": "客户端私钥",
       "clientKeyHint": "与客户端证书匹配的未加密 PEM 私钥（sslkey）。"
     },
-    "createFile": "新建数据库文件"
+    "createFile": "新建数据库文件",
+    "unavailable": {
+      "connecting": "正在连接 {{name}}…",
+      "title": "{{name}} 未连接",
+      "description": "为避免显示其他连接的数据，此标签页保持隐藏。",
+      "retry": "重新连接",
+      "copyQuery": "复制查询",
+      "unknown": "此标签页的连接"
+    }
   },
   "sidebar": {
     "connections": "连接",
@@ -1387,7 +1396,8 @@
         "null": "NULL"
       }
     },
-    "success": "查询已执行，用时 {{time}} 毫秒"
+    "success": "查询已执行，用时 {{time}} 毫秒",
+    "explainOneStatement": "执行计划一次只针对一条语句：请选中该语句或将光标置于其中。"
   },
   "results": {
     "affectedRows": "{{count}} 行受影响，耗时 {{time}}毫秒",
@@ -2120,7 +2130,8 @@
     "updateSuccess": "文档更新成功",
     "deleteConfirm": "确定要删除此文档吗？",
     "idLabel": "文档 ID (_id)",
-    "jsonLabel": "JSON 文档"
+    "jsonLabel": "JSON 文档",
+    "noTarget": "请先在查询中指明数据库和集合。"
   },
   "onboarding": {
     "skip": "跳过",

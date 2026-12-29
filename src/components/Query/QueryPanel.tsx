@@ -71,6 +71,7 @@ import {
   type QueryStreamHandlers,
   type Row,
   rollbackTransaction,
+  splitStatements,
   type Value,
 } from '../../lib/tauri';
 import { DocumentEditorModal } from '../Editor/DocumentEditorModal';
@@ -87,8 +88,8 @@ import { QueryPanelToolbar } from './QueryPanelToolbar';
 import { QueryStatusAnnouncer } from './QueryStatusAnnouncer';
 import {
   extractUseDatabase,
-  getCollectionFromQuery,
   getDefaultQuery,
+  getDocumentTarget,
   shouldRefreshSchema,
 } from './queryPanelUtils';
 import { SaveQueryDialog } from './SaveQueryDialog';
@@ -348,7 +349,7 @@ export function QueryPanel({
   const [docModalMode, setDocModalMode] = useState<'insert' | 'edit'>('insert');
   const [docModalData, setDocModalData] = useState('{}'); // JSON string
   const [docOriginalId, setDocOriginalId] = useState<Value | undefined>(undefined);
-  const collectionName = getCollectionFromQuery(query);
+  const [docTarget, setDocTarget] = useState({ database: '', collection: '', source: '' });
 
   const onQueryDraftChangeRef = useRef(onQueryDraftChange);
   onQueryDraftChangeRef.current = onQueryDraftChange;
@@ -593,19 +594,21 @@ export function QueryPanel({
             const extraResults = isFederated
               ? []
               : ((response as { extra_results?: QueryResult[] }).extra_results ?? []);
-            // Best-effort per-tab labels: only when the local split matches the
-            // number of result sets returned by the backend.
-            const statementParts = queryToRun
-              .split(';')
-              .map(part => part.trim())
-              .filter(Boolean);
-            const labels =
-              statementParts.length === extraResults.length + 1 ? statementParts : null;
+            const spans =
+              queryDialect === 'sql' && dialect && !isFederated
+                ? await splitStatements(dialect, queryToRun).catch(() => [])
+                : [];
+            const hasSpans = spans.length === extraResults.length + 1;
+            const labels = hasSpans
+              ? spans.map(span => queryToRun.slice(span.from, span.to))
+              : null;
+            const writes = (index: number) => (hasSpans ? spans[index].writes : didMutate);
 
             const extraEntries: QueryResultEntry[] = extraResults.map((res, i) => ({
               id: `${queryId}#${i + 1}`,
               kind,
               query: labels ? labels[i + 1] : queryToRun,
+              writes: writes(i + 1),
               result: { ...res, total_time_ms: totalTime } as QueryResult & {
                 total_time_ms: number;
               },
@@ -622,6 +625,7 @@ export function QueryPanel({
                 id: queryId,
                 kind,
                 query: labels ? labels[0] : queryToRun,
+                writes: writes(0),
                 result: enrichedResult,
                 executedAt: Date.now(),
                 totalTimeMs: totalTime,
@@ -930,22 +934,35 @@ export function QueryPanel({
     }
   }, [sessionId, loading, activeQueryId, canCancel, t]);
 
+  const openDocModal = useCallback(
+    (source: string): boolean => {
+      const target = getDocumentTarget(source, activeNamespace?.database ?? connectionDatabase);
+      if (!target.database || !target.collection) {
+        toast.error(t('document.noTarget'));
+        return false;
+      }
+      setDocTarget({ database: target.database, collection: target.collection, source });
+      setDocModalOpen(true);
+      return true;
+    },
+    [activeNamespace, connectionDatabase, t]
+  );
+
   const handleEditDocument = useCallback(
-    (doc: Record<string, unknown>, idValue?: Value) => {
-      if (!isDocument) return;
+    (source: string, doc: Record<string, unknown>, idValue?: Value) => {
+      if (!isDocument || !openDocModal(source)) return;
       setDocModalMode('edit');
       setDocModalData(JSON.stringify(doc, null, 2));
       setDocOriginalId(idValue);
-      setDocModalOpen(true);
     },
-    [isDocument]
+    [isDocument, openDocModal]
   );
 
   const handleNewDocument = () => {
+    if (!openDocModal(query)) return;
     setDocModalMode('insert');
     setDocModalData('{\n  \n}');
     setDocOriginalId(undefined);
-    setDocModalOpen(true);
   };
 
   const handleTemplateSelect = useCallback((templateKey: keyof typeof MONGO_TEMPLATES) => {
@@ -965,15 +982,32 @@ export function QueryPanel({
     openTab(tab);
   }, [query, activeNamespace, openTab]);
 
+  /** Shows what a query reads now, unless it would write again. */
+  const refreshResult = useCallback(
+    (source: string) => {
+      if (!isMutationQuery(source, queryDialect === 'document' ? 'mongodb' : 'sql')) {
+        void handleExecute(source);
+      }
+    },
+    [handleExecute, queryDialect]
+  );
+
   const executeResolvedExplain = useCallback(
     async (queryToExplain: string) => {
-      const trimmed = queryToExplain.replace(/;+\s*$/, '');
+      const statements = dialect ? await splitStatements(dialect, queryToExplain) : [];
+      if (statements.length !== 1) {
+        toast.error(t('query.explainOneStatement'));
+        return;
+      }
+      // Its plan is asked for, but whatever follows would run.
+      const [{ from, to }] = statements;
+      const trimmed = queryToExplain.slice(from, to);
       // The driver declares its own EXPLAIN syntax; the PostgreSQL form is the
       // fallback while capabilities are still loading.
       const prefix = driverCapabilities?.explain_prefix ?? 'EXPLAIN (FORMAT JSON)';
       await runQuery(`${prefix} ${trimmed}`, false, 'explain');
     },
-    [driverCapabilities, runQuery]
+    [dialect, driverCapabilities, runQuery, t]
   );
 
   const handleExplain = useCallback(async () => {
@@ -981,7 +1015,9 @@ export function QueryPanel({
       return;
     }
     const selection = sqlEditorRef.current?.getSelection();
-    const rawToExplain = selection && selection.trim().length > 0 ? selection : query;
+    const rawToExplain = selection?.trim()
+      ? selection
+      : ((await sqlEditorRef.current?.getStatement()) ?? query);
     if (!rawToExplain.trim()) return;
 
     const queryToExplain = params.resolve(rawToExplain, 'explain');
@@ -1016,8 +1052,6 @@ export function QueryPanel({
     (selection: string) => handleExecute(selection),
     [handleExecute]
   );
-
-  const runCurrentQuery = useCallback(() => handleExecute(), [handleExecute]);
 
   const handleAiToggle = useCallback(() => {
     setShowAiPanel(prev => {
@@ -1471,7 +1505,7 @@ export function QueryPanel({
               return next;
             });
           }}
-          onRowsDeleted={runCurrentQuery}
+          onRowsDeleted={refreshResult}
           onEditDocument={handleEditDocument}
           onFixWithAi={handleFixWithAi}
           onExplainResultWithAi={handleExplainResultWithAi}
@@ -1603,12 +1637,10 @@ export function QueryPanel({
         mode={docModalMode}
         initialData={docModalData}
         sessionId={sessionId || ''}
-        database={connectionDatabase || 'admin'}
-        collection={collectionName}
+        database={docTarget.database}
+        collection={docTarget.collection}
         originalId={docOriginalId}
-        onSuccess={() => {
-          handleExecuteCurrent();
-        }}
+        onSuccess={() => refreshResult(docTarget.source)}
         readOnly={readOnly}
         environment={environment}
         connectionName={connectionName}

@@ -216,6 +216,31 @@ try {
     await page.evaluate(() => window.__notebook.executeCell('a'));
     assert.equal(await page.evaluate(() => window.__ipc.calls.find(c => c.command === 'execute_query').args.query), 'SELECT 123');
   });
+  await check('a notebook comes back as it was when its tab is shown again', async () => {
+    const leave = async () => {
+      await page.evaluate(() => { window.__unmount(); });
+      await settle();
+      await page.evaluate(() => { window.__mount(); });
+      await settle();
+      return page.evaluate(() => {
+        const { notebook, path, isDirty } = window.__notebook;
+        return [notebook.cells[0].source, path, isDirty];
+      });
+    };
+    await page.evaluate(() => { window.__notebook.updateCellSource('a', 'SELECT 5'); });
+    await settle();
+    await page.evaluate(() => window.__notebook.save());
+    await settle();
+    assert.deepEqual(await leave(), ['SELECT 5', '/synthetic.qnb', false]);
+    await page.evaluate(() => window.__notebook.save());
+    assert.equal(await page.evaluate(() => JSON.parse(window.__files['/synthetic.qnb']).cells[0].source), 'SELECT 5');
+    await page.evaluate(() => { window.__notebook.updateCellSource('a', 'SELECT 6'); });
+    await settle();
+    assert.deepEqual(await leave(), ['SELECT 6', '/synthetic.qnb', true]);
+    await page.evaluate(() => { window.__close(); window.__unmount(); });
+    await settle();
+    assert.equal(await page.evaluate(() => localStorage.getItem('qnb_draft_fixture')), null);
+  });
   await check('import asks before discarding unsaved work and respects cancellation', async () => {
     await page.evaluate(() => { window.__notebook.updateCellSource('a', 'SELECT 7'); window.__files['/import.sql'] = 'SELECT 123'; window.__fileState.openPath = '/import.sql'; void window.__notebook.importFromFile(); });
     await page.waitForFunction(() => window.__confirm.open);

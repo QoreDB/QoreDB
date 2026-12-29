@@ -246,7 +246,8 @@
     "discard": "Ignorer",
     "missingConnection": "Connexion sauvegardée introuvable.",
     "restoreFailed": "Échec de la restauration de la session.",
-    "differentWorkspace": "La session précédente appartient à un autre espace de travail. Changez d'espace pour la restaurer."
+    "differentWorkspace": "La session précédente appartient à un autre espace de travail. Changez d'espace pour la restaurer.",
+    "notebookToReopen": "Le notebook « {{name}} » n'a pas pu être relu : rouvrez-le depuis son fichier."
   },
   "updates": {
     "available": "Mise à jour {{version}} disponible",
@@ -488,7 +489,15 @@
       "clientKey": "Clé privée client",
       "clientKeyHint": "Clé PEM non chiffrée du certificat client (sslkey)."
     },
-    "createFile": "Créer un nouveau fichier de base de données"
+    "createFile": "Créer un nouveau fichier de base de données",
+    "unavailable": {
+      "connecting": "Connexion à {{name}}…",
+      "title": "{{name}} n'est pas connectée",
+      "description": "Cet onglet reste masqué pour ne pas afficher les données d'une autre connexion.",
+      "retry": "Se reconnecter",
+      "copyQuery": "Copier la requête",
+      "unknown": "La connexion de cet onglet"
+    }
   },
   "sidebar": {
     "connections": "Connexions",
@@ -1425,7 +1434,8 @@
         "null": "NULL"
       }
     },
-    "success": "Requête exécutée en {{time}} ms"
+    "success": "Requête exécutée en {{time}} ms",
+    "explainOneStatement": "Le plan porte sur une seule instruction : sélectionnez-la ou placez-y le curseur."
   },
   "results": {
     "affectedRows": "{{count}} ligne(s) affectée(s) en {{time}}ms",
@@ -2213,7 +2223,8 @@
     "updateSuccess": "Document mis à jour avec succès",
     "deleteConfirm": "Êtes-vous sûr de vouloir supprimer ce document?",
     "idLabel": "ID du document (_id)",
-    "jsonLabel": "Document JSON"
+    "jsonLabel": "Document JSON",
+    "noTarget": "Indiquez d'abord la base et la collection dans la requête."
   },
   "errorBoundary": {
     "title": "Une erreur est survenue",

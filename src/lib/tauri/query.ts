@@ -2,6 +2,7 @@
 
 import { decode as msgpackDecode } from '@msgpack/msgpack';
 import { Channel } from '@tauri-apps/api/core';
+import type { Driver } from '@/lib/connection/drivers';
 import { invoke, isWeb, webExecuteQuery } from '@/lib/transport';
 import { dangerousConfirmationToken } from './confirmation';
 import type { ForeignKey } from './schema-browse';
@@ -171,6 +172,19 @@ export async function executeQuery(
   });
   await stream.received(response.streamed_messages);
   return response;
+}
+
+/** A statement of an editor, as offsets into its text. */
+export interface StatementSpan {
+  from: number;
+  to: number;
+  /** Whether running it again may write again. */
+  writes: boolean;
+}
+
+/** Cuts SQL where the engine cuts it. */
+export async function splitStatements(driver: Driver, sql: string): Promise<StatementSpan[]> {
+  return invoke('split_statements', { driver, sql });
 }
 
 export async function listNamespaces(sessionId: string): Promise<{

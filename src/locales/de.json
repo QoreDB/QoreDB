@@ -221,7 +221,8 @@
     "discard": "Verwerfen",
     "missingConnection": "Gespeicherte Verbindung nicht gefunden.",
     "restoreFailed": "Sitzung konnte nicht wiederhergestellt werden.",
-    "differentWorkspace": "Die vorherige Sitzung gehört zu einem anderen Arbeitsbereich. Wechseln Sie zu diesem Arbeitsbereich, um sie wiederherzustellen."
+    "differentWorkspace": "Die vorherige Sitzung gehört zu einem anderen Arbeitsbereich. Wechseln Sie zu diesem Arbeitsbereich, um sie wiederherzustellen.",
+    "notebookToReopen": "Notebook „{{name}}“ konnte nicht erneut gelesen werden: Öffnen Sie es über seine Datei."
   },
   "updates": {
     "available": "Update {{version}} verfügbar",
@@ -463,7 +464,15 @@
       "clientKey": "Privater Client-Schlüssel",
       "clientKeyHint": "Unverschlüsselter PEM-Schlüssel zum Client-Zertifikat (sslkey)."
     },
-    "createFile": "Neue Datenbankdatei erstellen"
+    "createFile": "Neue Datenbankdatei erstellen",
+    "unavailable": {
+      "connecting": "Verbindung zu {{name}} wird hergestellt…",
+      "title": "{{name}} ist nicht verbunden",
+      "description": "Dieser Tab bleibt ausgeblendet, damit keine Daten einer anderen Verbindung erscheinen.",
+      "retry": "Erneut verbinden",
+      "copyQuery": "Abfrage kopieren",
+      "unknown": "Die Verbindung dieses Tabs"
+    }
   },
   "sidebar": {
     "connections": "Verbindungen",
@@ -1399,7 +1408,8 @@
         "null": "NULL"
       }
     },
-    "success": "Abfrage in {{time}} ms ausgeführt"
+    "success": "Abfrage in {{time}} ms ausgeführt",
+    "explainOneStatement": "Der Plan gilt für eine einzelne Anweisung: Wählen Sie sie aus oder setzen Sie den Cursor hinein."
   },
   "results": {
     "affectedRows": "{{count}} Zeile(n) betroffen in {{time}}ms",
@@ -2133,7 +2143,8 @@
     "updateSuccess": "Dokument erfolgreich aktualisiert",
     "deleteConfirm": "Möchten Sie dieses Dokument wirklich löschen?",
     "idLabel": "Dokument-ID (_id)",
-    "jsonLabel": "JSON-Dokument"
+    "jsonLabel": "JSON-Dokument",
+    "noTarget": "Geben Sie zuerst Datenbank und Collection in der Abfrage an."
   },
   "onboarding": {
     "skip": "Überspringen",

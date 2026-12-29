@@ -23,10 +23,10 @@ interface NotebookTabProps {
   connectionName?: string;
   connectionDatabase?: string;
   activeNamespace?: Namespace | null;
-  initialPath?: string;
   initialQuery?: string;
   onSchemaChange?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onPathChange?: (path: string | null) => void;
 }
 
 export function NotebookTab({
@@ -37,9 +37,9 @@ export function NotebookTab({
   readOnly = false,
   connectionDatabase,
   activeNamespace,
-  initialPath,
   initialQuery,
   onDirtyChange,
+  onPathChange,
 }: NotebookTabProps) {
   const tourManager = useTourManager();
 
@@ -83,9 +83,9 @@ export function NotebookTab({
     connectionDatabase,
     environment,
     readOnly,
-    initialPath,
     initialQuery,
     onDirtyChange,
+    onPathChange,
   });
 
   const hasVariables = Object.keys(nb.notebook.variables).length > 0;

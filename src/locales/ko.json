@@ -221,7 +221,8 @@
     "discard": "삭제",
     "missingConnection": "저장된 연결을 찾을 수 없습니다.",
     "restoreFailed": "세션 복원에 실패했습니다.",
-    "differentWorkspace": "이전 세션은 다른 워크스페이스에 속합니다. 복원하려면 해당 워크스페이스로 전환하세요."
+    "differentWorkspace": "이전 세션은 다른 워크스페이스에 속합니다. 복원하려면 해당 워크스페이스로 전환하세요.",
+    "notebookToReopen": "노트북 “{{name}}”을(를) 다시 읽을 수 없습니다. 파일에서 다시 여세요."
   },
   "updates": {
     "available": "업데이트 {{version}} 사용 가능",
@@ -463,7 +464,15 @@
       "clientKey": "클라이언트 개인 키",
       "clientKeyHint": "클라이언트 인증서에 대응하는 암호화되지 않은 PEM 키(sslkey)."
     },
-    "createFile": "새 데이터베이스 파일 만들기"
+    "createFile": "새 데이터베이스 파일 만들기",
+    "unavailable": {
+      "connecting": "{{name}}에 연결 중…",
+      "title": "{{name}}에 연결되어 있지 않습니다",
+      "description": "다른 연결의 데이터를 표시하지 않도록 이 탭은 숨겨져 있습니다.",
+      "retry": "다시 연결",
+      "copyQuery": "쿼리 복사",
+      "unknown": "이 탭의 연결"
+    }
   },
   "sidebar": {
     "connections": "연결",
@@ -1387,7 +1396,8 @@
         "null": "NULL"
       }
     },
-    "success": "쿼리를 {{time}}ms 만에 실행했습니다"
+    "success": "쿼리를 {{time}}ms 만에 실행했습니다",
+    "explainOneStatement": "실행 계획은 한 문장만 대상으로 합니다. 문장을 선택하거나 커서를 문장 안에 두세요."
   },
   "results": {
     "affectedRows": "{{time}}ms 동안 {{count}}개 행 영향 받음",
@@ -2120,7 +2130,8 @@
     "updateSuccess": "문서가 성공적으로 업데이트되었습니다",
     "deleteConfirm": "이 문서를 삭제하시겠습니까?",
     "idLabel": "문서 ID (_id)",
-    "jsonLabel": "JSON 문서"
+    "jsonLabel": "JSON 문서",
+    "noTarget": "먼저 쿼리에 데이터베이스와 컬렉션을 지정하세요."
   },
   "onboarding": {
     "skip": "건너뛰기",

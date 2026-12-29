@@ -5,7 +5,9 @@ import { notify } from '../notify';
 import {
   acknowledgeSandboxChanges,
   createBulkInsertChanges,
+  getSandboxBackup,
   getSandboxSession,
+  saveSandboxBackup,
   saveSandboxState,
 } from './sandboxStore';
 import type { SandboxChange } from './sandboxTypes';
@@ -54,6 +56,17 @@ describe('sandbox confirmed revisions', () => {
     save([change('one', 'edited meanwhile')]);
     acknowledgeSandboxChanges('session', submitted, [0]);
     expect(getSandboxSession('session').changes[0].newValues).toEqual({ name: 'edited meanwhile' });
+  });
+
+  it('keeps the changes of the last run until the new session has some', () => {
+    save([change('one')]);
+    saveSandboxBackup('connection', 'session');
+    saveSandboxBackup('connection', 'after-restart');
+    expect(getSandboxBackup('connection')?.changes.map(c => c.id)).toEqual(['one']);
+
+    save([]);
+    saveSandboxBackup('connection', 'session');
+    expect(getSandboxBackup('connection')?.changes).toEqual([]);
   });
 
   it('stages bulk insert rows in a single batch for Data Generator in Sandbox mode', () => {

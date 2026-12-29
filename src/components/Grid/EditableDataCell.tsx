@@ -13,6 +13,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { TextValueInput } from '@/components/ui/text-value-input';
 import { isBinaryType } from '@/lib/binaryUtils';
 import { findCellContributions, findViewerFor } from '@/lib/plugins';
 import type { ForeignKey, Namespace, RelationFilter, Value } from '@/lib/tauri';
@@ -38,7 +39,7 @@ export interface EditableDataCellProps {
   dataType?: string;
   isEditing: boolean;
   editingValue: string;
-  editInputRef: RefObject<HTMLInputElement | null>;
+  editInputRef: RefObject<HTMLTextAreaElement | null>;
   onStartEdit: () => void;
   onCommitEdit: () => void;
   onCancelEdit: () => void;
@@ -175,18 +176,14 @@ export const EditableDataCell = memo(function EditableDataCell({
   const cellContent = (
     <div className={cn('block', !isEditing && 'truncate', canPeek && 'group')}>
       {isEditing ? (
-        <input
+        <TextValueInput
           ref={editInputRef}
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
           value={editingValue}
-          onChange={event => onEditValueChange(event.target.value)}
+          onValueChange={onEditValueChange}
           onBlur={() => void onCommitEdit()}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing) return;
-            if (event.key === 'Enter') {
+            if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault();
               void onCommitEdit();
               restoreCellFocus();
@@ -197,7 +194,7 @@ export const EditableDataCell = memo(function EditableDataCell({
               restoreCellFocus();
             }
           }}
-          className="w-full bg-background border border-accent/50 rounded px-1.5 py-0.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-accent/40"
+          className="block w-full resize-none overflow-auto [scrollbar-width:none] bg-background border border-accent/50 rounded px-1.5 py-0.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-accent/40"
           aria-label={t('grid.editCell')}
         />
       ) : (

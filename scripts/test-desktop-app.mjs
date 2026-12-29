@@ -234,7 +234,7 @@ async function drive() {
     console.log('PASS a table opens in the grid');
 
     await page.press(`${cell}/*`, LEFT, LEFT);
-    await page.type(`//tbody//input[not(@type='checkbox')]`, ' renamed\uE007');
+    await page.type(`//tbody//textarea`, ' renamed\uE007');
     session = await connect('sqlite');
     const stored = await until('the edited value on disk', async () => {
       const [[name]] = await query(session, 'select name from products where id = 1');

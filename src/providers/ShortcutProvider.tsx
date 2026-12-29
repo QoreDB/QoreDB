@@ -82,8 +82,6 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
       case 'escape':
         if (modal.zenMode) {
           setZenMode(false);
-        } else if (activeTabId) {
-          closeTab(activeTabId);
         } else if (modal.settingsOpen) {
           setSettingsOpen(false);
         }

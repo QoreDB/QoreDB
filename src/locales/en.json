@@ -246,7 +246,8 @@
     "discard": "Discard",
     "missingConnection": "Saved connection not found.",
     "restoreFailed": "Failed to restore session.",
-    "differentWorkspace": "The previous session belongs to a different workspace. Switch to that workspace to restore it."
+    "differentWorkspace": "The previous session belongs to a different workspace. Switch to that workspace to restore it.",
+    "notebookToReopen": "Notebook “{{name}}” could not be read again: reopen it from its file."
   },
   "updates": {
     "available": "Update {{version}} available",
@@ -488,7 +489,15 @@
       "clientKey": "Client private key",
       "clientKeyHint": "Unencrypted PEM key matching the client certificate (sslkey)."
     },
-    "createFile": "Create a new database file"
+    "createFile": "Create a new database file",
+    "unavailable": {
+      "connecting": "Connecting to {{name}}…",
+      "title": "{{name}} is not connected",
+      "description": "This tab stays closed to avoid showing the data of another connection.",
+      "retry": "Reconnect",
+      "copyQuery": "Copy the query",
+      "unknown": "The connection of this tab"
+    }
   },
   "sidebar": {
     "connections": "Connections",
@@ -1424,7 +1433,8 @@
         "null": "NULL"
       }
     },
-    "success": "Query executed in {{time}} ms"
+    "success": "Query executed in {{time}} ms",
+    "explainOneStatement": "Explain covers one statement at a time: select it or place the cursor in it."
   },
   "results": {
     "affectedRows": "{{count}} row(s) affected in {{time}}ms",
@@ -2158,7 +2168,8 @@
     "updateSuccess": "Document updated successfully",
     "deleteConfirm": "Are you sure you want to delete this document?",
     "idLabel": "Document ID (_id)",
-    "jsonLabel": "JSON Document"
+    "jsonLabel": "JSON Document",
+    "noTarget": "Name the database and the collection in the query first."
   },
   "onboarding": {
     "skip": "Skip",

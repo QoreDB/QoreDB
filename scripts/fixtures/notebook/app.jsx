@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '/src/i18n';
 import { useNotebook } from '/src/hooks/useNotebook';
+import { forgetNotebook } from '/src/lib/notebook/openNotebooks';
 import { resolveConfirm, useConfirmState } from '/src/lib/stores/confirmStore';
 import { setActiveWorkspace } from '/src/lib/stores/workspaceStore';
 
@@ -17,7 +18,7 @@ const initialNotebook = {
     { id: 'c', type: 'sql', source: 'SELECT $b.id', config: { label: 'c' } },
   ],
 };
-function Notebook() {
+function Notebook({ fromTab }) {
   window.__confirm = useConfirmState();
   window.__resolveConfirm = resolveConfirm;
   const [context, setContext] = useState({
@@ -28,9 +29,8 @@ function Notebook() {
   window.__workspace = projectId => setActiveWorkspace(null, projectId);
   const notebook = useNotebook({
     tabId: 'fixture',
-    initialNotebook: new URLSearchParams(location.search).has('draft')
-      ? undefined
-      : initialNotebook,
+    initialNotebook:
+      fromTab || new URLSearchParams(location.search).has('draft') ? undefined : initialNotebook,
     ...context,
   });
   window.__notebook = notebook;
@@ -38,7 +38,13 @@ function Notebook() {
 }
 function Fixture() {
   const [mounted, setMounted] = useState(true);
+  const [fromTab, setFromTab] = useState(false);
   window.__unmount = () => setMounted(false);
-  return mounted ? <Notebook /> : <p>Closed</p>;
+  window.__close = () => forgetNotebook('fixture');
+  window.__mount = () => {
+    setFromTab(true);
+    setMounted(true);
+  };
+  return mounted ? <Notebook fromTab={fromTab} /> : <p>Closed</p>;
 }
 createRoot(document.getElementById('root')).render(<Fixture />);

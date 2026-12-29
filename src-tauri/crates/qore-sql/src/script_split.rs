@@ -9,10 +9,13 @@
 
 use std::ops::Range;
 
+use serde::Serialize;
+
 use crate::migration_split::{
     SplitDialect, SplitError, comment_end, dialect_for, executable_comment_body, is_comment_only,
     is_procedural, is_word_byte, scan_go_batches, skip_opaque,
 };
+use crate::safety::writes_again;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ScriptStatement<'a> {
@@ -25,27 +28,51 @@ pub fn split_script<'a>(
     driver_id: &str,
     sql: &'a str,
 ) -> Result<Vec<ScriptStatement<'a>>, SplitError> {
-    let mut splitter = Splitter {
-        sql,
-        dialect: dialect_for(driver_id),
-        keeps_blocks_whole: matches!(
-            driver_id.to_ascii_lowercase().as_str(),
-            "snowflake" | "bigquery"
-        ),
-        statements: Vec::new(),
-    };
-    if splitter.dialect.go_batch {
-        for batch in scan_go_batches(sql, splitter.dialect)? {
-            if is_one_batch(&sql[batch.clone()], splitter.dialect)? {
-                splitter.push(batch);
-            } else {
-                splitter.split(batch)?;
-            }
-        }
-    } else {
-        splitter.split(0..sql.len())?;
-    }
+    let mut splitter = Splitter::new(driver_id, sql);
+    splitter.run()?;
     Ok(splitter.statements)
+}
+
+/// Where a statement stands in an editor, whose offsets count UTF-16 units.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StatementSpan {
+    pub from: usize,
+    pub to: usize,
+    pub writes: bool,
+}
+
+/// The statements of what is being typed: from an unclosed quote on, the rest is
+/// one of them.
+pub fn statement_spans(driver_id: &str, sql: &str) -> Vec<StatementSpan> {
+    let mut splitter = Splitter::new(driver_id, sql);
+    let is_split = splitter.run().is_ok();
+    let start_of = |text: &str| text.as_ptr() as usize - sql.as_ptr() as usize;
+    let mut texts: Vec<&str> = splitter.statements.iter().map(|s| s.text).collect();
+    if !is_split {
+        let end = texts.last().map_or(0, |last| start_of(last) + last.len());
+        let rest = sql[end..]
+            .trim_start_matches(|c: char| c == ';' || c.is_whitespace())
+            .trim_end();
+        texts.extend((!rest.is_empty()).then_some(rest));
+    }
+
+    let (mut byte, mut unit) = (0, 0);
+    let mut unit_at = |at: usize| {
+        unit += sql[byte..at].encode_utf16().count();
+        byte = at;
+        unit
+    };
+    texts
+        .into_iter()
+        .map(|text| {
+            let start = start_of(text);
+            StatementSpan {
+                from: unit_at(start),
+                to: unit_at(start + text.len()),
+                writes: writes_again(driver_id, text),
+            }
+        })
+        .collect()
 }
 
 /// The statements of `sql` when it cannot be sent as one: several of them, or
@@ -80,6 +107,32 @@ struct Splitter<'a> {
 }
 
 impl<'a> Splitter<'a> {
+    fn new(driver_id: &str, sql: &'a str) -> Self {
+        Self {
+            sql,
+            dialect: dialect_for(driver_id),
+            keeps_blocks_whole: matches!(
+                driver_id.to_ascii_lowercase().as_str(),
+                "snowflake" | "bigquery"
+            ),
+            statements: Vec::new(),
+        }
+    }
+
+    fn run(&mut self) -> Result<(), SplitError> {
+        if !self.dialect.go_batch {
+            return self.split(0..self.sql.len());
+        }
+        for batch in scan_go_batches(self.sql, self.dialect)? {
+            if is_one_batch(&self.sql[batch.clone()], self.dialect)? {
+                self.push(batch);
+            } else {
+                self.split(batch)?;
+            }
+        }
+        Ok(())
+    }
+
     fn split(&mut self, range: Range<usize>) -> Result<(), SplitError> {
         let bytes = self.sql.as_bytes();
         let mut start = range.start;
@@ -610,6 +663,57 @@ SELECT 1;
             split("mysql", "DELIMITER //\nSELECT (1 // SELECT 2 //"),
             ["SELECT (1", "SELECT 2"]
         );
+    }
+
+    #[test]
+    fn spans_are_those_of_an_editor() {
+        let spans = |driver, sql: &str| {
+            let units: Vec<u16> = sql.encode_utf16().collect();
+            statement_spans(driver, sql)
+                .iter()
+                .map(|span| {
+                    let text = String::from_utf16(&units[span.from..span.to]).unwrap();
+                    (text, span.writes)
+                })
+                .collect::<Vec<_>>()
+        };
+        let read = |sql: &str| (sql.to_string(), false);
+        let write = |sql: &str| (sql.to_string(), true);
+
+        let function = "CREATE FUNCTION f() RETURNS int AS $$ BEGIN DELETE FROM t; RETURN 1; END $$ LANGUAGE plpgsql";
+        assert_eq!(
+            spans(
+                "postgres",
+                &format!("SELECT '😀é;';\n-- a;b\n{function};\n\nSELECT 2 ;\n")
+            ),
+            [read("SELECT '😀é;'"), write(function), read("SELECT 2")]
+        );
+        assert_eq!(
+            spans(
+                "postgres",
+                "WITH a AS (DELETE FROM t RETURNING *) SELECT * FROM a; SELECT replace(update_at, 'a', 'b') FROM t"
+            ),
+            [
+                write("WITH a AS (DELETE FROM t RETURNING *) SELECT * FROM a"),
+                read("SELECT replace(update_at, 'a', 'b') FROM t")
+            ]
+        );
+        assert_eq!(
+            spans("mysql", "SELECT 1; SELECT 'unclosed; DELETE FROM t"),
+            [read("SELECT 1"), write("SELECT 'unclosed; DELETE FROM t")]
+        );
+        assert_eq!(
+            spans("sqlserver", "DECLARE @a int = 1; SELECT @a;\nGO\nSELECT 2"),
+            [read("DECLARE @a int = 1; SELECT @a;"), read("SELECT 2")]
+        );
+        for sql in [
+            "DECLARE @a int = 1; MERGE t USING s ON t.id = s.id WHEN MATCHED THEN DELETE",
+            "DECLARE @a int = 1; SELECT * FROM t DELETE FROM t",
+            "DECLARE @a int = 1; EXEC p @a",
+        ] {
+            assert_eq!(spans("sqlserver", sql), [write(sql)]);
+        }
+        assert!(statement_spans("sqlite", " ; -- nothing").is_empty());
     }
 
     #[test]

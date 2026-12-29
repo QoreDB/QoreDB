@@ -245,6 +245,14 @@ pub async fn invoke(
 
         "execute_query" => Ok(execute_query(&state, &args).await),
 
+        "split_statements" => {
+            let driver = req_str(&args, "driver")?;
+            let sql = req_str(&args, "sql")?;
+            Ok(Json(json!(qore_sql::script_split::statement_spans(
+                &driver, &sql
+            ))))
+        }
+
         other => Err(ApiError::bad_request(format!(
             "command not supported over HTTP: {other}"
         ))),

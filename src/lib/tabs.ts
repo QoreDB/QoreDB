@@ -64,6 +64,54 @@ export interface OpenTab {
   timeTravelTableName?: string;
 }
 
+const WITHOUT_SESSION: ReadonlySet<TabType> = new Set([
+  'plugin-output',
+  'branch-changes',
+  'schema-diff',
+  'federation',
+  'snapshots',
+]);
+
+/** Whether `tab` must not be shown with the session of `connectionId`. */
+export function belongsToAnotherConnection(tab: OpenTab, connectionId?: string): boolean {
+  return (
+    tab.connectionId !== undefined &&
+    tab.connectionId !== connectionId &&
+    !WITHOUT_SESSION.has(tab.type)
+  );
+}
+
+/** Whether opening `tab` only has to show `open`, which already has its content. */
+export function showsSameContent(open: OpenTab, tab: OpenTab): boolean {
+  if (
+    open.type !== tab.type ||
+    open.connectionId !== tab.connectionId ||
+    open.namespace?.database !== tab.namespace?.database ||
+    open.namespace?.schema !== tab.namespace?.schema ||
+    open.tableName !== tab.tableName
+  ) {
+    return false;
+  }
+  switch (tab.type) {
+    case 'query':
+      return false;
+    case 'notebook':
+      return tab.notebookPath !== undefined && open.notebookPath === tab.notebookPath;
+    case 'diff':
+      return [open, tab].every(({ diffLeftSource, diffRightSource }) => {
+        return !diffLeftSource && !diffRightSource;
+      });
+    case 'time-travel':
+      return (
+        open.timeTravelTableName === tab.timeTravelTableName &&
+        open.timeTravelNamespace?.database === tab.timeTravelNamespace?.database &&
+        open.timeTravelNamespace?.schema === tab.timeTravelNamespace?.schema
+      );
+    default:
+      return true;
+  }
+}
+
 export function generateTabId(): string {
   return `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }

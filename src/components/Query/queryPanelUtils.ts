@@ -11,6 +11,26 @@ export function getDefaultQuery(dialect: QueryDialect): string {
   return '';
 }
 
+/**
+ * What a document query reads. The database is the one it names, which may not
+ * be that of the connection.
+ */
+export function getDocumentTarget(
+  query: string,
+  defaultDatabase?: string
+): { database?: string; collection: string } {
+  let database = defaultDatabase;
+  if (query.trim().startsWith('{')) {
+    try {
+      const named = JSON.parse(query)?.database;
+      if (typeof named === 'string' && named) database = named;
+    } catch {
+      // Not a query that ran.
+    }
+  }
+  return { database: database || undefined, collection: getCollectionFromQuery(query) };
+}
+
 export function getCollectionFromQuery(query: string): string {
   const trimmed = query.trim();
   if (trimmed.startsWith('{')) {

@@ -262,6 +262,7 @@ pub fn run() {
             commands::driver::list_drivers,
             // Query commands
             commands::query::execute_query,
+            commands::query::split_statements,
             commands::query::cancel_query,
             commands::query::list_namespaces,
             commands::query::list_collections,

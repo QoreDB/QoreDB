@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from 'react-i18next';
-import { Input } from '@/components/ui/input';
 import type { TableColumn } from '../../lib/tauri';
 import { Checkbox } from '../ui/checkbox';
 import { Label } from '../ui/label';
+import { RowValueInput } from './RowValueInput';
 
 interface RowModalSchemaFieldsProps {
   columns: TableColumn[];
@@ -65,10 +65,10 @@ export function RowModalSchemaFields({
             )}
           </div>
 
-          <Input
+          <RowValueInput
             id={col.name}
             value={formData[col.name] || ''}
-            onChange={e => onInputChange(col.name, e.target.value)}
+            onValueChange={value => onInputChange(col.name, value)}
             disabled={
               nulls[col.name] || readOnly || !!col.generated || maskedColumns?.has(col.name)
             }
@@ -79,7 +79,6 @@ export function RowModalSchemaFields({
                   ? `Default: ${col.default_value}`
                   : ''
             }
-            className="font-mono text-sm"
           />
         </div>
       ))}

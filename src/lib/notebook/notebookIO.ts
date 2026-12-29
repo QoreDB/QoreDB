@@ -7,6 +7,7 @@ import i18n from '../../i18n';
 import { notify } from '../notify';
 import { getWorkspaceState } from '../stores/workspaceStore';
 import type { QoreNotebook } from './notebookTypes';
+import { draftKey, isNotebookClosed } from './openNotebooks';
 
 const QNB_FILTER = [{ name: 'QoreDB Notebook', extensions: ['qnb'] }];
 
@@ -68,9 +69,11 @@ export async function openNotebookFromFile(): Promise<{
     defaultPath: wsDir,
   });
   if (!filePath || Array.isArray(filePath)) return null;
-  const raw = await readTextFile(filePath);
-  const notebook = parseNotebook(raw);
-  return { notebook, path: filePath };
+  return { notebook: await readNotebook(filePath), path: filePath };
+}
+
+export async function readNotebook(path: string): Promise<QoreNotebook> {
+  return parseNotebook(await readTextFile(path));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -160,24 +163,12 @@ function parseNotebook(raw: string): QoreNotebook {
   return notebook as unknown as QoreNotebook;
 }
 
-// --- Pending notebook cache (for opening from file menu / palette) ---
-const pendingNotebooks = new Map<string, QoreNotebook>();
-
-export function setPendingNotebook(path: string, notebook: QoreNotebook): void {
-  pendingNotebooks.set(path, notebook);
-}
-
-export function consumePendingNotebook(path: string): QoreNotebook | null {
-  const nb = pendingNotebooks.get(path);
-  if (nb) pendingNotebooks.delete(path);
-  return nb ?? null;
-}
-
 export function saveDraft(tabId: string, notebook: QoreNotebook): boolean {
+  if (isNotebookClosed(tabId)) return true;
   try {
     const stripped = stripForSave(notebook, false);
     localStorage.setItem(
-      `qnb_draft_${tabId}`,
+      draftKey(tabId),
       JSON.stringify({ ...stripped, variables: notebook.variables })
     );
     return true;
@@ -198,7 +189,7 @@ export function saveDraft(tabId: string, notebook: QoreNotebook): boolean {
 
 export function loadDraft(tabId: string): QoreNotebook | null {
   try {
-    const raw = localStorage.getItem(`qnb_draft_${tabId}`);
+    const raw = localStorage.getItem(draftKey(tabId));
     return raw ? parseNotebook(raw) : null;
   } catch {
     return null;
@@ -206,5 +197,5 @@ export function loadDraft(tabId: string): QoreNotebook | null {
 }
 
 export function clearDraft(tabId: string): void {
-  localStorage.removeItem(`qnb_draft_${tabId}`);
+  localStorage.removeItem(draftKey(tabId));
 }

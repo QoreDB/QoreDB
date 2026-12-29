@@ -6,3 +6,4 @@ export { MigrationPreview } from './MigrationPreview';
 export { SandboxBorder, SandboxIndicator } from './SandboxIndicator';
 export { SandboxToggle } from './SandboxToggle';
 export { SqlPreview } from './SqlPreview';
+export { useSandboxExit } from './useSandboxExit';

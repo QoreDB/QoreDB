@@ -447,6 +447,12 @@ function getSandboxBackups(): Record<string, SandboxBackup> {
 export function saveSandboxBackup(connectionId: string, sessionId: string): boolean {
   const session = getSandboxSession(sessionId);
   const backups = getSandboxBackups();
+  const former = backups[connectionId];
+  // A new session starts without changes: those of the former one are still to
+  // be offered.
+  if (session.changes.length === 0 && former?.changes.length && former.sessionId !== sessionId) {
+    return true;
+  }
   backups[connectionId] = {
     sessionId,
     isActive: session.isActive,

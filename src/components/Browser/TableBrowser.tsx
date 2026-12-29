@@ -547,9 +547,6 @@ export function TableBrowser({
       if (sandboxPrefs.autoCollapsePanel && changes.length === 0) {
         setChangesPanelOpen(false);
       }
-      if (connectionId) {
-        saveSandboxBackup(connectionId, sessionId);
-      }
     };
 
     loadSandboxState();
@@ -557,6 +554,7 @@ export function TableBrowser({
     const unsubscribe = subscribeSandbox(changedSessionId => {
       if (changedSessionId === sessionId) {
         loadSandboxState();
+        if (connectionId) saveSandboxBackup(connectionId, sessionId);
       }
     });
 
@@ -1106,7 +1104,6 @@ export function TableBrowser({
                   if (pendingBackup?.changes?.length) {
                     importChanges(sessionId, pendingBackup.changes);
                     activateSandbox(sessionId);
-                    clearSandboxBackup(connectionId);
                   }
                   setRestoreBackupOpen(false);
                 }}

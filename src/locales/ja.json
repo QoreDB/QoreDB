@@ -221,7 +221,8 @@
     "discard": "破棄",
     "missingConnection": "保存された接続が見つかりません。",
     "restoreFailed": "セッションの復元に失敗しました。",
-    "differentWorkspace": "前回のセッションは別のワークスペースに属しています。復元するにはそのワークスペースに切り替えてください。"
+    "differentWorkspace": "前回のセッションは別のワークスペースに属しています。復元するにはそのワークスペースに切り替えてください。",
+    "notebookToReopen": "ノートブック「{{name}}」を再読み込みできませんでした。ファイルから開き直してください。"
   },
   "updates": {
     "available": "アップデート {{version}} が利用可能です",
@@ -463,7 +464,15 @@
       "clientKey": "クライアント秘密鍵",
       "clientKeyHint": "クライアント証明書に対応する暗号化されていない PEM 鍵（sslkey）。"
     },
-    "createFile": "新しいデータベースファイルを作成"
+    "createFile": "新しいデータベースファイルを作成",
+    "unavailable": {
+      "connecting": "{{name}} に接続中…",
+      "title": "{{name}} に接続していません",
+      "description": "別の接続のデータを表示しないよう、このタブは非表示になっています。",
+      "retry": "再接続",
+      "copyQuery": "クエリをコピー",
+      "unknown": "このタブの接続"
+    }
   },
   "sidebar": {
     "connections": "接続",
@@ -1387,7 +1396,8 @@
         "null": "NULL"
       }
     },
-    "success": "クエリを {{time}} ミリ秒で実行しました"
+    "success": "クエリを {{time}} ミリ秒で実行しました",
+    "explainOneStatement": "実行計画の対象は 1 つの文だけです。文を選択するか、カーソルを文の中に置いてください。"
   },
   "results": {
     "affectedRows": "{{count}} 行が {{time}}ms で影響を受けました",
@@ -2120,7 +2130,8 @@
     "updateSuccess": "ドキュメントを更新しました",
     "deleteConfirm": "このドキュメントを削除してもよろしいですか？",
     "idLabel": "ドキュメント ID (_id)",
-    "jsonLabel": "JSON ドキュメント"
+    "jsonLabel": "JSON ドキュメント",
+    "noTarget": "先にクエリでデータベースとコレクションを指定してください。"
   },
   "onboarding": {
     "skip": "スキップ",

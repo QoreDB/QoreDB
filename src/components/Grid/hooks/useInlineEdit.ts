@@ -32,7 +32,7 @@ export interface UseInlineEditReturn {
   editingCell: { rowId: string; columnId: string } | null;
   editingValue: string;
   setEditingValue: (value: string) => void;
-  editInputRef: React.RefObject<HTMLInputElement | null>;
+  editInputRef: React.RefObject<HTMLTextAreaElement | null>;
   isUpdating: boolean;
   startInlineEdit: (row: RowData, rowId: string, columnId: string, value: Value) => void;
   commitInlineEdit: () => Promise<void>;
@@ -102,7 +102,7 @@ export function useInlineEdit({
   } | null>(null);
 
   // Refs for synchronous access in callbacks
-  const editInputRef = useRef<HTMLInputElement>(null);
+  const editInputRef = useRef<HTMLTextAreaElement>(null);
   const skipCommitRef = useRef(false);
   const editingCellRef = useRef<{ rowId: string; columnId: string } | null>(null);
   const editingRowRef = useRef<RowData | null>(null);

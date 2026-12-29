@@ -27,6 +27,7 @@ use crate::plugins::runtime::{
     HookContext as PluginHookContext, PluginHost, PostExecuteResult, QueryReadPayload,
 };
 use qore_service::governance;
+use qore_sql::script_split::{StatementSpan, statement_spans};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 const READ_ONLY_BLOCKED: &str = "Operation blocked: read-only mode";
@@ -137,6 +138,12 @@ pub struct QueryResponse {
     /// ended one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transaction_active: Option<bool>,
+}
+
+/// The statements of an editor, cut where the engine cuts them.
+#[tauri::command(async)]
+pub fn split_statements(driver: String, sql: String) -> Vec<StatementSpan> {
+    statement_spans(&driver, &sql)
 }
 
 #[derive(Debug, Serialize)]

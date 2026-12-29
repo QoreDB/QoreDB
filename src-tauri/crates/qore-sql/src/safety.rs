@@ -200,6 +200,11 @@ fn tsql_write_read_as_a_name(
         [Statement::Insert(_)] => true,
         _ => return Ok(None),
     };
+    tsql_write_word(sql, is_insert)
+}
+
+/// The first unquoted word of a T-SQL text that can only be there to write.
+fn tsql_write_word(sql: &str, is_insert: bool) -> Result<Option<SqlOperationKind>, String> {
     let tokens = Tokenizer::new(&MsSqlDialect {}, sql)
         .tokenize()
         .map_err(|err| err.to_string())?;
@@ -275,6 +280,17 @@ fn classify_clickhouse_operation(stmt: &str) -> SqlOperationKind {
         "REVOKE" => SqlOperationKind::Revoke,
         _ => SqlOperationKind::Other,
     }
+}
+
+/// Whether running `sql` a second time may write a second time. T-SQL that only
+/// declares variables before reading does not, and is no mutation to repeat.
+pub fn writes_again(driver_id: &str, sql: &str) -> bool {
+    analyze_sql(driver_id, sql).map_or(true, |found| {
+        let is_declaration = is_tsql(driver_id)
+            && found.operation == SqlOperationKind::Other
+            && tsql_write_word(sql, false) == Ok(None);
+        found.is_mutation && !is_declaration
+    })
 }
 
 pub fn returns_rows(driver_id: &str, sql: &str) -> Result<bool, String> {

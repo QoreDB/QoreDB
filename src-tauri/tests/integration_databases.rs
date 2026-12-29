@@ -3313,3 +3313,6 @@ mod scripts;
 
 #[path = "integration_databases/pagination.rs"]
 mod pagination;
+
+#[path = "integration_databases/row_writes.rs"]
+mod row_writes;

@@ -286,21 +286,53 @@ export function reconcileTableRowUpdate(
   return { rows: updated, payloadBytes: nextBytes, rowIndex, anchorReason };
 }
 
+/** The row as the engine stored it, with what it generated, or null when its key is not known. */
+export async function readInsertedRow(
+  sessionId: string,
+  namespace: Namespace,
+  tableName: string,
+  columns: ColumnInfo[],
+  primaryKey: string[] | undefined,
+  insertedValues: Record<string, Value>
+): Promise<Row | null> {
+  if (!primaryKey?.length || primaryKey.some(key => insertedValues[key] == null)) return null;
+  try {
+    const { success, result: page } = await queryTable(
+      sessionId,
+      namespace,
+      tableName,
+      {
+        page: 1,
+        page_size: 2,
+        count_mode: 'none',
+        filters: primaryKey.map(column => ({
+          column,
+          operator: 'eq',
+          value: insertedValues[column],
+        })),
+      },
+      true
+    );
+    const read = success ? page?.result : undefined;
+    const isSameTable =
+      read?.columns.length === columns.length &&
+      read.columns.every((column, index) => column.name === columns[index].name);
+    return isSameTable && read.rows.length === 1 ? read.rows[0] : null;
+  } catch {
+    return null;
+  }
+}
+
 export function reconcileTableRowInsert(
   rows: Row[],
-  columns: ColumnInfo[],
-  insertedValues: Record<string, Value>,
+  inserted: Row,
   payloadBytes: number,
   budget = TAB_PAYLOAD_BUDGET_BYTES
 ): { rows: Row[]; payloadBytes: number; rowIndex: number; anchorReason: 'inserted' } | null {
-  if (columns.length === 0) return null;
-  const newRow: Row = {
-    values: columns.map(col => (col.name in insertedValues ? insertedValues[col.name] : null)),
-  };
-  const nextBytes = payloadBytes + estimatePayloadBytes([newRow]);
+  const nextBytes = payloadBytes + estimatePayloadBytes([inserted]);
   if (nextBytes > budget) return null;
   return {
-    rows: [newRow, ...rows],
+    rows: [inserted, ...rows],
     payloadBytes: nextBytes,
     rowIndex: 0,
     anchorReason: 'inserted',

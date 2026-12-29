@@ -25,6 +25,7 @@ import { Input } from '@/components/ui/input';
 import { useShareLinks } from '@/hooks/useShareLinks';
 import { useStreamingExport } from '@/hooks/useStreamingExport';
 import type { ExportConfig } from '@/lib/export';
+import { knownMutationError } from '@/lib/query/mutationErrors';
 import { deleteRow, type RowData as TauriRowData } from '@/lib/tauri';
 import { cn } from '@/lib/utils';
 import {
@@ -327,7 +328,7 @@ export function DocumentResults({
         toast.success(t('grid.deleteSuccess', { count: 1 }));
         onRowsDeleted?.();
       } else {
-        toast.error(res.error || t('grid.deleteError'));
+        toast.error(knownMutationError(res.error, t) || res.error || t('grid.deleteError'));
       }
     } catch {
       toast.error(t('grid.deleteError'));

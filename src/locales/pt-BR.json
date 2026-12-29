@@ -1525,6 +1525,7 @@
     "updateConfirmDescription": "Você está prestes a atualizar {{column}} em {{table}}.",
     "updateConfirmLabel": "Atualizar valor",
     "updateSuccess": "Linha atualizada com sucesso",
+    "rowNotFound": "Esta linha não existe mais ou sua chave mudou. Nada foi modificado: atualize a tabela.",
     "updateReloaded": "Alteração salva. Recarregando a tabela para manter a visualização consistente.",
     "updateError": "Falha ao atualizar linha",
     "updateNoPrimaryKey": "Edição inline requer uma chave primária",

@@ -16,7 +16,8 @@
 //! Same architecture as PostgreSQL/MySQL: dedicated connection acquired from pool
 //! on BEGIN and released on COMMIT/ROLLBACK.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -30,6 +31,7 @@ use sqlx::sqlite::{
 use sqlx::{Column, Executor, Row, SqlSafeStr, SqliteConnection, Statement, TypeInfo, ValueRef};
 use tokio::sync::{Mutex, RwLock};
 
+use crate::bytes;
 use crate::create_table_sql;
 use crate::pinned::{PinnedConnections, StatementConnection, is_open};
 use qore_core::branch::{BranchEngine, UNTOUCHED_FILE_OPTION};
@@ -111,6 +113,7 @@ impl SqliteDriver {
         returning_columns: &[String],
     ) -> EngineResult<RowInsertResult> {
         let sqlite_session = self.get_session(session).await?;
+        let data = &*Self::restore_bytes(&sqlite_session, table, data).await?;
 
         let table_name = Self::quote_ident(table);
 
@@ -320,6 +323,50 @@ impl SqliteDriver {
             .create_if_missing(true)
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
             .busy_timeout(std::time::Duration::from_secs(30))
+    }
+
+    /// `row` with the bytes of the columns declared to hold some. A type binds
+    /// nothing here: what is not bytes is stored as the text it is.
+    async fn restore_bytes<'a>(
+        session: &SqliteSession,
+        table: &str,
+        row: &'a RowData,
+    ) -> EngineResult<Cow<'a, RowData>> {
+        if !bytes::has_text(row) {
+            return Ok(Cow::Borrowed(row));
+        }
+        let query = sqlx::query_scalar::<_, String>(
+            "SELECT name FROM pragma_table_info(?) \
+             WHERE type LIKE '%BLOB%' OR type LIKE '%BINARY%'",
+        )
+        .bind(table);
+        let mut transaction = session.transaction_conn.lock().await;
+        let names = match transaction.as_mut() {
+            Some(conn) => query.fetch_all(&mut **conn).await,
+            None => query.fetch_all(&session.pool).await,
+        }
+        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        let written_as_bytes: HashSet<String> = names
+            .into_iter()
+            .filter(|name| {
+                let text = row.columns.get(name).and_then(Value::as_text);
+                text.is_some_and(|text| bytes::from_text(text).is_some())
+            })
+            .collect();
+        bytes::restore(row, &written_as_bytes)
+    }
+
+    /// The condition that finds `value` in `column`, and what it binds.
+    ///
+    /// Bytes come back as base64, whatever the declared type of their column, and
+    /// a text in a binary column is shown as bytes too. Each term can use an index.
+    fn key_condition(column: &str, value: &Value, bound: &mut Vec<Value>) -> String {
+        bound.push(value.clone());
+        let Some(key) = value.as_text().and_then(bytes::from_text) else {
+            return format!("{column} = ?");
+        };
+        bound.extend([Value::Bytes(key.clone()), Value::Bytes(key)]);
+        format!("({column} = ? OR {column} = ? OR {column} = CAST(? AS TEXT))")
     }
 
     fn bind_param<'q>(
@@ -1310,8 +1357,7 @@ impl DataEngine for SqliteDriver {
 
                 let clause = match filter.operator {
                     FilterOperator::Eq => {
-                        bind_values.push(filter.value.clone());
-                        format!("{} = ?", col_ident)
+                        Self::key_condition(&col_ident, &filter.value, &mut bind_values)
                     }
                     FilterOperator::Neq => {
                         bind_values.push(filter.value.clone());
@@ -1612,13 +1658,18 @@ impl DataEngine for SqliteDriver {
 
         let table_ref = Self::quote_ident(&foreign_key.referenced_table);
         let column_ref = Self::quote_ident(&foreign_key.referenced_column);
+        let mut bound = Vec::new();
         let sql = format!(
-            "SELECT * FROM {} WHERE {} = ? LIMIT {}",
-            table_ref, column_ref, limit
+            "SELECT * FROM {} WHERE {} LIMIT {}",
+            table_ref,
+            Self::key_condition(&column_ref, value, &mut bound),
+            limit
         );
 
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
-        query = Self::bind_param(query, value);
+        for value in &bound {
+            query = Self::bind_param(query, value);
+        }
 
         let start = Instant::now();
         let mut tx_guard = sqlite_session.transaction_conn.lock().await;
@@ -1844,6 +1895,7 @@ impl DataEngine for SqliteDriver {
             return Ok(QueryResult::with_affected_rows(0, 0.0));
         }
 
+        let data = &*Self::restore_bytes(&sqlite_session, table, data).await?;
         let table_name = Self::quote_ident(table);
 
         let mut data_keys: Vec<&String> = data.columns.keys().collect();
@@ -1857,9 +1909,10 @@ impl DataEngine for SqliteDriver {
             .map(|k| format!("{}=?", Self::quote_ident(k)))
             .collect();
 
+        let mut key = Vec::new();
         let where_clauses: Vec<String> = pk_keys
             .iter()
-            .map(|k| format!("{}=?", Self::quote_ident(k)))
+            .map(|k| Self::key_condition(&Self::quote_ident(k), &primary_key.columns[*k], &mut key))
             .collect();
 
         let sql = format!(
@@ -1878,8 +1931,7 @@ impl DataEngine for SqliteDriver {
         }
 
         // Bind PK values
-        for k in &pk_keys {
-            let val = primary_key.columns.get(*k).unwrap();
+        for val in &key {
             query = Self::bind_param(query, val);
         }
 
@@ -1919,9 +1971,10 @@ impl DataEngine for SqliteDriver {
         let mut pk_keys: Vec<&String> = primary_key.columns.keys().collect();
         pk_keys.sort();
 
+        let mut key = Vec::new();
         let where_clauses: Vec<String> = pk_keys
             .iter()
-            .map(|k| format!("{}=?", Self::quote_ident(k)))
+            .map(|k| Self::key_condition(&Self::quote_ident(k), &primary_key.columns[*k], &mut key))
             .collect();
 
         let sql = format!(
@@ -1931,8 +1984,7 @@ impl DataEngine for SqliteDriver {
         );
 
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
-        for k in &pk_keys {
-            let val = primary_key.columns.get(*k).unwrap();
+        for val in &key {
             query = Self::bind_param(query, val);
         }
 

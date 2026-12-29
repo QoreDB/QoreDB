@@ -477,10 +477,11 @@ mod tests {
         let id = || Value::Int(7);
         assert!(mint(Value::Null, id()).is_some());
         assert!(mint(Value::Float(1.5), id()).is_some());
+        // JSON reads it back to the last digit.
+        assert!(mint(Value::Float(3.3e300), id()).is_some());
         for sort in [
             Value::Float(f64::NAN),
             Value::Float(f64::INFINITY),
-            Value::Float(3.3e300),
             Value::Bytes(vec![1]),
             Value::Json(serde_json::json!({ "a": 1 })),
             Value::Array(vec![Value::Int(1)]),

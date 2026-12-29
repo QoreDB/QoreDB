@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { knownMutationError } from '@/lib/query/mutationErrors';
 import type { TableCellUpdateHandler } from '@/lib/query/tableRowUpdate';
 import { type Environment, type Namespace, updateRow, type Value } from '@/lib/tauri';
 import type { RowData } from '../utils/dataGridUtils';
@@ -261,7 +262,10 @@ export function useInlineEdit({
           toast.success(t('grid.updateSuccess'));
           if (!onUpdateCell) onRowsUpdated?.();
         } else {
-          toast.error(t('grid.updateError'));
+          const known = knownMutationError(res.error, t);
+          toast.error(known ?? t('grid.updateError'), {
+            description: known ? undefined : res.error,
+          });
         }
       } catch {
         toast.error(t('grid.updateError'));

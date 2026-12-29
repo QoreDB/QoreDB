@@ -1512,6 +1512,7 @@
     "updateConfirmDescription": "您即将更新 {{table}} 中的 {{column}}。",
     "updateConfirmLabel": "更新值",
     "updateSuccess": "行更新成功",
+    "rowNotFound": "该行已不存在，或其主键已更改。未做任何修改，请刷新表格。",
     "updateReloaded": "更改已保存。正在重新加载表格以保持视图一致。",
     "updateError": "更新行失败",
     "updateNoPrimaryKey": "内联编辑需要主键",

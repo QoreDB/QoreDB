@@ -584,8 +584,15 @@ fn statement_returns_rows(statement: &Statement) -> bool {
             .returning
             .as_ref()
             .is_some_and(|items| !items.is_empty()),
-        Statement::Query(_)
-        | Statement::Explain { .. }
+        // What follows a `WITH` may write.
+        Statement::Query(query) => match query.body.as_ref() {
+            SetExpr::Insert(write)
+            | SetExpr::Update(write)
+            | SetExpr::Delete(write)
+            | SetExpr::Merge(write) => statement_returns_rows(write),
+            _ => true,
+        },
+        Statement::Explain { .. }
         | Statement::ExplainTable { .. }
         | Statement::ShowFunctions { .. }
         | Statement::ShowVariable { .. }
@@ -1357,6 +1364,15 @@ mod tests {
             Ok(true)
         );
         assert_eq!(returns_rows("mysql", "CALL refresh()"), Ok(false));
+        for (write, expected) in [
+            ("UPDATE t SET a = 1", false),
+            ("INSERT INTO t SELECT * FROM c", false),
+            ("DELETE FROM t RETURNING a", true),
+            ("SELECT * FROM c", true),
+        ] {
+            let sql = format!("WITH c AS (SELECT 1 AS a) {write}");
+            assert_eq!(returns_rows("postgres", &sql), Ok(expected), "{sql}");
+        }
         assert_eq!(
             returns_rows("motherduck", "INSERT INTO t VALUES (1); SELECT * FROM t"),
             Ok(true)

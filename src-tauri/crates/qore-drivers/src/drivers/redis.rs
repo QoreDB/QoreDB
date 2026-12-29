@@ -1968,14 +1968,12 @@ impl DataEngine for RedisDriver {
         let start = Instant::now();
         let type_str = Self::key_type(&mut conn, key).await?;
 
-        match type_str.as_str() {
-            "string" => {
-                redis::cmd("DEL")
-                    .arg(key)
-                    .query_async::<i64>(&mut *conn)
-                    .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
-            }
+        let removed = match type_str.as_str() {
+            "string" => redis::cmd("DEL")
+                .arg(key)
+                .query_async::<i64>(&mut *conn)
+                .await
+                .map_err(|e| EngineError::execution_error(e.to_string()))?,
             "hash" => {
                 let field = Self::require_column(primary_key, "field")?;
                 redis::cmd("HDEL")
@@ -1983,7 +1981,7 @@ impl DataEngine for RedisDriver {
                     .arg(&field)
                     .query_async::<i64>(&mut *conn)
                     .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(e.to_string()))?
             }
             "list" => {
                 // Redis has no direct "delete by index" command.
@@ -2009,7 +2007,7 @@ impl DataEngine for RedisDriver {
                     .arg(&sentinel)
                     .query_async::<i64>(&mut *conn)
                     .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(e.to_string()))?
             }
             "set" => {
                 let member = Self::require_column(primary_key, "member")?;
@@ -2018,7 +2016,7 @@ impl DataEngine for RedisDriver {
                     .arg(&member)
                     .query_async::<i64>(&mut *conn)
                     .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(e.to_string()))?
             }
             "zset" => {
                 let member = Self::require_column(primary_key, "member")?;
@@ -2027,7 +2025,7 @@ impl DataEngine for RedisDriver {
                     .arg(&member)
                     .query_async::<i64>(&mut *conn)
                     .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(e.to_string()))?
             }
             "stream" => {
                 let id = Self::require_column(primary_key, "id")?;
@@ -2036,7 +2034,7 @@ impl DataEngine for RedisDriver {
                     .arg(&id)
                     .query_async::<i64>(&mut *conn)
                     .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(e.to_string()))?
             }
             other => {
                 return Err(EngineError::not_supported(format!(
@@ -2044,10 +2042,10 @@ impl DataEngine for RedisDriver {
                     other
                 )));
             }
-        }
+        };
 
         Ok(QueryResult::with_affected_rows(
-            1,
+            removed.max(0) as u64,
             start.elapsed().as_micros() as f64 / 1000.0,
         ))
     }

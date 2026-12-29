@@ -300,6 +300,20 @@ impl MongoDriver {
         }
     }
 
+    /// An identifier that is a string of 24 digits looks like an `ObjectId`.
+    fn key_filter(primary_key: &QRowData) -> Document {
+        let mut filter = Document::new();
+        for (key, value) in &primary_key.columns {
+            let bson = Self::value_to_bson(value);
+            if let (mongodb::bson::Bson::ObjectId(id), Value::Text(text)) = (&bson, value) {
+                filter.insert(key, doc! { "$in": [id, text] });
+            } else {
+                filter.insert(key, bson);
+            }
+        }
+        filter
+    }
+
     fn row_data_to_document(data: &QRowData) -> Document {
         let mut doc = Document::new();
         for (key, value) in &data.columns {
@@ -2938,10 +2952,7 @@ impl DataEngine for MongoDriver {
             .database(&namespace.database)
             .collection::<Document>(table);
 
-        let mut filter = Document::new();
-        for (key, value) in &primary_key.columns {
-            filter.insert(key, Self::value_to_bson(value));
-        }
+        let filter = Self::key_filter(primary_key);
 
         let update_doc = Self::row_data_to_document(data);
         let update = doc! { "$set": update_doc };
@@ -2961,7 +2972,7 @@ impl DataEngine for MongoDriver {
         let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
         Ok(QueryResult::with_affected_rows(
-            result.modified_count,
+            result.matched_count,
             execution_time_ms,
         ))
     }
@@ -2988,10 +2999,7 @@ impl DataEngine for MongoDriver {
             .database(&namespace.database)
             .collection::<Document>(table);
 
-        let mut filter = Document::new();
-        for (key, value) in &primary_key.columns {
-            filter.insert(key, Self::value_to_bson(value));
-        }
+        let filter = Self::key_filter(primary_key);
 
         let mut tx_guard = mongo_session.transaction_session.lock().await;
         let result = if let Some(txn) = tx_guard.as_mut() {

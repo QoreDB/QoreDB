@@ -8,6 +8,13 @@
 
 #[cfg(any(feature = "driver-sqlite", feature = "driver-duckdb"))]
 mod branch;
+#[cfg(any(
+    feature = "driver-sqlite",
+    feature = "driver-duckdb",
+    feature = "driver-sqlserver",
+    feature = "sqlx-mysql"
+))]
+mod bytes;
 #[cfg(any(feature = "driver-cassandra", feature = "driver-scylladb"))]
 pub mod cassandra_safety;
 pub mod clickhouse_safety;

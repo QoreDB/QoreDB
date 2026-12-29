@@ -23,7 +23,7 @@
 //! Uses a simple `transaction_active` flag. Since all operations go through
 //! the same connection (via Mutex), transactions are serialized naturally.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -38,6 +38,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, SecondsFormat, Utc};
 use tokio::sync::RwLock;
 
+use crate::bytes;
 use crate::create_table_sql::{self, IndexItem};
 use qore_core::cursor::{KeysetPlan, NullOrder};
 use qore_core::error::{EngineError, EngineResult};
@@ -239,6 +240,19 @@ impl Default for DuckDbDriver {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Names of the columns of a table that hold bytes.
+fn binary_columns(conn: &Connection, schema: &str, table: &str) -> HashSet<String> {
+    let names = || {
+        conn.prepare(
+            "SELECT column_name FROM information_schema.columns \
+             WHERE table_schema = ? AND table_name = ? AND data_type = 'BLOB'",
+        )?
+        .query_map([schema, table], |row| row.get(0))?
+        .collect::<::duckdb::Result<_>>()
+    };
+    names().unwrap_or_default()
 }
 
 /// Converts a QoreDB Value to a DuckDB Value for parameter binding.
@@ -1584,6 +1598,11 @@ impl DataEngine for DuckDbDriver {
 
         Self::with_query_conn(&duck_session, query_id, move |conn| {
             let start = Instant::now();
+            let mut options = options;
+            if bytes::may_filter(&options.filters) {
+                let binary = binary_columns(conn, &schema_name, &table);
+                bytes::restore_filters(&mut options.filters, &binary);
+            }
             let table_ref = format!(
                 "{}.{}",
                 Self::quote_ident(&schema_name),
@@ -1862,9 +1881,11 @@ impl DataEngine for DuckDbDriver {
         });
         let ref_table = foreign_key.referenced_table.clone();
         let ref_column = foreign_key.referenced_column.clone();
-        let duck_value = value_to_duckdb(value);
+        let value = value.clone();
 
         Self::with_conn(&duck_session, move |conn| {
+            let binary = binary_columns(conn, &schema_name, &ref_table);
+            let duck_value = value_to_duckdb(&bytes::restore_key(&value, &ref_column, &binary));
             let sql = format!(
                 "SELECT * FROM {}.{} WHERE {} IS NOT DISTINCT FROM ?1 LIMIT {}",
                 Self::quote_ident(&schema_name),
@@ -2051,6 +2072,8 @@ impl DataEngine for DuckDbDriver {
 
         Self::with_conn(&duck_session, move |conn| {
             let start = Instant::now();
+            let binary = binary_columns(conn, &schema_name, &table);
+            let data = bytes::restore(&data, &binary)?;
             let table_ref = format!(
                 "{}.{}",
                 Self::quote_ident(&schema_name),
@@ -2123,6 +2146,9 @@ impl DataEngine for DuckDbDriver {
 
         Self::with_conn(&duck_session, move |conn| {
             let start = Instant::now();
+            let binary = binary_columns(conn, &schema_name, &table);
+            let primary_key = bytes::restore(&primary_key, &binary)?;
+            let data = bytes::restore(&data, &binary)?;
             let table_ref = format!(
                 "{}.{}",
                 Self::quote_ident(&schema_name),
@@ -2202,6 +2228,8 @@ impl DataEngine for DuckDbDriver {
 
         Self::with_conn(&duck_session, move |conn| {
             let start = Instant::now();
+            let binary = binary_columns(conn, &schema_name, &table);
+            let primary_key = bytes::restore(&primary_key, &binary)?;
             let table_ref = format!(
                 "{}.{}",
                 Self::quote_ident(&schema_name),

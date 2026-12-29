@@ -5,17 +5,28 @@ pub mod capture;
 
 use std::sync::Arc;
 
-use qore_core::{DataEngine, SessionId};
+use qore_core::{DataEngine, QueryResult, SessionId};
 use qore_drivers::session_manager::SessionManager;
 
 use crate::interceptor::{
     InterceptorPipeline, QueryContext, QueryExecutionResult, SafetyAction, map_environment,
 };
 
+/// The interface recognises this message and says it in its own language.
+pub const ROW_NOT_FOUND: &str = "ROW_NOT_FOUND";
 const READ_ONLY_BLOCKED: &str = "Operation blocked: read-only mode";
 const MUTATIONS_NOT_SUPPORTED: &str = "Mutations are not supported by this driver";
 const DANGEROUS_BLOCKED: &str = "Dangerous query blocked: confirmation required";
 const SAFETY_RULE_BLOCKED: &str = "Query blocked by safety rule";
+
+/// A write that finds no row has done nothing: the row was deleted, or its key
+/// changed, since it was read.
+pub fn check_row_found(result: QueryResult) -> Result<QueryResult, String> {
+    if result.affected_rows == Some(0) {
+        return Err(ROW_NOT_FOUND.to_string());
+    }
+    Ok(result)
+}
 
 pub async fn check_update_masking(
     session_manager: &SessionManager,
@@ -122,4 +133,16 @@ pub async fn preflight(
         environment,
         safety_warning,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_that_finds_no_row_is_an_error() {
+        let written = |count| check_row_found(QueryResult::with_affected_rows(count, 0.0));
+        assert_eq!(written(0).unwrap_err(), ROW_NOT_FOUND);
+        assert!(written(1).is_ok());
+    }
 }

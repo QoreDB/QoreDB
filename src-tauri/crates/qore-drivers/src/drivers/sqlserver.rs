@@ -19,7 +19,8 @@
 //! Uses `bb8::Pool<bb8_tiberius::ConnectionManager>` for async connection pooling,
 //! following the same conceptual pattern as PostgreSQL's `PgPool`.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::time::Instant;
@@ -32,6 +33,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard, RwLock};
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
+use crate::bytes::{self, BinaryColumns};
 use crate::pinned::{PinnedConnections, is_open};
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
@@ -64,6 +66,7 @@ pub struct SqlServerSession {
     database: String,
     /// Connection config kept for creating raw connections (e.g. transactions).
     config: ConnectionConfig,
+    binary_columns: BinaryColumns,
 }
 
 impl SqlServerSession {
@@ -244,6 +247,51 @@ impl SqlServerDriver {
             .get(&session)
             .cloned()
             .ok_or_else(|| EngineError::session_not_found(session.0.to_string()))
+    }
+
+    async fn binary_columns(
+        session: &SqlServerSession,
+        schema: &str,
+        table: &str,
+    ) -> Arc<HashSet<String>> {
+        if let Some(known) = session.binary_columns.get(schema, table) {
+            return known;
+        }
+        let object = format!("{}.{}", Self::quote_ident(schema), Self::quote_ident(table));
+        let sql = format!(
+            "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'{}') \
+             AND TYPE_NAME(system_type_id) IN ('binary', 'varbinary', 'image', 'timestamp')",
+            object.replace('\'', "''")
+        );
+        let names = async {
+            let mut conn = session.statement_connection(QueryId::new()).await.ok()?;
+            let rows = conn.simple_query(&sql).await.ok()?;
+            let rows = rows.into_first_result().await.ok()?;
+            Some(
+                rows.iter()
+                    .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
+                    .collect(),
+            )
+        };
+        match names.await {
+            Some(names) => session.binary_columns.set(schema, table, names),
+            None => Arc::default(),
+        }
+    }
+
+    async fn restore_bytes<'a>(
+        &self,
+        session: SessionId,
+        namespace: &Namespace,
+        table: &str,
+        row: &'a RowData,
+    ) -> EngineResult<Cow<'a, RowData>> {
+        if !bytes::has_text(row) {
+            return Ok(Cow::Borrowed(row));
+        }
+        let session = self.get_session(session).await?;
+        let schema = namespace.schema.as_deref().unwrap_or("dbo");
+        bytes::restore(row, &*Self::binary_columns(&session, schema, table).await)
     }
 
     /// SQL Server uses square brackets for identifier quoting.
@@ -490,6 +538,7 @@ impl DataEngine for SqlServerDriver {
             pinned: PinnedConnections::default(),
             active_queries: Mutex::new(HashMap::new()),
             database,
+            binary_columns: BinaryColumns::default(),
             config,
         });
 
@@ -1220,6 +1269,9 @@ impl DataEngine for SqlServerDriver {
         let result = if returns_rows {
             execute_select(&mut conn, query, start).await
         } else {
+            if !writes_rows(query) {
+                mssql_session.binary_columns.forget();
+            }
             execute_dml(&mut conn, query, start).await
         };
         unregister_active_query(&mssql_session, query_id).await;
@@ -1276,11 +1328,16 @@ impl DataEngine for SqlServerDriver {
         options: TableQueryOptions,
     ) -> EngineResult<PaginatedQueryResult> {
         let mssql_session = self.get_session(session).await?;
+        let schema = namespace.schema.as_deref().unwrap_or("dbo");
+        let mut options = options;
+        if bytes::may_filter(&options.filters) {
+            let binary = Self::binary_columns(&mssql_session, schema, table).await;
+            bytes::restore_filters(&mut options.filters, &binary);
+        }
         let mut conn = mssql_session.pool.get().await.map_err(|e| {
             EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
         })?;
 
-        let schema = namespace.schema.as_deref().unwrap_or("dbo");
         let table_ref = format!("{}.{}", Self::quote_ident(schema), Self::quote_ident(table));
 
         let page = options.effective_page();
@@ -1583,7 +1640,11 @@ impl DataEngine for SqlServerDriver {
     ) -> EngineResult<QueryResult> {
         let schema = namespace.schema.as_deref().unwrap_or("dbo");
         let limit = limit.max(1).min(50);
-        let value_sql = format_filter_value(value);
+        let mssql_session = self.get_session(session).await?;
+        let table = &foreign_key.referenced_table;
+        let binary = Self::binary_columns(&mssql_session, schema, table).await;
+        let value = bytes::restore_key(value, &foreign_key.referenced_column, &binary);
+        let value_sql = format_filter_value(&value);
         let query = format!(
             "SELECT TOP {} * FROM {}.{} WHERE {} = {}",
             limit,
@@ -1774,6 +1835,7 @@ impl DataEngine for SqlServerDriver {
         table: &str,
         data: &RowData,
     ) -> EngineResult<QueryResult> {
+        let data = &*self.restore_bytes(session, namespace, table, data).await?;
         let schema = namespace.schema.as_deref().unwrap_or("dbo");
         let table_ref = format!("{}.{}", Self::quote_ident(schema), Self::quote_ident(table));
 
@@ -1819,6 +1881,10 @@ impl DataEngine for SqlServerDriver {
             return Ok(QueryResult::with_affected_rows(0, 0.0));
         }
 
+        let primary_key = &*self
+            .restore_bytes(session, namespace, table, primary_key)
+            .await?;
+        let data = &*self.restore_bytes(session, namespace, table, data).await?;
         let schema = namespace.schema.as_deref().unwrap_or("dbo");
         let table_ref = format!("{}.{}", Self::quote_ident(schema), Self::quote_ident(table));
 
@@ -1857,6 +1923,9 @@ impl DataEngine for SqlServerDriver {
             ));
         }
 
+        let primary_key = &*self
+            .restore_bytes(session, namespace, table, primary_key)
+            .await?;
         let schema = namespace.schema.as_deref().unwrap_or("dbo");
         let table_ref = format!("{}.{}", Self::quote_ident(schema), Self::quote_ident(table));
 
@@ -2119,14 +2188,44 @@ async fn execute_select(
     })
 }
 
-/// Execute a DML statement and return affected rows.
+/// Whether `sql` starts with a statement that writes rows, whatever comments and
+/// common table expressions come before it.
+fn writes_rows(sql: &str) -> bool {
+    let mut rest = sql.trim_start_matches(|c: char| c.is_whitespace() || c == ';');
+    loop {
+        let after = if rest.starts_with("--") {
+            rest.split_once('\n').map(|(_, after)| after)
+        } else if rest.starts_with("/*") {
+            rest.split_once("*/").map(|(_, after)| after)
+        } else {
+            break;
+        };
+        rest = after
+            .unwrap_or_default()
+            .trim_start_matches(|c: char| c.is_whitespace() || c == ';');
+    }
+    let end = rest.find(|c: char| !c.is_ascii_alphabetic());
+    let word = &rest[..end.unwrap_or(rest.len())];
+    ["INSERT", "UPDATE", "DELETE", "MERGE", "WITH"]
+        .iter()
+        .any(|head| word.eq_ignore_ascii_case(head))
+}
+
+/// Runs a statement that is not a query. Tiberius drops the counts that the
+/// server sends with each statement, so a write asks for its own.
 async fn execute_dml(
     conn: &mut MssqlClient,
     sql: &str,
     start: Instant,
 ) -> EngineResult<QueryResult> {
+    let counted = writes_rows(sql);
+    let batch = if counted {
+        Cow::Owned(format!("{sql}\n;SELECT ROWCOUNT_BIG()"))
+    } else {
+        Cow::Borrowed(sql)
+    };
     let stream = conn
-        .simple_query(sql)
+        .simple_query(batch)
         .await
         .map_err(|e| classify_error(e.to_string()))?;
 
@@ -2135,11 +2234,16 @@ async fn execute_dml(
         .await
         .map_err(|e| classify_error(e.to_string()))?;
 
-    // tiberius returns one row set per statement in a batch; sum their lengths.
-    let affected = result.iter().map(|rs| rs.len() as u64).sum::<u64>();
+    let count: Option<i64> = result
+        .last()
+        .filter(|_| counted)
+        .and_then(|rows| rows.first()?.try_get(0).ok()?);
     let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
-    Ok(QueryResult::with_affected_rows(affected, execution_time_ms))
+    Ok(QueryResult::with_affected_rows(
+        count.map_or(0, |count| count.max(0) as u64),
+        execution_time_ms,
+    ))
 }
 
 /// Fetches the SQL Server SPID of the connection. We track it so that a later

@@ -1525,6 +1525,7 @@
     "updateConfirmDescription": "Estás a punto de actualizar {{column}} en {{table}}.",
     "updateConfirmLabel": "Actualizar valor",
     "updateSuccess": "Fila actualizada exitosamente",
+    "rowNotFound": "Esta fila ya no existe o su clave ha cambiado. No se modificó nada: actualice la tabla.",
     "updateReloaded": "Cambio guardado. Se vuelve a cargar la tabla para mantener una vista coherente.",
     "updateError": "Error al actualizar la fila",
     "updateNoPrimaryKey": "La edición en línea requiere una clave primaria",

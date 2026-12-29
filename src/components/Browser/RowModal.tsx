@@ -15,6 +15,7 @@ import {
 import { isDocumentDatabase } from '@/lib/connection/driverCapabilities';
 import type { Driver } from '../../lib/connection/drivers';
 import { notify } from '../../lib/notify';
+import { knownMutationError } from '../../lib/query/mutationErrors';
 import {
   insertRow,
   type Namespace,
@@ -273,7 +274,13 @@ export function RowModal({
             : '';
           notify.success(t('rowModal.insertSuccess') + timeMsg);
           if (onInsertSuccess) {
-            onInsertSuccess(columnsData);
+            const generated = Object.fromEntries(
+              (res.result?.columns ?? []).map((column, index) => [
+                column.name,
+                res.result?.rows[0]?.values[index] ?? null,
+              ])
+            );
+            onInsertSuccess({ ...columnsData, ...generated });
           } else {
             onSuccess();
           }
@@ -312,12 +319,8 @@ export function RowModal({
           onSuccess();
           onClose();
         } else {
-          notify.error(
-            res.error === 'MASKED_FIELD_UPDATE'
-              ? t('grid.masking.readOnly')
-              : t('rowModal.updateError'),
-            res.error === 'MASKED_FIELD_UPDATE' ? undefined : res.error
-          );
+          const known = knownMutationError(res.error, t);
+          notify.error(known ?? t('rowModal.updateError'), known ? undefined : res.error);
         }
       }
     } catch (err) {

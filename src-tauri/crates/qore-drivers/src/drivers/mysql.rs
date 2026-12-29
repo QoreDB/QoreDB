@@ -4,7 +4,8 @@
 //!
 //! Implements the DataEngine trait for MySQL/MariaDB databases using SQLx.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::ops::DerefMut;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +22,7 @@ use sqlx::{Column, ConnectOptions, Connection, Executor, Row, TypeInfo};
 use tokio::sync::{Mutex, OnceCell, RwLock};
 use uuid::Uuid;
 
+use crate::bytes::{self, BinaryColumns};
 use crate::pinned::{GuardedConnection, PinnedConnections, StatementConnection, is_open};
 use futures::StreamExt;
 use qore_core::cursor::KeysetPlan;
@@ -50,6 +52,7 @@ pub struct MySqlSession {
     pinned: PinnedConnections<PoolConnection<MySql>>,
     read_only: AtomicBool,
     read_only_transactions: OnceCell<bool>,
+    binary_columns: BinaryColumns,
 }
 
 impl MySqlSession {
@@ -61,6 +64,7 @@ impl MySqlSession {
             pinned: PinnedConnections::default(),
             read_only: AtomicBool::new(read_only),
             read_only_transactions: OnceCell::new(),
+            binary_columns: BinaryColumns::default(),
         }
     }
 
@@ -239,6 +243,48 @@ impl MySqlDriver {
             .get(&session)
             .cloned()
             .ok_or_else(|| EngineError::session_not_found(session.0.to_string()))
+    }
+
+    async fn binary_columns(
+        session: &MySqlSession,
+        database: &str,
+        table: &str,
+    ) -> Arc<HashSet<String>> {
+        if let Some(known) = session.binary_columns.get(database, table) {
+            return known;
+        }
+        let names: Result<Vec<String>, _> = sqlx::query_scalar(
+            "SELECT CAST(column_name AS CHAR) FROM information_schema.columns \
+             WHERE table_schema = ? AND table_name = ? AND data_type IN \
+             ('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob')",
+        )
+        .bind(database)
+        .bind(table)
+        .fetch_all(&session.pool)
+        .await;
+        match names {
+            Ok(names) => {
+                let names = names.into_iter().collect();
+                session.binary_columns.set(database, table, names)
+            }
+            Err(error) => {
+                tracing::debug!(%error, "Binary columns are unknown");
+                Arc::default()
+            }
+        }
+    }
+
+    async fn restore_bytes<'a>(
+        session: &MySqlSession,
+        namespace: &Namespace,
+        table: &str,
+        row: &'a RowData,
+    ) -> EngineResult<Cow<'a, RowData>> {
+        if !bytes::has_text(row) {
+            return Ok(Cow::Borrowed(row));
+        }
+        let binary = Self::binary_columns(session, &namespace.database, table).await;
+        bytes::restore(row, &binary)
     }
 
     fn bind_param<'q>(
@@ -1897,6 +1943,9 @@ impl DataEngine for MySqlDriver {
             let mut conn = self
                 .guard_statement(&mysql_session, &mut conn, &namespace, query, query_id)
                 .await?;
+            if !returns_rows {
+                mysql_session.binary_columns.forget();
+            }
             let result = Self::run_statement(&mut conn, query, returns_rows, start).await?;
             conn.finish()
                 .await
@@ -1945,6 +1994,11 @@ impl DataEngine for MySqlDriver {
         options: TableQueryOptions,
     ) -> EngineResult<PaginatedQueryResult> {
         let mysql_session = self.get_session(session).await?;
+        let mut options = options;
+        if bytes::may_filter(&options.filters) {
+            let binary = Self::binary_columns(&mysql_session, &namespace.database, table).await;
+            bytes::restore_filters(&mut options.filters, &binary);
+        }
         let start = Instant::now();
 
         let db_ident = Self::quote_ident(&namespace.database);
@@ -2350,6 +2404,9 @@ impl DataEngine for MySqlDriver {
             table_ref, column_ref, limit
         );
 
+        let table = &foreign_key.referenced_table;
+        let binary = Self::binary_columns(&mysql_session, database, table).await;
+        let value = &bytes::restore_key(value, &foreign_key.referenced_column, &binary);
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         query = Self::bind_param(query, value);
 
@@ -2581,6 +2638,7 @@ impl DataEngine for MySqlDriver {
         data: &RowData,
     ) -> EngineResult<QueryResult> {
         let mysql_session = self.get_session(session).await?;
+        let data = &*Self::restore_bytes(&mysql_session, namespace, table, data).await?;
 
         let table_name = format!(
             "`{}`.`{}`",
@@ -2638,6 +2696,9 @@ impl DataEngine for MySqlDriver {
         data: &RowData,
     ) -> EngineResult<QueryResult> {
         let mysql_session = self.get_session(session).await?;
+        let primary_key =
+            &*Self::restore_bytes(&mysql_session, namespace, table, primary_key).await?;
+        let data = &*Self::restore_bytes(&mysql_session, namespace, table, data).await?;
 
         if primary_key.columns.is_empty() {
             return Err(EngineError::execution_error(
@@ -2714,6 +2775,8 @@ impl DataEngine for MySqlDriver {
         primary_key: &RowData,
     ) -> EngineResult<QueryResult> {
         let mysql_session = self.get_session(session).await?;
+        let primary_key =
+            &*Self::restore_bytes(&mysql_session, namespace, table, primary_key).await?;
 
         if primary_key.columns.is_empty() {
             return Err(EngineError::execution_error(

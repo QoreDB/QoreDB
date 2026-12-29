@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { knownMutationError } from '../../lib/query/mutationErrors';
 import { insertRow, type RowData, updateRow } from '../../lib/tauri';
 import { changedDocumentFields } from './documentEditorUtils';
 import { MongoEditor } from './MongoEditor';
@@ -167,9 +168,7 @@ export function DocumentEditorModal({
           onClose();
         } else {
           setError(
-            result.error === 'MASKED_FIELD_UPDATE'
-              ? t('grid.masking.readOnly')
-              : result.error || t('rowModal.updateError')
+            knownMutationError(result.error, t) || result.error || t('rowModal.updateError')
           );
         }
       }

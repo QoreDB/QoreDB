@@ -1524,6 +1524,7 @@
     "updateConfirmDescription": "Sie sind dabei, {{column}} in {{table}} zu aktualisieren.",
     "updateConfirmLabel": "Wert aktualisieren",
     "updateSuccess": "Zeile erfolgreich aktualisiert",
+    "rowNotFound": "Diese Zeile existiert nicht mehr oder ihr Schlüssel hat sich geändert. Nichts wurde geändert: Aktualisieren Sie die Tabelle.",
     "updateReloaded": "Änderung gespeichert. Die Tabelle wird für eine konsistente Ansicht neu geladen.",
     "updateError": "Zeile konnte nicht aktualisiert werden",
     "updateNoPrimaryKey": "Inline-Bearbeitung erfordert einen Primärschlüssel",

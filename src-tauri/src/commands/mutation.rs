@@ -8,7 +8,7 @@ use tauri::{AppHandle, State};
 use tracing::instrument;
 
 use super::{SharedStateExt, parse_session_id};
-use crate::engine::types::{Namespace, QueryResult, RowData};
+use crate::engine::types::{ColumnInfo, Namespace, QueryResult, Row, RowData};
 use crate::interceptor::QueryExecutionResult;
 use crate::time_travel::ChangeOperation;
 use crate::time_travel::capture::record_capture;
@@ -28,6 +28,23 @@ pub struct MutationResponse {
     pub success: bool,
     pub result: Option<QueryResult>,
     pub error: Option<String>,
+}
+
+fn returned_row(row: &RowData) -> (Vec<ColumnInfo>, Vec<Row>) {
+    let (columns, values) = row
+        .columns
+        .iter()
+        .map(|(name, value)| {
+            let column = ColumnInfo {
+                name: name.as_str().into(),
+                data_type: "".into(),
+                nullable: false,
+                masked: false,
+            };
+            (column, value.clone())
+        })
+        .unzip();
+    (columns, vec![Row { values }])
 }
 
 #[tauri::command]
@@ -130,6 +147,10 @@ pub async fn insert_row(
     {
         Ok(outcome) => {
             let mut result = outcome.result;
+            // What the engine filled in: without its key, the new row cannot be shown.
+            if let Some(row) = &outcome.returned_values {
+                (result.columns, result.rows) = returned_row(row);
+            }
             if let Some(prepared) = prepared.as_mut() {
                 prepared.use_inserted_values(outcome.returned_values);
             }
@@ -331,6 +352,8 @@ pub async fn update_row(
     match driver
         .update_row(session, &namespace, &table, &primary_key, &data)
         .await
+        .map_err(|e| e.sanitized_message())
+        .and_then(qore_service::mutation::check_row_found)
     {
         Ok(mut result) => {
             result.execution_time_ms = start_time.elapsed().as_micros() as f64 / 1000.0;
@@ -410,7 +433,7 @@ pub async fn update_row(
                 &interceptor_context,
                 &QueryExecutionResult {
                     success: false,
-                    error: Some(e.sanitized_message()),
+                    error: Some(e.clone()),
                     execution_time_ms: duration_ms,
                     row_count: None,
                 },
@@ -420,7 +443,7 @@ pub async fn update_row(
             Ok(MutationResponse {
                 success: false,
                 result: None,
-                error: Some(e.sanitized_message()),
+                error: Some(e),
             })
         }
     }
@@ -514,6 +537,8 @@ pub async fn delete_row(
     match driver
         .delete_row(session, &namespace, &table, &primary_key)
         .await
+        .map_err(|e| e.sanitized_message())
+        .and_then(qore_service::mutation::check_row_found)
     {
         Ok(mut result) => {
             result.execution_time_ms = start_time.elapsed().as_micros() as f64 / 1000.0;
@@ -593,7 +618,7 @@ pub async fn delete_row(
                 &interceptor_context,
                 &QueryExecutionResult {
                     success: false,
-                    error: Some(e.sanitized_message()),
+                    error: Some(e.clone()),
                     execution_time_ms: duration_ms,
                     row_count: None,
                 },
@@ -603,7 +628,7 @@ pub async fn delete_row(
             Ok(MutationResponse {
                 success: false,
                 result: None,
-                error: Some(e.sanitized_message()),
+                error: Some(e),
             })
         }
     }

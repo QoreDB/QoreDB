@@ -265,6 +265,9 @@ export function AppLayout() {
     activeConnection !== null &&
     belongsToAnotherConnection(activeTab, activeConnection.id);
 
+  // That of another connection means nothing to the session.
+  const activeNamespace = isForeignTab ? undefined : activeTab?.namespace;
+
   const connectActiveTab = useCallback(() => {
     if (!activeTab?.connectionId || connectingTabId.current === activeTab.id) return;
     const tabId = activeTab.id;
@@ -358,41 +361,34 @@ export function AppLayout() {
   );
 
   const handleNewQuery = useCallback(() => {
-    if (sessionId) openTab(createQueryTab(undefined, activeTab?.namespace));
-  }, [sessionId, openTab, activeTab?.namespace]);
+    if (sessionId) openTab(createQueryTab(undefined, activeNamespace));
+  }, [sessionId, openTab, activeNamespace]);
 
   const handleOpenMigrations = useCallback(() => {
-    openTab(createMigrationsTab(activeTab?.namespace));
-  }, [activeTab?.namespace, openTab]);
+    openTab(createMigrationsTab(activeNamespace));
+  }, [activeNamespace, openTab]);
 
   const handleOpenErDiagram = useCallback(() => {
-    if (!sessionId || !activeTab?.namespace) return;
+    if (!sessionId || !activeNamespace) return;
 
-    const nextTab = createDatabaseTab(activeTab.namespace);
+    const nextTab = createDatabaseTab(activeNamespace);
     const existing = tabs.find(
       tab =>
         tab.type === 'database' &&
-        tab.namespace?.database === activeTab.namespace?.database &&
-        tab.namespace?.schema === activeTab.namespace?.schema &&
+        tab.namespace?.database === activeNamespace?.database &&
+        tab.namespace?.schema === activeNamespace?.schema &&
         tab.connectionId === activeConnection?.id
     );
     updateDatabaseBrowserTab(existing?.id ?? nextTab.id, 'schema');
     openTab(nextTab);
-  }, [
-    activeConnection?.id,
-    activeTab?.namespace,
-    openTab,
-    sessionId,
-    tabs,
-    updateDatabaseBrowserTab,
-  ]);
+  }, [activeConnection?.id, activeNamespace, openTab, sessionId, tabs, updateDatabaseBrowserTab]);
 
   const handleTabSelect = useCallback(
     (tabId: string) => {
       const target = tabs.find(t => t.id === tabId);
       setActiveTabId(tabId);
       // With a session open, the tab connects by itself, or says why it cannot.
-      if (!activeConnection && target?.connectionId && belongsToAnotherConnection(target)) {
+      if (!activeConnection && target?.connectionId) {
         void switchToConnection(target.connectionId, tabId);
       }
     },
@@ -406,9 +402,8 @@ export function AppLayout() {
   const handleOpenNotebook = useOpenNotebook(sessionId, openTab);
 
   const handleOpenDiff = useCallback(() => {
-    if (sessionId)
-      openTab(createDiffTab(undefined, undefined, t('diff.title'), activeTab?.namespace));
-  }, [sessionId, openTab, t, activeTab?.namespace]);
+    if (sessionId) openTab(createDiffTab(undefined, undefined, t('diff.title'), activeNamespace));
+  }, [sessionId, openTab, t, activeNamespace]);
 
   const handleCompareTable = useCallback(
     (collection: Collection, targetConnectionId?: string) => {
@@ -618,12 +613,12 @@ export function AppLayout() {
     }
     setSettingsOpen(false);
     if (activeTab?.type !== 'query') {
-      openTab(createQueryTab(undefined, activeTab?.namespace));
+      openTab(createQueryTab(undefined, activeNamespace));
       window.setTimeout(() => emitUiEvent(UI_EVENT_OPEN_HISTORY), 0);
       return;
     }
     emitUiEvent(UI_EVENT_OPEN_HISTORY);
-  }, [activeTab?.namespace, activeTab?.type, openTab, sessionId, t]);
+  }, [activeNamespace, activeTab?.type, openTab, sessionId, t]);
 
   useEffect(() => {
     if (sessionId && activeConnection?.id) keepSandboxOf(sessionId, activeConnection.id);
@@ -841,7 +836,7 @@ export function AppLayout() {
               notify.error(t('query.noConnectionError'));
               return;
             }
-            openTab(createQueryTab(undefined, activeTab?.namespace));
+            openTab(createQueryTab(undefined, activeNamespace));
             return;
           case 'cmd_open_qore_ai':
             if (!sessionId) {
@@ -863,7 +858,7 @@ export function AppLayout() {
             openTab(createSnapshotsTab());
             return;
           case 'cmd_open_migrations':
-            openTab(createMigrationsTab(activeTab?.namespace));
+            openTab(createMigrationsTab(activeNamespace));
             return;
           case 'cmd_new_branch':
             if (activeConnection) openCreateBranchDialog(activeConnection);
@@ -887,7 +882,7 @@ export function AppLayout() {
             if (sessionId && activeTab?.type === 'query') {
               const draft = queryDrafts[activeTab.id] ?? '';
               const nbTab = createNotebookTab(undefined, undefined, draft);
-              nbTab.namespace = activeTab.namespace;
+              nbTab.namespace = activeNamespace;
               openTab(nbTab);
             }
             return;
@@ -989,7 +984,7 @@ export function AppLayout() {
       toggleTheme,
       activeTabId,
       handleCloseTab,
-      activeTab?.namespace,
+      activeNamespace,
       activeTab?.type,
       activeTab?.id,
       queryDrafts,
@@ -1032,7 +1027,7 @@ export function AppLayout() {
             onOpenFederation={sessionId ? () => openTab(createFederationTab()) : undefined}
             onOpenMigrations={handleOpenMigrations}
             onOpenErDiagram={
-              sessionId && activeTab?.namespace && getDriverMetadata(driver).supportsSQL
+              sessionId && activeNamespace && getDriverMetadata(driver).supportsSQL
                 ? handleOpenErDiagram
                 : undefined
             }
@@ -1087,7 +1082,7 @@ export function AppLayout() {
                 onNewNotebook={handleNewNotebook}
                 onDisconnect={handleDisconnect}
                 schemaRefreshTrigger={schemaRefreshTrigger}
-                activeNamespace={activeTab?.namespace}
+                activeNamespace={activeNamespace}
                 style={{ width: sidebarWidth, minWidth: sidebarWidth }}
               />
               <ResizeHandle

@@ -17,7 +17,7 @@
 //! on BEGIN and released on COMMIT/ROLLBACK.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -335,18 +335,25 @@ impl SqliteDriver {
         if !bytes::has_text(row) {
             return Ok(Cow::Borrowed(row));
         }
-        let mut written_as_bytes = Self::binary_columns(session, table).await?;
-        written_as_bytes.retain(|name| {
+        let mut binary = Self::binary_columns(session, table).await?;
+        binary.retain(|name, declared| {
             let text = row.columns.get(name).and_then(Value::as_text);
-            text.is_some_and(|text| bytes::from_text(text).is_some())
+            // Hexadecimal digits in a BINARY(16) are no base64: it would not fit.
+            text.and_then(bytes::from_text)
+                .is_some_and(|bytes| declared_length(declared).is_none_or(|n| bytes.len() <= n))
         });
+        let written_as_bytes = binary.into_keys().collect();
         bytes::restore(row, &written_as_bytes)
     }
 
-    /// The columns declared to hold bytes. They can hold anything all the same.
-    async fn binary_columns(session: &SqliteSession, table: &str) -> EngineResult<HashSet<String>> {
-        let query = sqlx::query_scalar::<_, String>(
-            "SELECT name FROM pragma_table_info(?) \
+    /// The columns declared to hold bytes, with their type. They can hold anything
+    /// all the same.
+    async fn binary_columns(
+        session: &SqliteSession,
+        table: &str,
+    ) -> EngineResult<HashMap<String, String>> {
+        let query = sqlx::query_as::<_, (String, String)>(
+            "SELECT name, type FROM pragma_table_info(?) \
              WHERE type LIKE '%BLOB%' OR type LIKE '%BINARY%'",
         )
         .bind(table);
@@ -362,21 +369,23 @@ impl SqliteDriver {
     /// The condition that finds the value shown in `column`, and what it binds.
     ///
     /// Bytes are shown as base64, whatever the declared type of their column. In
-    /// one of `binary`, a text is too. Each term can use an index.
+    /// a `BLOB` column, a text is too. Each term can use an index.
     fn key_condition(
         column: &str,
         value: &Value,
-        binary: &HashSet<String>,
+        binary: &HashMap<String, String>,
         bound: &mut Vec<Value>,
     ) -> String {
-        let is_binary = binary.contains(column);
+        let is_text_shown_as_bytes = binary
+            .get(column)
+            .is_some_and(|declared| is_decoded_as_blob(declared));
         let column = Self::quote_ident(column);
         let Some(key) = value.as_text().and_then(bytes::from_text) else {
             bound.push(value.clone());
             return format!("{column} = ?");
         };
         let key = Value::Bytes(key);
-        if is_binary {
+        if is_text_shown_as_bytes {
             bound.extend([key.clone(), key]);
             format!("({column} = ? OR {column} = CAST(? AS TEXT))")
         } else {
@@ -475,6 +484,22 @@ impl Default for SqliteDriver {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Whether SQLx takes a column of this declared type for a `BLOB`, so that even
+/// a text comes out of it as bytes. `BINARY(16)` is a type that it does not know.
+fn is_decoded_as_blob(declared: &str) -> bool {
+    let declared = declared.to_ascii_lowercase();
+    declared.contains("blob")
+        && !["int", "char", "clob", "text"]
+            .iter()
+            .any(|other| declared.contains(other))
+}
+
+/// The `n` of a type declared as `BINARY(n)`.
+fn declared_length(declared: &str) -> Option<usize> {
+    let (_, after) = declared.split_once('(')?;
+    after.split_once(')')?.0.trim().parse().ok()
 }
 
 /// Per-column typed decoder.
@@ -1369,7 +1394,7 @@ impl DataEngine for SqliteDriver {
         let binary = if bytes::may_filter(&options.filters) {
             Self::binary_columns(&sqlite_session, table).await?
         } else {
-            HashSet::new()
+            HashMap::new()
         };
 
         if let Some(filters) = &options.filters {

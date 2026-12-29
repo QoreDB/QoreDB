@@ -199,13 +199,19 @@ function loadStored(key: string): QoreNotebook | null {
 export const loadDraft = (tabId: string) => loadStored(draftKey(tabId));
 export const loadCopy = (tabId: string) => loadStored(copyKey(tabId));
 
-/** Without its results, and without a word when there is no room left. */
+/** The storage also holds unsaved work, which comes first. */
+const MAX_COPY_LENGTH = 300_000;
+
+/** Without its results, and without a word when it does not fit. */
 export function saveCopy(tabId: string, notebook: QoreNotebook): void {
   if (isNotebookClosed(tabId)) return;
+  localStorage.removeItem(copyKey(tabId));
+  const copy = JSON.stringify(stripForSave(notebook, false));
+  if (copy.length > MAX_COPY_LENGTH) return;
   try {
-    localStorage.setItem(copyKey(tabId), JSON.stringify(stripForSave(notebook, false)));
-  } catch {
-    localStorage.removeItem(copyKey(tabId));
+    localStorage.setItem(copyKey(tabId), copy);
+  } catch (err) {
+    console.warn('No room to keep a copy of the notebook', err);
   }
 }
 

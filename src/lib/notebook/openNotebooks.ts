@@ -33,6 +33,14 @@ export function forgetNotebook(tabId: string): void {
   localStorage.removeItem(copyKey(tabId));
 }
 
+/** Removes the copies whose tab can no longer come back. */
+export function dropCopiesExcept(tabIds: string[]): void {
+  const kept = new Set(tabIds.map(copyKey));
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(copyKey('')) && !kept.has(key)) localStorage.removeItem(key);
+  }
+}
+
 export function isNotebookClosed(tabId: string): boolean {
   return closedTabs.has(tabId);
 }

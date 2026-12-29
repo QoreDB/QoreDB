@@ -10,8 +10,8 @@ import {
   getCrashRecoverySnapshot,
   saveCrashRecoverySnapshot,
 } from '@/lib/diagnostics/crashRecovery';
-import { loadCopy, loadDraft, readNotebook } from '@/lib/notebook/notebookIO';
-import { getOpenNotebook, keepNotebook } from '@/lib/notebook/openNotebooks';
+import { loadCopy, loadDraft, readNotebook, saveDraft } from '@/lib/notebook/notebookIO';
+import { dropCopiesExcept, getOpenNotebook, keepNotebook } from '@/lib/notebook/openNotebooks';
 import { notify } from '@/lib/notify';
 import type { OpenTab } from '@/lib/tabs';
 import { connectSavedConnection, findConnection, type SavedConnection } from '@/lib/tauri';
@@ -69,6 +69,10 @@ export function useRecovery() {
     isLoading: false,
     error: null,
   });
+
+  useEffect(() => {
+    dropCopiesExcept(getCrashRecoverySnapshot()?.tabs.map(tab => tab.id) ?? []);
+  }, []);
 
   // Load recovery snapshot on mount
   useEffect(() => {
@@ -136,8 +140,10 @@ export function useRecovery() {
         // tab showed comes back as changes to save again.
         const copy = notebook ? null : loadCopy(id);
         if (notebook) keepNotebook(id, { notebook, path, isDirty: false });
-        else if (copy) keepNotebook(id, { notebook: copy, path: null, isDirty: Boolean(path) });
-        else if (path) {
+        else if (copy) {
+          keepNotebook(id, { notebook: copy, path: null, isDirty: Boolean(path) });
+          if (path) saveDraft(id, copy);
+        } else if (path) {
           lostTabs.add(id);
           notify.warning(t('recovery.notebookToReopen', { name: title }), { description: path });
         }

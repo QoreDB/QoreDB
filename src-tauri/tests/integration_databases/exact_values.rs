@@ -385,6 +385,34 @@ async fn sqlserver_says_at_once_that_it_cannot_connect() {
 /// Neither a filter that does not fit its column nor a cancelled count may cost
 /// the user what is not committed yet.
 #[tokio::test]
+async fn sqlserver_merge_returns_its_rows() -> EngineResult<()> {
+    let Some((driver, session, _)) =
+        connect_or_skip(connect_sqlserver().await, Service::SqlServer, "merge")?
+    else {
+        return Ok(());
+    };
+    let table = unique_name("merged");
+    run(
+        driver.as_ref(),
+        session,
+        &format!("CREATE TABLE {table} (id INT)"),
+    )
+    .await;
+    // The split of a script leaves the semicolon out.
+    let merge = format!(
+        "MERGE {table} AS t USING (SELECT 1 AS id) AS s ON t.id = s.id \
+         WHEN NOT MATCHED THEN INSERT VALUES (s.id) OUTPUT $action, inserted.id"
+    );
+    let result = driver.execute(session, &merge, QueryId::new()).await?;
+    let [Value::Text(action), Value::Int(1)] = result.rows[0].values.as_slice() else {
+        panic!("{:?}", result.rows[0].values);
+    };
+    assert_eq!(action, "INSERT");
+    run(driver.as_ref(), session, &format!("DROP TABLE {table}")).await;
+    driver.disconnect(session).await
+}
+
+#[tokio::test]
 async fn sqlserver_grid_spares_the_transaction() -> EngineResult<()> {
     let Some((driver, session, config)) = connect_or_skip(
         connect_sqlserver().await,
@@ -444,7 +472,7 @@ async fn sqlserver_grid_spares_the_transaction() -> EngineResult<()> {
             let mut wrong = options(column, value.clone());
             wrong.count_mode = Some(count_mode);
             let error = driver.query_table(session, &namespace, &table, wrong).await;
-            assert!(!error.unwrap_err().to_string().contains("rolled back"));
+            assert!(!error.unwrap_err().to_string().contains("no longer open"));
         }
     }
 
@@ -479,7 +507,7 @@ async fn sqlserver_grid_spares_the_transaction() -> EngineResult<()> {
     driver.begin_transaction(session).await?;
     let unreadable = "SELECT SERVERPROPERTY('ProductVersion')";
     let error = driver.execute(session, unreadable, QueryId::new()).await;
-    assert!(error.unwrap_err().to_string().contains("rolled back"));
+    assert!(error.unwrap_err().to_string().contains("no longer open"));
     let insert = format!("INSERT INTO {table} VALUES (9, 'z')");
     assert!(
         driver
@@ -489,6 +517,15 @@ async fn sqlserver_grid_spares_the_transaction() -> EngineResult<()> {
     );
     driver.rollback(session).await?;
     assert_eq!(count(driver, session, &table).await, 0);
+
+    // A table of the transaction can only be counted inside it.
+    driver.begin_transaction(session).await?;
+    run(driver, session, &format!("CREATE TABLE {new} (id INT)")).await;
+    run(driver, session, &format!("INSERT INTO {new} VALUES (1)")).await;
+    let wrong = options("id", text("abc"));
+    let error = driver.query_table(session, &namespace, &new, wrong).await;
+    assert!(error.unwrap_err().to_string().contains("no longer open"));
+    driver.rollback(session).await.ok();
 
     run(driver, session, &format!("DROP VIEW {wide}")).await;
     run(driver, session, &format!("DROP TABLE {table}")).await;
@@ -507,7 +544,11 @@ async fn sqlite_tells_a_text_from_the_bytes_it_could_stand_for() -> EngineResult
     };
     let session = driver.connect(&config).await?;
     let namespace = Namespace::new("main");
-    for (table, column) in [("texts", "TEXT"), ("bytes", "BLOB")] {
+    for (table, column) in [
+        ("texts", "TEXT"),
+        ("bytes", "BLOB"),
+        ("fixed", "BINARY(16)"),
+    ] {
         run(
             &driver,
             session,
@@ -524,7 +565,17 @@ async fn sqlite_tells_a_text_from_the_bytes_it_could_stand_for() -> EngineResult
         let deleted = driver.delete_row(session, &namespace, table, &key).await?;
         assert_eq!(deleted.affected_rows, Some(1), "{table}");
     }
-    assert_eq!(count(&driver, session, "texts WHERE id = 'Man'").await, 1);
+    for table in ["texts", "fixed"] {
+        let kept = format!("{table} WHERE id = 'Man'");
+        assert_eq!(count(&driver, session, &kept).await, 1, "{table}");
+    }
+    let uuid = "0123456789abcdef0123456789abcdef";
+    let new = row(&[("id", text(uuid))]);
+    driver
+        .insert_row(session, &namespace, "fixed", &new)
+        .await?;
+    let kept = format!("fixed WHERE id = '{uuid}'");
+    assert_eq!(count(&driver, session, &kept).await, 1);
     assert_eq!(count(&driver, session, "bytes WHERE id = 'TWFu'").await, 1);
     driver.disconnect(session).await
 }

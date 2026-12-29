@@ -217,7 +217,7 @@ impl StatementConnection<'_> {
                         return result.map_err(|error| match error {
                             EngineError::ExecutionError { message } => {
                                 EngineError::execution_error(format!(
-                                    "{message} (the open transaction was rolled back)"
+                                    "{message} (the transaction is no longer open)"
                                 ))
                             }
                             error => error,
@@ -1655,7 +1655,10 @@ impl DataEngine for SqlServerDriver {
             };
             let rows = match aside {
                 Some(rows) => rows,
-                None => read_rows(&mut conn, &count_sql, active.as_ref()).await?,
+                None => match read_rows(&mut conn, &count_sql, active.as_ref()).await {
+                    Ok(rows) => rows,
+                    Err(error) => return conn.settle(&count_sql, Err(error)).await,
+                },
             };
             let total_rows = rows
                 .first()
@@ -2235,7 +2238,7 @@ async fn stream_select_results(
     sender: &StreamSender,
 ) -> EngineResult<()> {
     let stream = conn
-        .simple_query(query)
+        .simple_query(terminated(query))
         .await
         .map_err(|e| classify_error(e.to_string()))?;
 
@@ -2278,13 +2281,18 @@ async fn stream_select_results(
     Ok(())
 }
 
+/// `MERGE` is refused without the semicolon that a split script has lost.
+fn terminated(sql: &str) -> String {
+    format!("{sql}\n;")
+}
+
 async fn execute_select(
     conn: &mut MssqlClient,
     sql: &str,
     start: Instant,
 ) -> EngineResult<QueryResult> {
     let stream = conn
-        .simple_query(sql)
+        .simple_query(terminated(sql))
         .await
         .map_err(|e| classify_error(e.to_string()))?;
 

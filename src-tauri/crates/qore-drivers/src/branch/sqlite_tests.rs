@@ -48,12 +48,7 @@ impl Fixture {
     async fn session(&self, name: &str) -> SessionId {
         let config = ConnectionConfig {
             driver: "sqlite".into(),
-            host: self
-                .path(name)
-                .display()
-                .to_string()
-                .replace('%', "%25")
-                .replace('?', "%3F"),
+            host: self.path(name).display().to_string(),
             options: [("qoredb_untouched_file".to_string(), "1".to_string())].into(),
             ..Default::default()
         };

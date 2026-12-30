@@ -41,6 +41,8 @@ Mapping per driver:
 | DuckDB | `regexp_matches(col::VARCHAR, ?[, flags])` | case-insensitive substring fallback `col::VARCHAR ILIKE '%?%'` |
 | SQL Server | `PATINDEX('%?%', CAST(col AS NVARCHAR(MAX))) > 0` (flags are ignored; no native POSIX regex without CLR) | `CONTAINS(col, '"?"')` — requires a full-text catalog + index |
 | MongoDB | `{ $regex: ?, $options: flags }` (flags filtered to `imxs`) | top-level `{ $text: { $search: ?, $language: lang? } }` — requires a `text` index; the column name is ignored |
+| ClickHouse | `match(toString(col), ?)` with the flags in a `(?ims)` prefix; `x` is not supported by RE2 | substring fallback `toString(col) ILIKE '%?%'` |
+| Elasticsearch / OpenSearch | `regexp` query, which matches the terms of the index and ignores every flag but `i` | `match` query |
 
 The `TableIndex` struct carries an optional `index_type` field (e.g.
 `btree`, `hash`, `gin`, `fulltext`, `text`, `2dsphere`) so the UI can warn
@@ -58,6 +60,17 @@ the user when picking `text` without a matching index.
   unencrypted PEM file (PKCS#8, PKCS#1 or SEC1); rustls cannot read
   passphrase-protected keys. Unlike libpq, `sslmode=require` with a CA file
   does not verify the server: choose `verify-ca` or `verify-full`.
+
+## SQLite and DuckDB
+
+- Testing a connection creates no file and leaves the journal mode of a SQLite file
+  as it is. Opening a file that does not exist creates it, unless the connection is
+  read-only. A SQLite file is switched to WAL by the first connection that can
+  write.
+- A SQLite text that is not valid UTF-8 is shown as bytes.
+- DuckDB `TIMETZ` values are shown without their offset. A `TIME_NS` value cannot be
+  read by the client library: the query fails and the session stays usable. Cast
+  both to `VARCHAR`.
 
 ## MySQL
 
@@ -188,6 +201,8 @@ user must select the matching identity. DSN detection only selects TiDB Cloud
 - Tables are paged by offset, ordered by the sorting key and, on MergeTree
   tables, by the position of the row in storage. A page may still shift when parts
   merge between two requests.
+- `Decimal` values are kept with all their digits, except inside a `Map`, a
+  `Tuple` or a `Variant`.
 
 ## Cassandra and ScyllaDB
 
@@ -341,10 +356,28 @@ JSON objects; `TIMESTAMP` cells, which arrive as epoch seconds sometimes in
 exponent form, keep microsecond precision. The driver has been tested against
 a mock server only; no live project was available.
 
+## Elasticsearch and OpenSearch
+
+- Elasticsearch 8 refuses to sort by `_id` unless `indices.id_field_data.enabled` is
+  set. The grid then pages with `from` and `size`, up to `max_result_window` rows.
+- In a filter, "equals" looks for the value itself in a `keyword`, a number or a
+  date, and for every word of it in an analyzed `text` field. "Contains" and
+  `regex` apply to one word at a time in such a field.
+- Inserting a document whose `_id` exists is refused. Saving `_source` replaces the
+  document, and is refused when it changed in the meantime.
+- A SQL result is limited to one million rows when it is not streamed.
+
 ## MongoDB
 
-- Query execution supports `find` with simple JSON payloads and a dedicated
-  `aggregate` path that validates the pipeline before execution.
+- A query is written in the syntax of the shell, `db.users.find({ age: { $gt: 25 }
+  }).sort({ name: 1 }).limit(10)`, or as one JSON object with an `operation`.
+  Both are read by `qore-drivers::mongo_shell`. This is not a JavaScript
+  interpreter: one call at a time, no variables and no functions. A method, an
+  option or a key that is not known is refused, never ignored.
+- Values accept `ObjectId`, `ISODate`, `NumberInt`, `NumberLong`,
+  `NumberDecimal`, `UUID` and regular expressions. A text of 24 hexadecimal digits
+  stays a text when it is written, unless the field already holds an `ObjectId`.
+- `aggregate` validates the pipeline before execution.
 - Aggregation pipelines are parsed into a typed AST
   (`qore-drivers::mongo_pipeline`): unknown stages, operators missing the `$`
   prefix, `$out`/`$merge` that are not terminal, and dangerous operators
@@ -510,8 +543,13 @@ what differs.
   Redis commands; the mutation UI is not supported in V1.
 - The maximum number of databases depends on the server's `databases`
   configuration (default 16).
+- Commands are read with the quotes and escapes of `redis-cli`, one command at a
+  time: text on several lines is refused outside quotes.
+- A key whose name is not UTF-8 is listed with replacement characters and cannot be
+  opened from the tree. Write its name with `\xHH` escapes in a command.
 - Cancellation is best-effort: the client task is aborted, but server-side
-  work may continue.
+  work may continue. After a cancelled command, the session continues on a new
+  connection.
 - Connection supports both `redis://` and `rediss://` (TLS) URL schemes.
 - Valkey is served by the same driver under the `valkey` id and adds the
   `valkey://` / `valkeys://` schemes. Every limitation above applies

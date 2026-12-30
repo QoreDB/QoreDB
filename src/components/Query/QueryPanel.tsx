@@ -23,6 +23,7 @@ import {
 } from '@/hooks/useResizableSidebar';
 import { UI_EVENT_AI_INLINE_EDIT, UI_EVENT_OPEN_HISTORY } from '@/lib/events/uiEvents';
 import { estimateBigQueryScan } from '@/lib/query/bigqueryEstimate';
+import { exactJsonText } from '@/lib/query/exactInt';
 import { useWorkspaceStore } from '@/lib/stores/workspaceStore';
 import { createNotebookTab } from '@/lib/tabs';
 import { recordQueryAndMaybeNotify } from '@/lib/usageBanner';
@@ -952,7 +953,7 @@ export function QueryPanel({
     (source: string, doc: Record<string, unknown>, idValue?: Value) => {
       if (!isDocument || !openDocModal(source)) return;
       setDocModalMode('edit');
-      setDocModalData(JSON.stringify(doc, null, 2));
+      setDocModalData(exactJsonText(doc, 2));
       setDocOriginalId(idValue);
     },
     [isDocument, openDocModal]

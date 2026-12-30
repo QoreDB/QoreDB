@@ -366,3 +366,73 @@ async fn redis_counts_what_it_deletes() -> EngineResult<()> {
         .await?;
     driver.disconnect(session).await
 }
+
+#[tokio::test]
+async fn redis_reads_a_command_as_it_is_typed() -> EngineResult<()> {
+    let Some((driver, session, _)) =
+        connect_or_skip(connect_redis().await, Service::Redis, "commands")?
+    else {
+        return Ok(());
+    };
+    let key = unique_name("typed");
+    let elsewhere = Namespace::new("db15");
+    let run = async |command: String| driver.execute(session, &command, QueryId::new()).await;
+    let shown = |result: qore_core::types::QueryResult| format!("{:?}", result.rows[0].values[0]);
+
+    run(format!("SET {key} \"\" NX")).await?;
+    assert_eq!(shown(run(format!("GET {key}")).await?), "Text(\"\")");
+    run(format!("SET {key} \"a\\nb\"")).await?;
+    assert_eq!(shown(run(format!("GET {key}")).await?), "Text(\"a\\nb\")");
+    for number in ["1.10", "1234567890123456789"] {
+        run(format!("SET {key} {number}")).await?;
+        assert_eq!(
+            shown(run(format!("GET {key}")).await?),
+            format!("Text({number:?})")
+        );
+    }
+    assert!(run(format!("DEL {key}\nDEL other")).await.is_err());
+
+    // A name that is no text hides no other, and browsing moves nothing.
+    driver
+        .execute_in_namespace(
+            session,
+            Some(elsewhere.clone()),
+            &format!("SET \"{key}\\xff\" 1 EX 60"),
+            QueryId::new(),
+        )
+        .await?;
+    run("SELECT 0".into()).await?;
+    let options = CollectionListOptions {
+        search: Some(key.clone()),
+        ..Default::default()
+    };
+    let found = driver
+        .list_collections(session, &elsewhere, options)
+        .await?;
+    assert_eq!(found.collections.len(), 1);
+    assert_eq!(shown(run(format!("EXISTS {key}")).await?), "Int(1)");
+    run(format!("DEL {key}")).await?;
+    driver.disconnect(session).await
+}
+
+#[tokio::test]
+async fn redis_answers_after_a_cancelled_command() -> EngineResult<()> {
+    let Some((driver, session, _)) =
+        connect_or_skip(connect_redis().await, Service::Redis, "cancellation")?
+    else {
+        return Ok(());
+    };
+    let query_id = QueryId::new();
+    let command = format!("BLPOP {} 0", unique_name("never"));
+    let waiting = {
+        let driver = driver.clone();
+        tokio::spawn(async move { driver.execute(session, &command, query_id).await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    driver.cancel(session, Some(query_id)).await?;
+    assert!(waiting.await.unwrap().is_err());
+    tokio::time::timeout(Duration::from_secs(5), driver.ping(session))
+        .await
+        .expect("the session still waits for the cancelled command")?;
+    driver.disconnect(session).await
+}

@@ -19,6 +19,8 @@ pub struct SaveSnapshotRequest {
     pub driver: Option<String>,
     pub namespace: Option<Namespace>,
     pub result: QueryResult,
+    #[serde(default)]
+    pub partial: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -39,6 +41,7 @@ pub struct SnapshotListResponse {
 pub struct SnapshotDataResponse {
     pub success: bool,
     pub result: Option<QueryResult>,
+    pub truncated: Option<bool>,
     pub meta: Option<SnapshotMeta>,
     pub error: Option<String>,
 }
@@ -64,6 +67,7 @@ pub async fn save_snapshot(
         request.driver,
         request.namespace,
         &request.result,
+        request.partial,
     ) {
         Ok(meta) => Ok(SnapshotResponse {
             success: true,
@@ -107,12 +111,14 @@ pub async fn get_snapshot(
         Ok(snapshot) => Ok(SnapshotDataResponse {
             success: true,
             result: Some(snapshot.to_query_result()),
+            truncated: Some(snapshot.is_partial()),
             meta: Some(snapshot.meta),
             error: None,
         }),
         Err(e) => Ok(SnapshotDataResponse {
             success: false,
             result: None,
+            truncated: None,
             meta: None,
             error: Some(e),
         }),

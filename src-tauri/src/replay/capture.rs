@@ -209,6 +209,7 @@ impl CaptureStore {
                 namespace,
                 columns: result.columns.clone(),
                 row_count: rows.len(),
+                partial: Some(rows.len() < result.rows.len()),
                 created_at: chrono::Utc::now().to_rfc3339(),
                 file_size: 0,
             },

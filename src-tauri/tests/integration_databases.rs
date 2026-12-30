@@ -3327,3 +3327,8 @@ mod row_writes;
 
 #[path = "integration_databases/exact_values.rs"]
 mod exact_values;
+
+#[path = "integration_databases/grid_filters.rs"]
+mod grid_filters;
+#[path = "integration_databases/mongodb_commands.rs"]
+mod mongodb_commands;

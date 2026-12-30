@@ -24,8 +24,9 @@
 //! the same connection (via Mutex), transactions are serialized naturally.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use ::duckdb::{
@@ -70,6 +71,12 @@ pub struct DuckDbSession {
 }
 
 impl DuckDbSession {
+    /// A value that the client library cannot read makes it panic. The
+    /// connection itself is sound, and must not be lost with that query.
+    fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn in_transaction(&self) -> bool {
         self.transaction_active.load(Ordering::SeqCst)
     }
@@ -116,7 +123,7 @@ impl DuckDbDriver {
                 EngineError::connection_failed(format!("Invalid DuckDB configuration: {e}"))
             })?;
 
-        if path == ":memory:" || path == "duckdb::memory:" {
+        if Self::is_in_memory(path) {
             if config.read_only {
                 return Err(EngineError::connection_failed(
                     "DuckDB in-memory databases cannot be opened in read-only mode",
@@ -135,10 +142,14 @@ impl DuckDbDriver {
         }
     }
 
+    fn is_in_memory(path: &str) -> bool {
+        matches!(path.trim(), ":memory:" | "duckdb::memory:")
+    }
+
     fn validate_path(path: &str) -> EngineResult<()> {
         let path = path.trim();
 
-        if path == ":memory:" || path == "duckdb::memory:" {
+        if Self::is_in_memory(path) {
             return Ok(());
         }
 
@@ -176,9 +187,7 @@ impl DuckDbDriver {
     {
         let session = Arc::clone(session);
         tokio::task::spawn_blocking(move || {
-            let conn = session.conn.lock().map_err(|e| {
-                EngineError::internal(format!("Failed to lock DuckDB connection: {e}"))
-            })?;
+            let conn = session.lock();
             f(&conn)
         })
         .await
@@ -199,9 +208,7 @@ impl DuckDbDriver {
     {
         let session = Arc::clone(session);
         tokio::task::spawn_blocking(move || {
-            let conn = session.conn.lock().map_err(|e| {
-                EngineError::internal(format!("Failed to lock DuckDB connection: {e}"))
-            })?;
+            let conn = session.lock();
             let _active_query = ActiveQueryGuard::start(Arc::clone(&session), query_id)?;
             f(&conn)
         })
@@ -588,7 +595,14 @@ impl DataEngine for DuckDbDriver {
     async fn test_connection(&self, config: &ConnectionConfig) -> EngineResult<()> {
         Self::validate_path(&config.host)?;
 
-        let config = config.clone();
+        let mut config = config.clone();
+        let path = Path::new(config.host.trim());
+        if !path.exists() && !Self::is_in_memory(&config.host) {
+            // A test leaves nothing behind.
+            super::sqlite::is_new_file(path)?;
+            config.host = ":memory:".into();
+            config.read_only = false;
+        }
         tokio::task::spawn_blocking(move || {
             let conn = Self::open_connection(&config)?;
             conn.execute("SELECT 1", [])
@@ -2589,6 +2603,44 @@ mod tests {
             ssl_client_cert: None,
             ssl_client_key: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_value_that_cannot_be_read_leaves_the_session_usable() {
+        let driver = DuckDbDriver::new();
+        let session = driver
+            .connect(&test_config(":memory:", false))
+            .await
+            .unwrap();
+        let _ = driver
+            .execute(
+                session,
+                "SELECT TIME_NS '12:00:00.000000001'",
+                QueryId::new(),
+            )
+            .await;
+        driver.ping(session).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_test_creates_no_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let driver = DuckDbDriver::new();
+        let absent = folder.path().join("new.duckdb");
+        for read_only in [false, true] {
+            driver
+                .test_connection(&test_config(&absent, read_only))
+                .await
+                .unwrap();
+            assert!(!absent.exists());
+        }
+        let lost = folder.path().join("absent").join("a.duckdb");
+        assert!(
+            driver
+                .test_connection(&test_config(lost, false))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

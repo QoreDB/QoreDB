@@ -1442,6 +1442,10 @@ impl DataEngine for SqlServerDriver {
             let result = self
                 .execute_in_namespace(session, namespace, query, query_id)
                 .await?;
+            if !result.columns.is_empty() {
+                let _ = sender.send(StreamEvent::Columns(result.columns)).await;
+                let _ = sender.send(StreamEvent::RowBatch(result.rows)).await;
+            }
             let _ = sender
                 .send(StreamEvent::Done(result.affected_rows.unwrap_or(0)))
                 .await;
@@ -2370,21 +2374,28 @@ async fn send_write(
         .await
         .map_err(|e| classify_error(e.to_string()))?;
 
-    let result = stream
+    let mut results = stream
         .into_results()
         .await
         .map_err(|e| classify_error(e.to_string()))?;
 
-    let count: Option<i64> = result
-        .last()
-        .filter(|_| is_counted)
+    let count: Option<i64> = is_counted
+        .then(|| results.pop())
+        .flatten()
         .and_then(|rows| rows.first()?.try_get(0).ok()?);
     let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
+    let affected = count.map_or(0, |count| count.max(0) as u64);
 
-    Ok(QueryResult::with_affected_rows(
-        count.map_or(0, |count| count.max(0) as u64),
-        execution_time_ms,
-    ))
+    // `OUTPUT` and procedures answer with rows.
+    let shown = results.into_iter().find(|rows| !rows.is_empty());
+    Ok(QueryResult {
+        columns: shown
+            .iter()
+            .flat_map(|rows| get_column_info(rows[0].columns()))
+            .collect(),
+        rows: shown.iter().flatten().map(convert_row).collect(),
+        ..QueryResult::with_affected_rows(affected, execution_time_ms)
+    })
 }
 
 async fn read_rows(

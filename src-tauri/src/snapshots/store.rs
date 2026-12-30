@@ -48,6 +48,7 @@ impl SnapshotStore {
         driver: Option<String>,
         namespace: Option<crate::engine::types::Namespace>,
         result: &QueryResult,
+        partial: bool,
     ) -> Result<SnapshotMeta, String> {
         let id = uuid::Uuid::new_v4().to_string();
         let created_at = chrono::Utc::now().to_rfc3339();
@@ -63,6 +64,7 @@ impl SnapshotStore {
             namespace,
             columns: result.columns.clone(),
             row_count: result.rows.len(),
+            partial: Some(partial),
             created_at,
             file_size: 0,
         };

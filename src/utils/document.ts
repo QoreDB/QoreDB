@@ -2,6 +2,7 @@
 
 import type { VirtualItem } from '@tanstack/react-virtual';
 import type { UseTranslationOptions } from 'react-i18next';
+import type { TableView } from '@/lib/export';
 import type {
   CancelSupport,
   Environment,
@@ -24,6 +25,7 @@ export interface DocumentResultsProps {
   onEditDocument?: (doc: Record<string, unknown>, idValue?: Value) => void;
   onRowsDeleted?: () => void;
   exportQuery?: string;
+  exportView?: TableView;
   exportNamespace?: Namespace;
   infiniteScrollTotalRows?: number | null;
   infiniteScrollTotalRowsSource?: TotalRowsSource | null;

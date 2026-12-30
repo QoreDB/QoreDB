@@ -18,6 +18,12 @@ export interface SnapshotMeta {
   file_size: number;
 }
 
+/** The rows of a snapshot, and whether some of the source are missing. */
+export interface SnapshotRows {
+  result: QueryResult;
+  isPartial: boolean;
+}
+
 export interface SaveSnapshotRequest {
   name: string;
   description?: string;
@@ -27,6 +33,7 @@ export interface SaveSnapshotRequest {
   driver?: string;
   namespace?: Namespace;
   result: QueryResult;
+  partial: boolean;
 }
 
 export async function saveSnapshot(
@@ -43,9 +50,13 @@ export async function listSnapshots(): Promise<{
   return invoke('list_snapshots');
 }
 
-export async function getSnapshot(
-  snapshotId: string
-): Promise<{ success: boolean; result?: QueryResult; meta?: SnapshotMeta; error?: string }> {
+export async function getSnapshot(snapshotId: string): Promise<{
+  success: boolean;
+  result?: QueryResult;
+  truncated?: boolean;
+  meta?: SnapshotMeta;
+  error?: string;
+}> {
   return invoke('get_snapshot', { snapshotId });
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Driver } from '@/lib/connection/drivers';
+import { exactJsonText } from '@/lib/query/exactInt';
 import { replaceValues } from '@/lib/query/queryParameters';
 import { quoteSqlString } from '@/lib/query/sqlStringLiteral';
 import type { CellType, NotebookCell, NotebookVariable, QoreNotebook } from './notebookTypes';
@@ -129,7 +130,7 @@ function columnValues(
     const value = row.values[colIndex];
     if (value === null || value === undefined) return 'NULL';
     if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-    return quoteSqlString(typeof value === 'string' ? value : JSON.stringify(value), driver);
+    return quoteSqlString(typeof value === 'string' ? value : exactJsonText(value), driver);
   });
   if (values.length === 0) return 'NULL';
   return values.length === 1 ? values[0] : `(${values.join(', ')})`;

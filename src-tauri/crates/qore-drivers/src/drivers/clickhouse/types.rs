@@ -10,7 +10,7 @@
 
 use compact_str::CompactString;
 use qore_core::types::{ColumnInfo, Value};
-use serde_json::Value as JsonValue;
+use serde_json::{Value as JsonValue, value::RawValue};
 
 /// Strip the outermost `Nullable(...)` and `LowCardinality(...)` wrappers and
 /// return whether the column is nullable. Mirrors how ClickHouse reports
@@ -56,6 +56,30 @@ pub fn build_column_info(name: &str, declared_type: &str) -> ColumnInfo {
         nullable,
         masked: false,
     }
+}
+
+/// A cell as the server wrote it. Decimals are JSON numbers: read as such, they
+/// would be rounded to the nearest double.
+pub fn raw_to_value(declared_type: &str, raw: &RawValue) -> serde_json::Result<Value> {
+    let (inner, _) = unwrap_modifiers(declared_type);
+    let upper = inner.to_ascii_uppercase();
+    let is_null = raw.get() == "null";
+    if upper.starts_with("DECIMAL") && !is_null {
+        return Ok(Value::Text(raw.get().trim_matches('"').to_string()));
+    }
+    if upper.starts_with("ARRAY(") && upper.contains("DECIMAL") && !is_null {
+        let items: Vec<&RawValue> = serde_json::from_str(raw.get())?;
+        let inner = original_inside(&inner, "Array(", 0);
+        return items
+            .into_iter()
+            .map(|item| raw_to_value(inner, item))
+            .collect::<serde_json::Result<_>>()
+            .map(Value::Array);
+    }
+    Ok(json_to_value(
+        declared_type,
+        &serde_json::from_str(raw.get())?,
+    ))
 }
 
 /// Map a JSON cell from ClickHouse's `JSONCompactEachRowWithNamesAndTypes`
@@ -158,7 +182,7 @@ fn is_integer_type(upper: &str) -> bool {
 }
 
 fn is_float_type(upper: &str) -> bool {
-    matches!(upper, "FLOAT32" | "FLOAT64") || upper.starts_with("DECIMAL")
+    matches!(upper, "FLOAT32" | "FLOAT64")
 }
 
 fn strip_prefix_paren<'a>(upper: &'a str, prefix: &str) -> Option<&'a str> {
@@ -222,12 +246,23 @@ mod tests {
     }
 
     #[test]
-    fn maps_decimal_string_to_float() {
-        let v = json_to_value("Decimal(10, 2)", &json!("1.50"));
-        match v {
-            Value::Float(f) if (f - 1.5).abs() < 1e-9 => {}
-            other => panic!("unexpected: {other:?}"),
-        }
+    fn decimals_keep_every_digit() {
+        let read = |declared: &str, json: &str| {
+            let raw = RawValue::from_string(json.to_string()).unwrap();
+            raw_to_value(declared, &raw).unwrap()
+        };
+        let digits = "12345678901234567890.1234567891";
+        let text = Value::Text(digits.into());
+        assert_eq!(read("Decimal(38, 10)", digits), text);
+        assert_eq!(
+            read("Nullable(Decimal(38, 10))", &format!("\"{digits}\"")),
+            text
+        );
+        assert_eq!(read("Nullable(Decimal(38, 10))", "null"), Value::Null);
+        assert_eq!(
+            read("Array(Decimal(38, 10))", &format!("[{digits}]")),
+            Value::Array(vec![text])
+        );
     }
 
     #[test]

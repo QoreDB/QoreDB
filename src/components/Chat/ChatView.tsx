@@ -120,40 +120,46 @@ export function ChatView({ sessionId, connectionId, connectionName, environment 
     sessionId,
     connectionId,
     onDone: () => void persist(),
+    onInterrupted: () => void persist({ isLeaving: true }),
   });
   const { toStoredMessages } = chat;
 
-  const persist = useCallback(async () => {
-    const messages = toStoredMessages();
-    if (messages.length === 0) return;
-    const id = activeIdRef.current ?? crypto.randomUUID();
-    let nextTitle = titleRef.current;
-    if (!nextTitle) {
-      const firstUser = messages.find(m => m.role === 'user');
-      nextTitle = (firstUser?.content ?? '').slice(0, 60);
-      if (firstUser) {
-        try {
-          nextTitle = await chatGenerateTitle(firstUser.content, getConfig());
-        } catch {}
+  const persist = useCallback(
+    async ({ isLeaving = false } = {}) => {
+      const messages = toStoredMessages();
+      if (messages.length === 0) return;
+      const id = activeIdRef.current ?? crypto.randomUUID();
+      let nextTitle = titleRef.current;
+      if (!nextTitle) {
+        const firstUser = messages.find(m => m.role === 'user');
+        nextTitle = (firstUser?.content ?? '').slice(0, 60);
+        if (firstUser && !isLeaving) {
+          try {
+            nextTitle = await chatGenerateTitle(firstUser.content, getConfig());
+          } catch {}
+        }
       }
-    }
-    try {
-      const now = new Date().toISOString();
-      const saved = await chatSaveConversation({
-        id,
-        title: nextTitle,
-        created_at: now,
-        updated_at: now,
-        messages,
-        scope: connectionName ? [connectionName] : [],
-      });
-      setActiveId(saved.id);
-      setTitle(saved.title);
-      await refreshList();
-    } catch (err) {
-      console.error('Failed to save conversation', err);
-    }
-  }, [toStoredMessages, getConfig, connectionName, refreshList]);
+      try {
+        const now = new Date().toISOString();
+        const saved = await chatSaveConversation({
+          id,
+          title: nextTitle,
+          created_at: now,
+          updated_at: now,
+          messages,
+          scope: connectionName ? [connectionName] : [],
+        });
+        if (!isLeaving) {
+          setActiveId(saved.id);
+          setTitle(saved.title);
+        }
+        await refreshList();
+      } catch (err) {
+        console.error('Failed to save conversation', err);
+      }
+    },
+    [toStoredMessages, getConfig, connectionName, refreshList]
+  );
 
   const handleNew = useCallback(() => {
     chat.reset();

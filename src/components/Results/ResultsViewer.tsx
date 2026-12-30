@@ -3,6 +3,7 @@
 import { memo } from 'react';
 import { isDocumentDatabase } from '@/lib/connection/driverCapabilities';
 import type { Driver } from '@/lib/connection/drivers';
+import type { TableView } from '@/lib/export';
 import type { RowAnchorReason, TableCellUpdateHandler } from '@/lib/query/tableRowUpdate';
 import type { SandboxChange, SandboxDeleteDisplay } from '@/lib/sandbox/sandboxTypes';
 import type {
@@ -12,6 +13,7 @@ import type {
   Namespace,
   OrderingGuarantee,
   QueryResult,
+  SnapshotRows,
   SortDirection,
   TableSchema,
   TotalRowsSource,
@@ -78,6 +80,8 @@ interface ResultsViewerProps {
   collection?: string;
   onEditDocument?: (doc: Record<string, unknown>, idValue?: Value) => void;
   exportQuery?: string;
+  exportView?: TableView;
+  onReadAll?: () => Promise<SnapshotRows>;
   exportNamespace?: Namespace;
   connectionId?: string;
 }
@@ -133,6 +137,8 @@ export const ResultsViewer = memo(function ResultsViewer({
   collection,
   onEditDocument,
   exportQuery,
+  exportView,
+  onReadAll,
   exportNamespace,
   connectionId,
 }: ResultsViewerProps) {
@@ -157,6 +163,7 @@ export const ResultsViewer = memo(function ResultsViewer({
         onEditDocument={onEditDocument}
         onRowsDeleted={onRowsDeleted}
         exportQuery={exportQuery}
+        exportView={exportView}
         exportNamespace={exportNamespace}
         infiniteScrollTotalRows={infiniteScrollTotalRows}
         infiniteScrollTotalRowsSource={infiniteScrollTotalRowsSource}
@@ -227,6 +234,8 @@ export const ResultsViewer = memo(function ResultsViewer({
         onSandboxUpdate={onSandboxUpdate}
         onSandboxDelete={onSandboxDelete}
         exportQuery={exportQuery}
+        exportView={exportView}
+        onReadAll={onReadAll}
       />
     </ErrorBoundary>
   );

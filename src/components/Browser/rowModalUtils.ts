@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { exactIntText, exactJsonText, isExactInt, parseExactJson } from '@/lib/query/exactInt';
 import { isDocumentDatabase } from '../../lib/connection/driverCapabilities';
 import type { Driver } from '../../lib/connection/drivers';
 import type { TableColumn, TableSchema, Value } from '../../lib/tauri';
@@ -115,7 +116,7 @@ export function parseValue(value: string, dataType: string): Value {
   }
   if (type.includes('json')) {
     try {
-      return JSON.parse(value);
+      return parseExactJson(value) as Value;
     } catch {
       return value;
     }
@@ -128,7 +129,7 @@ export function formatPreviewValue(value: Value): string {
   if (typeof value === 'boolean') return value ? 'true' : 'false';
   if (typeof value === 'number') return String(value);
   if (typeof value === 'string') return value;
-  return JSON.stringify(value);
+  return isExactInt(value) ? exactIntText(value) : exactJsonText(value);
 }
 
 export function buildColumnsData({

@@ -235,6 +235,7 @@ export function QueryPanelResults({
             ) : (
               <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2">
                 <DataGrid
+                  isPartial={activeResult?.truncated}
                   result={activeResult.result}
                   sessionId={sessionId || undefined}
                   connectionId={connectionId}

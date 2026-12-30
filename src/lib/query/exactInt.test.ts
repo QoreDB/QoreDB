@@ -5,7 +5,9 @@ import {
   EXACT_INT_KEY,
   exactIntReplacer,
   exactIntText,
+  exactJsonText,
   isExactInt,
+  parseExactJson,
   toExactValue,
 } from './exactInt';
 
@@ -71,5 +73,21 @@ describe('exactIntReplacer', () => {
 describe('exactIntText', () => {
   it('returns the digits', () => {
     expect(exactIntText(envelope)).toBe('9007199254740993');
+  });
+});
+
+describe('documents', () => {
+  const text =
+    '{"id":9007199254740993,"note":"{\\"$qoreInt\\":\\"1\\"} 12345678901234567890","n":[1.5,2]}';
+
+  it('come back as they were', () => {
+    const parsed = parseExactJson(text);
+    expect(parsed).toMatchObject({ id: { [EXACT_INT_KEY]: '9007199254740993' }, n: [1.5, 2] });
+    expect(exactJsonText(parsed)).toBe(text);
+    expect(parseExactJson(exactJsonText(parsed, 2))).toEqual(parsed);
+  });
+
+  it('refuse what is no JSON', () => {
+    expect(() => parseExactJson('{"id": 9007199254740993')).toThrow();
   });
 });

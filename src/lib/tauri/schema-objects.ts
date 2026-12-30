@@ -209,7 +209,8 @@ export async function toggleTrigger(
   schema: string | null | undefined,
   triggerName: string,
   tableName: string,
-  enable: boolean
+  enable: boolean,
+  acknowledgedDangerous?: boolean
 ): Promise<{
   success: boolean;
   result?: TriggerOperationResult;
@@ -222,6 +223,8 @@ export async function toggleTrigger(
     triggerName,
     tableName,
     enable,
+    acknowledgedDangerous,
+    confirmationToken: await dangerousConfirmationToken(sessionId, acknowledgedDangerous),
   });
 }
 

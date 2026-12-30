@@ -18,6 +18,7 @@
 import { Check, ImageOff, MapPinOff, X } from 'lucide-react';
 import { lazy, memo, Suspense, useMemo } from 'react';
 import type { ResultViewerContribution } from '@/lib/plugins';
+import { exactJsonText, parseExactJson } from '@/lib/query/exactInt';
 import type { ChartKind } from './PluginChartCell';
 
 const PluginChartCell = lazy(() => import('./PluginChartCell'));
@@ -58,13 +59,13 @@ function JsonTreeCell({ value, formatted }: { value: unknown; formatted: string 
   let pretty = formatted;
   if (typeof value === 'string') {
     try {
-      pretty = JSON.stringify(JSON.parse(value), null, 2);
+      pretty = exactJsonText(parseExactJson(value), 2);
     } catch {
       pretty = value;
     }
   } else if (value !== null && typeof value === 'object') {
     try {
-      pretty = JSON.stringify(value, null, 2);
+      pretty = exactJsonText(value, 2);
     } catch {
       // Keep the default formatted string.
     }

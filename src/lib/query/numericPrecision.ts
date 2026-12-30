@@ -52,3 +52,15 @@ export function survivesDouble(text: string): boolean {
   if (!Number.isFinite(parsed)) return false;
   return before === canonicalDigits(String(parsed));
 }
+
+/** The order of two numbers written in full, digits that a double drops included. */
+export function compareExactNumbers(a: string, b: string): number {
+  const [left, right] = [canonicalDigits(a), canonicalDigits(b)];
+  if (left === null || right === null) return Number(a) - Number(b);
+  const fractionLength = (digits: string) => digits.split('.')[1]?.length ?? 0;
+  const scale = Math.max(fractionLength(left), fractionLength(right));
+  const scaled = (digits: string) =>
+    BigInt(digits.replace('.', '') + '0'.repeat(scale - fractionLength(digits)));
+  const difference = scaled(left) - scaled(right);
+  return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+}

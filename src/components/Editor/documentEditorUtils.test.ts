@@ -25,3 +25,9 @@ it('preserves changed objects and explicit nulls for backend validation', () => 
     )
   ).toEqual({ profile: { email: '••••••', city: 'Lyon' }, name: null });
 });
+
+it('asks for a field taken out of the document to be removed', () => {
+  expect(changedDocumentFields({ _id: 1, a: 1, b: 2 }, { a: 1 })).toEqual({
+    b: { $qoreRemoved: true },
+  });
+});

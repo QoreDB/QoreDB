@@ -18,6 +18,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -352,31 +353,33 @@ impl SqliteDriver {
     }
 
     fn build_connect_options(config: &ConnectionConfig) -> SqliteConnectOptions {
-        use std::str::FromStr;
-
-        let path = &config.host;
-
-        let conn_str = if path == ":memory:" {
-            "sqlite::memory:".to_string()
-        } else {
-            format!("sqlite:{}", path)
-        };
-
-        let options = SqliteConnectOptions::from_str(&conn_str)
-            .unwrap_or_else(|_| SqliteConnectOptions::new().filename(path));
+        // A path is no URL: `%20` and `?` are part of the name of the file.
+        let options = Self::in_memory()
+            .filter(|_| Self::is_in_memory(&config.host))
+            .unwrap_or_else(|| SqliteConnectOptions::new().filename(&config.host))
+            .busy_timeout(std::time::Duration::from_secs(30));
         if config
             .options
             .get(UNTOUCHED_FILE_OPTION)
             .is_some_and(|value| value == "1")
         {
-            return options
-                .read_only(true)
-                .busy_timeout(std::time::Duration::from_secs(30));
+            return options.read_only(true);
+        }
+        // The journal mode is written in the file: reading it changes nothing.
+        if config.read_only {
+            return options;
         }
         options
             .create_if_missing(true)
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-            .busy_timeout(std::time::Duration::from_secs(30))
+    }
+
+    fn in_memory() -> Option<SqliteConnectOptions> {
+        "sqlite::memory:".parse().ok()
+    }
+
+    fn is_in_memory(path: &str) -> bool {
+        matches!(path.trim(), ":memory:" | "sqlite::memory:")
     }
 
     /// `row` with the bytes of the columns declared to hold some. A type binds
@@ -484,7 +487,11 @@ impl SqliteDriver {
             "INTEGER" => row.try_get::<i64, _>(idx).map(Value::Int),
             "REAL" => row.try_get::<f64, _>(idx).map(Value::Float),
             "BLOB" => row.try_get::<Vec<u8>, _>(idx).map(Value::Bytes),
-            _ => row.try_get::<String, _>(idx).map(Value::Text),
+            _ => row
+                .try_get::<String, _>(idx)
+                .map(Value::Text)
+                // Not every text is valid UTF-8, and it is no NULL all the same.
+                .or_else(|_| row.try_get::<Vec<u8>, _>(idx).map(Value::Bytes)),
         };
         decoded.unwrap_or(Value::Null)
     }
@@ -503,7 +510,7 @@ impl SqliteDriver {
     fn validate_path(path: &str) -> EngineResult<()> {
         let path = path.trim();
 
-        if path == ":memory:" || path == "sqlite::memory:" {
+        if Self::is_in_memory(path) {
             return Ok(());
         }
 
@@ -531,6 +538,18 @@ impl SqliteDriver {
         }
 
         Ok(())
+    }
+}
+
+/// Whether connecting would create the file at `path`.
+pub(super) fn is_new_file(path: &Path) -> EngineResult<()> {
+    let folder = path.parent().filter(|folder| *folder != Path::new(""));
+    match folder.is_none_or(Path::is_dir) {
+        true => Ok(()),
+        false => Err(EngineError::connection_failed(format!(
+            "The folder of '{}' does not exist",
+            path.display()
+        ))),
     }
 }
 
@@ -610,10 +629,10 @@ impl SqliteDecoder {
                 Ok(None) => Value::Null,
                 Err(_) => SqliteDriver::extract_value(row, idx),
             },
-            Self::Bool => match row.try_get::<Option<bool>, _>(idx) {
-                Ok(Some(v)) => Value::Bool(v),
-                Ok(None) => Value::Null,
-                Err(_) => SqliteDriver::extract_value(row, idx),
+            // The column can hold any integer, and `2` is no boolean.
+            Self::Bool => match SqliteDriver::extract_value(row, idx) {
+                Value::Int(flag @ (0 | 1)) => Value::Bool(flag == 1),
+                value => value,
             },
             Self::Text => match row.try_get::<Option<String>, _>(idx) {
                 Ok(Some(v)) => Value::Text(v),
@@ -660,8 +679,16 @@ impl DataEngine for SqliteDriver {
 
     async fn test_connection(&self, config: &ConnectionConfig) -> EngineResult<()> {
         Self::validate_path(&config.host)?;
-        let read_only = Arc::new(AtomicBool::new(config.read_only));
-        let pool = Self::create_pool(config, 1, 0, 10, true, read_only).await?;
+        let mut config = config.clone();
+        config.read_only = true;
+        // A test leaves nothing behind, neither the file nor its journal mode.
+        let path = Path::new(&config.host);
+        if !Self::is_in_memory(&config.host) && !path.exists() {
+            is_new_file(path)?;
+            config.host = ":memory:".into();
+        }
+        let read_only = Arc::new(AtomicBool::new(true));
+        let pool = Self::create_pool(&config, 1, 0, 10, true, read_only).await?;
         pool.close().await;
         Ok(())
     }
@@ -755,7 +782,7 @@ impl DataEngine for SqliteDriver {
             SELECT COUNT(*)
             FROM sqlite_master
             WHERE type IN ('table', 'view')
-            AND name NOT LIKE 'sqlite_%'
+            AND substr(name, 1, 7) != 'sqlite_'
             AND ($1 IS NULL OR name LIKE $2)
         "#;
 
@@ -772,7 +799,7 @@ impl DataEngine for SqliteDriver {
             SELECT name, type
             FROM sqlite_master
             WHERE type IN ('table', 'view')
-            AND name NOT LIKE 'sqlite_%'
+            AND substr(name, 1, 7) != 'sqlite_'
             AND ($1 IS NULL OR name LIKE $2)
             ORDER BY name
         "#
@@ -2233,7 +2260,7 @@ impl DataEngine for SqliteDriver {
 
         let tables: Vec<String> = sqlx::query_scalar::<_, String>(
             "SELECT name FROM sqlite_master \
-             WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \
+             WHERE type = 'table' AND substr(name, 1, 7) != 'sqlite_' \
              ORDER BY name",
         )
         .fetch_all(&sqlite_session.pool)
@@ -2314,15 +2341,93 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    fn config(path: impl AsRef<Path>, read_only: bool) -> ConnectionConfig {
+        serde_json::from_value(serde_json::json!({
+            "driver": "sqlite", "host": path.as_ref(), "port": 0, "username": "", "password": "",
+            "database": null, "ssl": false, "environment": "development", "read_only": read_only,
+        }))
+        .unwrap()
+    }
+
     async fn memory() -> (SqliteDriver, SessionId, Namespace) {
         let driver = SqliteDriver::new();
-        let config: ConnectionConfig = serde_json::from_value(serde_json::json!({
-            "driver": "sqlite", "host": ":memory:", "port": 0, "username": "", "password": "",
-            "database": null, "ssl": false, "environment": "development", "read_only": false,
-        }))
-        .unwrap();
-        let session = driver.connect(&config).await.unwrap();
+        let session = driver.connect(&config(":memory:", false)).await.unwrap();
         (driver, session, Namespace::new("main"))
+    }
+
+    #[tokio::test]
+    async fn a_file_is_opened_by_its_name_and_left_as_it_is() {
+        let folder = tempdir().unwrap();
+        let driver = SqliteDriver::new();
+        let absent = folder.path().join("a%20b#c.db");
+        driver
+            .test_connection(&config(&absent, false))
+            .await
+            .unwrap();
+        assert!(!absent.exists());
+        let lost = folder.path().join("absent").join("a.db");
+        assert!(driver.test_connection(&config(lost, false)).await.is_err());
+        assert!(driver.connect(&config(&absent, true)).await.is_err());
+
+        let created = SqliteConnectOptions::new()
+            .filename(&absent)
+            .create_if_missing(true);
+        let pool = SqlitePool::connect_with(created).await.unwrap();
+        sqlx::query("CREATE TABLE t (id INT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let journal = |bytes: Vec<u8>| bytes[18..20].to_vec();
+        let before = journal(std::fs::read(&absent).unwrap());
+        for read_only in [true, false] {
+            driver
+                .test_connection(&config(&absent, read_only))
+                .await
+                .unwrap();
+        }
+        let session = driver.connect(&config(&absent, true)).await.unwrap();
+        let listed = driver
+            .execute(session, "SELECT name FROM sqlite_master", QueryId::new())
+            .await
+            .unwrap();
+        assert_eq!(listed.rows.len(), 1);
+        driver.disconnect(session).await.unwrap();
+        assert_eq!(journal(std::fs::read(&absent).unwrap()), before);
+
+        let session = driver.connect(&config(&absent, false)).await.unwrap();
+        driver.disconnect(session).await.unwrap();
+        assert_ne!(journal(std::fs::read(&absent).unwrap()), before);
+    }
+
+    #[tokio::test]
+    async fn a_value_is_shown_whatever_its_column_declares() {
+        let (driver, session, namespace) = memory().await;
+        for sql in [
+            "CREATE TABLE sqlitedata (flag BOOLEAN, txt TEXT)",
+            "INSERT INTO sqlitedata VALUES (1, 'a'), (2, CAST(x'ff41' AS TEXT)), (NULL, NULL)",
+        ] {
+            driver.execute(session, sql, QueryId::new()).await.unwrap();
+        }
+        let read = driver
+            .execute(session, "SELECT * FROM sqlitedata", QueryId::new())
+            .await
+            .unwrap();
+        let rows: Vec<_> = read.rows.into_iter().map(|row| row.values).collect();
+        assert_eq!(
+            rows,
+            [
+                [Value::Bool(true), Value::Text("a".into())],
+                [Value::Int(2), Value::Bytes(vec![0xff, 0x41])],
+                [Value::Null, Value::Null],
+            ]
+        );
+        let listed = driver
+            .list_collections(session, &namespace, CollectionListOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(listed.collections[0].name, "sqlitedata");
     }
 
     #[tokio::test]

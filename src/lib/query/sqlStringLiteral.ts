@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { usesBackslashStringEscapes } from '@/lib/connection/driverCapabilities';
+import { isSqlServerFamily, usesBackslashStringEscapes } from '@/lib/connection/driverCapabilities';
 import type { Driver } from '@/lib/connection/drivers';
 
 /** Whether `\` is an escape depends on the session: not in the ones of QoreDB. */
@@ -21,5 +21,8 @@ export function quoteSqlString(value: string, driver?: Driver | string): string 
   if (driver && usesBackslashStringEscapes(driver)) {
     escaped = escaped.replace(/\\/g, '\\\\');
   }
-  return `'${escaped.replace(/'/g, "''")}'`;
+  const literal = `'${escaped.replace(/'/g, "''")}'`;
+  // Without the prefix, SQL Server reads the text in the code page of the database.
+  const needsUnicode = driver && isSqlServerFamily(driver) && /[^\x20-\x7e\s]/.test(escaped);
+  return needsUnicode ? `N${literal}` : literal;
 }

@@ -13,19 +13,80 @@ pub enum RedisQueryClass {
     Unknown,
 }
 
-pub fn classify(query: &str) -> RedisQueryClass {
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return RedisQueryClass::Unknown;
+/// The words of a command, with the quotes and escapes of `redis-cli`.
+pub(crate) fn split_command(input: &str) -> Result<Vec<Vec<u8>>, &'static str> {
+    let mut words: Vec<Vec<u8>> = Vec::new();
+    let mut bytes = input.trim().bytes().peekable();
+    loop {
+        // A second line would otherwise become arguments of the first.
+        let mut is_new_line = false;
+        while let Some(blank) = bytes.next_if(u8::is_ascii_whitespace) {
+            is_new_line |= blank == b'\n';
+        }
+        if bytes.peek().is_none() {
+            break;
+        }
+        if is_new_line {
+            return Err("Only one command can run at a time");
+        }
+        let mut word = Vec::new();
+        while let Some(byte) = bytes.next_if(|byte| !byte.is_ascii_whitespace()) {
+            match byte {
+                b'\'' => loop {
+                    match bytes.next().ok_or(UNTERMINATED)? {
+                        b'\'' => break,
+                        b'\\' if bytes.next_if_eq(&b'\'').is_some() => word.push(b'\''),
+                        byte => word.push(byte),
+                    }
+                },
+                b'"' => loop {
+                    match bytes.next().ok_or(UNTERMINATED)? {
+                        b'"' => break,
+                        b'\\' => word.push(match bytes.next().ok_or(UNTERMINATED)? {
+                            b'n' => b'\n',
+                            b'r' => b'\r',
+                            b't' => b'\t',
+                            b'b' => 8,
+                            b'a' => 7,
+                            b'x' => {
+                                let mut digit = || {
+                                    let digit = char::from(bytes.next()?).to_digit(16)?;
+                                    u8::try_from(digit).ok()
+                                };
+                                match (digit(), digit()) {
+                                    (Some(high), Some(low)) => high * 16 + low,
+                                    _ => return Err("Expected two hexadecimal digits after \\x"),
+                                }
+                            }
+                            byte => byte,
+                        }),
+                        byte => word.push(byte),
+                    }
+                },
+                byte => word.push(byte),
+            }
+        }
+        words.push(word);
     }
+    match words.is_empty() {
+        true => Err("Empty command"),
+        false => Ok(words),
+    }
+}
 
-    let mut parts = trimmed.split_whitespace();
-    let Some(command) = parts.next() else {
+const UNTERMINATED: &str = "Unterminated quoted string";
+
+pub fn classify(query: &str) -> RedisQueryClass {
+    let Ok(parts) = split_command(query) else {
         return RedisQueryClass::Unknown;
     };
-
-    let cmd = command.to_ascii_uppercase();
-    let sub = parts.next().map(|s| s.to_ascii_uppercase());
+    let mut words = parts
+        .iter()
+        .map(|part| String::from_utf8_lossy(part).to_ascii_uppercase());
+    let Some(cmd) = words.next() else {
+        return RedisQueryClass::Unknown;
+    };
+    let sub = words.next();
 
     if is_dangerous_command(&cmd, sub.as_deref()) {
         return RedisQueryClass::Dangerous;
@@ -106,6 +167,42 @@ fn is_mutation_command(cmd: &str, sub: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn words(input: &str) -> Vec<String> {
+        split_command(input)
+            .unwrap()
+            .into_iter()
+            .map(|word| String::from_utf8(word).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_command_keeps_every_argument() {
+        assert_eq!(words(r#"SET k "" NX"#), ["SET", "k", "", "NX"]);
+        assert_eq!(words("  GET\tmykey  "), ["GET", "mykey"]);
+        assert_eq!(words("SET 'my key' 'it\\'s'"), ["SET", "my key", "it's"]);
+        assert_eq!(
+            words(r#"SET k "a\nb\\ \"é\"""#),
+            ["SET", "k", "a\nb\\ \"é\""]
+        );
+        assert_eq!(words("EVAL 'return\n1' 0"), ["EVAL", "return\n1", "0"]);
+        assert_eq!(split_command(r#"GET "\xff\x00""#).unwrap()[1], [255, 0]);
+    }
+
+    #[test]
+    fn what_is_not_one_command_is_refused() {
+        for input in [
+            "",
+            "  ",
+            "SET k \"open",
+            "RPUSH l x\nRPUSH l y",
+            r#"GET "\xg0""#,
+        ] {
+            assert!(split_command(input).is_err(), "{input}");
+        }
+        assert_eq!(classify("\"FLUSHALL\""), RedisQueryClass::Dangerous);
+        assert_eq!(classify("GET k\nFLUSHALL"), RedisQueryClass::Unknown);
+    }
 
     #[test]
     fn classifies_read_commands() {

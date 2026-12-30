@@ -637,11 +637,12 @@ fn rows_to_json(
     columns: &[qore_core::types::ColumnInfo],
     rows: &[qore_core::types::Row],
 ) -> Vec<JsonValue> {
+    let names = qore_core::types::distinct_names(columns);
     rows.iter()
         .map(|row| {
             let mut obj = serde_json::Map::with_capacity(columns.len());
-            for (col, val) in columns.iter().zip(row.values.iter()) {
-                obj.insert(col.name.to_string(), val.to_json());
+            for (name, val) in names.iter().zip(row.values.iter()) {
+                obj.insert(name.clone(), val.to_json());
             }
             JsonValue::Object(obj)
         })

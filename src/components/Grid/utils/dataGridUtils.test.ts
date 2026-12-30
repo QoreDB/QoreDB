@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest';
-import type { QueryResult } from '@/lib/tauri';
+import type { QueryResult, Value } from '@/lib/tauri';
 import {
   CELL_PREVIEW_LIMIT,
+  compareCells,
   convertToRowDataIncremental,
+  distinctColumns,
   formatCellPreview,
   formatValue,
   type RowDataCache,
@@ -185,5 +187,43 @@ describe('formatCellPreview', () => {
   it('does not affect the exact formatter', () => {
     const long = 'x'.repeat(CELL_PREVIEW_LIMIT + 100);
     expect(formatValue(long)).toHaveLength(CELL_PREVIEW_LIMIT + 100);
+  });
+});
+
+describe('distinctColumns', () => {
+  const columns = (...names: string[]) =>
+    names.map(name => ({ name, data_type: 'int', nullable: true }));
+
+  it('gives each column of a join its own value', () => {
+    const result = {
+      columns: distinctColumns(columns('id', 'id', 'id (2)')),
+      rows: [{ values: [50, 900, 7] }],
+      execution_time_ms: 1,
+    };
+    const [row] = convertToRowDataIncremental(result, null).converted;
+    expect({ ...row }).toEqual({ id: 50, 'id (3)': 900, 'id (2)': 7 });
+  });
+
+  it('leaves other results alone', () => {
+    const given = columns('a', 'b');
+    expect(distinctColumns(given)).toBe(given);
+  });
+});
+
+describe('compareCells', () => {
+  const sorted = (values: Value[], dataType: string) =>
+    [...values].sort((a, b) => compareCells(a, b, dataType));
+
+  it('orders numbers by their value, whatever they arrive as', () => {
+    const [big, bigger] = ['9007199254740992', '9007199254740993'].map($qoreInt => ({ $qoreInt }));
+    expect(sorted([bigger, 10, null, big, -9], 'bigint')).toEqual([-9, 10, big, bigger, null]);
+    expect(
+      sorted(['10.50', '9', '-1.5', '-10', '9.000000000000000001', '1e3'], 'numeric(30,18)')
+    ).toEqual(['-10', '-1.5', '9', '9.000000000000000001', '10.50', '1e3']);
+  });
+
+  it('keeps the order of texts', () => {
+    expect(sorted(['9', '10', 'a'], 'varchar')).toEqual(['10', '9', 'a']);
+    expect(sorted(['NaN', '2'], 'numeric')).toEqual(['2', 'NaN']);
   });
 });

@@ -10,7 +10,8 @@ use tracing::instrument;
 
 use super::parse_session_id;
 use crate::engine::sql_safety::{SqlSafetyAnalysis, analyze_statements};
-use crate::engine::types::{Namespace, QueryId, RowData, Value};
+use crate::engine::traits::DataEngine;
+use crate::engine::types::{Namespace, QueryId, RowData, SessionId, Value};
 use crate::interceptor::{Environment, QueryExecutionResult, SafetyAction, map_environment};
 use qore_service::script::Script;
 use qore_sql::script_split::split_script;
@@ -37,6 +38,8 @@ pub struct CsvPreviewResponse {
     pub headers: Vec<String>,
     pub preview_rows: Vec<Vec<String>>,
     pub total_lines: u64,
+    /// Some fields are the word that other tools write for a missing value.
+    pub has_null_word: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -156,29 +159,23 @@ pub async fn preview_csv(
         .from_reader(content.as_bytes());
 
     let mut preview_rows: Vec<Vec<String>> = Vec::new();
-    for result in rdr.records().take(limit) {
-        match result {
-            Ok(record) => {
-                preview_rows.push(record.iter().map(|f| f.to_string()).collect());
-            }
-            Err(e) => {
-                return Err(format!("Failed to parse row: {}", e));
-            }
+    let mut total_lines = 0;
+    let mut has_null_word = false;
+    for result in rdr.records() {
+        let record = result.map_err(|e| format!("Failed to parse row: {}", e))?;
+        total_lines += 1;
+        has_null_word |= record.iter().any(|field| field == "NULL");
+        if preview_rows.len() < limit {
+            preview_rows.push(record.iter().map(|f| f.to_string()).collect());
         }
     }
-
-    let total_lines = content.lines().count() as u64;
-    let total_lines = if has_header && total_lines > 0 {
-        total_lines - 1
-    } else {
-        total_lines
-    };
 
     Ok(CsvPreviewResponse {
         detected_delimiter: delimiter_to_string(delim),
         headers,
         preview_rows,
         total_lines,
+        has_null_word,
     })
 }
 
@@ -206,11 +203,12 @@ pub async fn import_csv(
     )
     .await?;
 
-    let (session_manager, interceptor) = {
+    let (session_manager, interceptor, query_cache) = {
         let state = state.lock().await;
         (
             Arc::clone(&state.session_manager),
             Arc::clone(&state.interceptor),
+            Arc::clone(&state.query_cache),
         )
     };
     let session = parse_session_id(&session_id)?;
@@ -317,22 +315,6 @@ pub async fn import_csv(
         None => detect_delimiter(content),
     };
 
-    let mut rdr = csv::ReaderBuilder::new()
-        .delimiter(delim)
-        .has_headers(config.has_header)
-        .flexible(true)
-        .from_reader(content.as_bytes());
-
-    let csv_headers: Vec<String> = if config.has_header {
-        rdr.headers()
-            .map_err(|e| format!("Failed to read headers: {}", e))?
-            .iter()
-            .map(|h| h.to_string())
-            .collect()
-    } else {
-        vec![]
-    };
-
     let namespace = Namespace {
         database: database.clone(),
         schema: schema.clone(),
@@ -340,7 +322,13 @@ pub async fn import_csv(
     // Validate column names in mapping (defense in depth: drivers quote identifiers,
     // but reject obviously invalid names early)
     if let Some(ref mapping) = config.column_mapping {
+        let mut targets = std::collections::HashSet::new();
         for (idx, col_name) in mapping {
+            if !targets.insert(col_name) {
+                return Err(format!(
+                    "Column mapping error: two CSV columns go to `{col_name}`"
+                ));
+            }
             if col_name.is_empty() {
                 return Err(format!(
                     "Column mapping error: empty column name for CSV index {}",
@@ -362,13 +350,7 @@ pub async fn import_csv(
         }
     }
 
-    let null_string = config.null_string.unwrap_or_default();
-    let abort_on_error = config.on_conflict.as_deref().unwrap_or("skip") != "skip";
-
     let start_time = std::time::Instant::now();
-    let mut imported_rows: u64 = 0;
-    let mut failed_rows: u64 = 0;
-    let mut errors: Vec<String> = Vec::new();
 
     // Used as fallback when no explicit column mapping is provided.
     let table_columns: Vec<(String, String)> =
@@ -389,82 +371,23 @@ pub async fn import_csv(
             }
         };
 
-    for (row_idx, result) in rdr.records().enumerate() {
-        let record = match result {
-            Ok(r) => r,
-            Err(e) => {
-                let msg = format!("Row {}: parse error: {}", row_idx + 1, e);
-                if abort_on_error {
-                    errors.push(msg);
-                    break;
-                }
-                errors.push(msg);
-                failed_rows += 1;
-                continue;
-            }
-        };
-
-        let mut row_data = RowData::new();
-
-        if let Some(ref mapping) = config.column_mapping {
-            for (csv_idx, table_col) in mapping {
-                if let Some(field) = record.get(*csv_idx) {
-                    let data_type = table_columns
-                        .iter()
-                        .find(|(name, _)| name == table_col)
-                        .map_or("", |(_, data_type)| data_type);
-                    let value = csv_field_to_value(field, &null_string, data_type);
-                    row_data.columns.insert(table_col.clone(), value);
-                }
-            }
-        } else if config.has_header && !csv_headers.is_empty() {
-            // Match CSV headers against table columns; ignore unknowns.
-            for (i, field) in record.iter().enumerate() {
-                if let Some(header) = csv_headers.get(i) {
-                    if let Some((_, data_type)) =
-                        table_columns.iter().find(|(name, _)| name == header)
-                    {
-                        let value = csv_field_to_value(field, &null_string, data_type);
-                        row_data.columns.insert(header.clone(), value);
-                    }
-                }
-            }
-        } else {
-            for (i, field) in record.iter().enumerate() {
-                if let Some((col_name, data_type)) = table_columns.get(i) {
-                    let value = csv_field_to_value(field, &null_string, data_type);
-                    row_data.columns.insert(col_name.clone(), value);
-                }
-            }
-        }
-
-        if row_data.columns.is_empty() {
-            failed_rows += 1;
-            errors.push(format!("Row {}: no columns mapped", row_idx + 1));
-            if abort_on_error {
-                break;
-            }
-            continue;
-        }
-
-        match driver
-            .insert_row(session, &namespace, &table, &row_data)
-            .await
-        {
-            Ok(_) => {
-                imported_rows += 1;
-            }
-            Err(e) => {
-                let msg = format!("Row {}: {}", row_idx + 1, e);
-                if abort_on_error {
-                    errors.push(msg);
-                    failed_rows += 1;
-                    break;
-                }
-                errors.push(msg);
-                failed_rows += 1;
-            }
-        }
+    let CsvOutcome {
+        imported_rows,
+        failed_rows,
+        mut errors,
+    } = insert_csv(
+        driver.as_ref(),
+        session,
+        &namespace,
+        &table,
+        &table_columns,
+        content,
+        delim,
+        &config,
+    )
+    .await?;
+    if let Some(key) = session_manager.connection_key(session).await {
+        query_cache.invalidate_connection(&key);
     }
 
     let execution_time_ms = start_time.elapsed().as_micros() as f64 / 1000.0;
@@ -501,10 +424,118 @@ pub async fn import_csv(
     })
 }
 
+#[derive(Debug, Default)]
+struct CsvOutcome {
+    imported_rows: u64,
+    failed_rows: u64,
+    errors: Vec<String>,
+}
+
+/// Inserts the rows one by one. An import that stops on an error leaves none of
+/// them, unless they went in a transaction that the user had opened.
+#[allow(clippy::too_many_arguments)]
+async fn insert_csv(
+    driver: &dyn DataEngine,
+    session: SessionId,
+    namespace: &Namespace,
+    table: &str,
+    table_columns: &[(String, String)],
+    content: &str,
+    delimiter: u8,
+    config: &CsvImportConfig,
+) -> Result<CsvOutcome, String> {
+    let mut reader = csv::ReaderBuilder::new()
+        .delimiter(delimiter)
+        .has_headers(config.has_header)
+        .flexible(true)
+        .from_reader(content.as_bytes());
+    let headers: Vec<String> = if config.has_header {
+        reader
+            .headers()
+            .map_err(|e| format!("Failed to read headers: {}", e))?
+            .iter()
+            .map(|h| h.to_string())
+            .collect()
+    } else {
+        vec![]
+    };
+    let mut width = config.has_header.then_some(headers.len());
+    let target = |index: usize| -> Option<&(String, String)> {
+        let name = match &config.column_mapping {
+            Some(mapping) => mapping.get(&index)?,
+            None if config.has_header => headers.get(index)?,
+            None => return table_columns.get(index),
+        };
+        table_columns.iter().find(|(column, _)| column == name)
+    };
+
+    let null_string = config.null_string.as_deref().unwrap_or_default();
+    let abort_on_error = config.on_conflict.as_deref().unwrap_or("skip") != "skip";
+    let owns_transaction = abort_on_error
+        && driver.supports_transactions_for_session(session).await
+        && driver.begin_transaction(session).await.is_ok();
+
+    let mut outcome = CsvOutcome::default();
+    for (row_idx, result) in reader.records().enumerate() {
+        let inserted = async {
+            let record = result.map_err(|e| format!("parse error: {e}"))?;
+            // A separator left unquoted moves every field that follows it.
+            let expected = *width.get_or_insert(record.len());
+            if record.len() != expected {
+                return Err(format!("{} fields instead of {expected}", record.len()));
+            }
+            let mut row = RowData::new();
+            for (index, field) in record.iter().enumerate() {
+                if let Some((column, data_type)) = target(index) {
+                    let value =
+                        csv_field_to_value(field, null_string, data_type, driver.driver_id());
+                    row.columns.insert(column.clone(), value);
+                }
+            }
+            if row.columns.is_empty() {
+                return Err("no columns mapped".to_string());
+            }
+            driver
+                .insert_row(session, namespace, table, &row)
+                .await
+                .map_err(|e| e.sanitized_message())
+        }
+        .await;
+        match inserted {
+            Ok(_) => outcome.imported_rows += 1,
+            Err(error) => {
+                outcome.failed_rows += 1;
+                outcome.errors.push(format!("Row {}: {error}", row_idx + 1));
+                if abort_on_error {
+                    break;
+                }
+            }
+        }
+    }
+
+    if owns_transaction {
+        let ended = if outcome.failed_rows == 0 {
+            let ended = driver.commit(session).await;
+            if ended.is_err() {
+                outcome.imported_rows = 0;
+                outcome.failed_rows = 1;
+            }
+            ended
+        } else {
+            outcome.imported_rows = 0;
+            driver.rollback(session).await
+        };
+        if let Err(error) = ended {
+            outcome.errors.push(error.sanitized_message());
+        }
+    }
+    Ok(outcome)
+}
+
 /// Reads a field as the column it goes to: a text column keeps `007` and `TRUE`
 /// as they are written, and digits a double would round stay text everywhere.
-fn csv_field_to_value(field: &str, null_string: &str, data_type: &str) -> Value {
-    if field == null_string || (null_string.is_empty() && field.is_empty()) {
+fn csv_field_to_value(field: &str, null_string: &str, data_type: &str, driver_id: &str) -> Value {
+    if field == null_string {
         return Value::Null;
     }
 
@@ -514,13 +545,26 @@ fn csv_field_to_value(field: &str, null_string: &str, data_type: &str) -> Value 
         "bool", "counter", "variant",
     ];
     let name = data_type.split('(').next().unwrap_or_default();
+    // Elsewhere, digits are the bits themselves.
+    let is_bit_number = name == "bit" && matches!(driver_id, "mysql" | "mariadb" | "planetscale");
     let is_inferred = name.is_empty()
+        || is_bit_number
         || (INFERRED.iter().any(|known| name.contains(known))
             && !["interval", "point", "[]"]
                 .iter()
                 .any(|other| data_type.contains(other)));
     if !is_inferred {
-        return Value::Text(field.to_string());
+        let is_text = ["char", "text", "string", "clob"]
+            .iter()
+            .any(|known| name.contains(known));
+        // Only a text can be empty without being missing.
+        return match field.is_empty() && !is_text {
+            true => Value::Null,
+            false => Value::Text(field.to_string()),
+        };
+    }
+    if field.is_empty() {
+        return Value::Null;
     }
 
     match field.to_lowercase().as_str() {
@@ -803,7 +847,24 @@ mod tests {
     use super::*;
 
     fn read(field: &str, data_type: &str) -> String {
-        format!("{:?}", csv_field_to_value(field, "", data_type))
+        format!("{:?}", csv_field_to_value(field, "", data_type, "postgres"))
+    }
+
+    #[test]
+    fn an_empty_field_is_an_empty_text_when_another_word_means_null() {
+        let read = |field, data_type| csv_field_to_value(field, "NULL", data_type, "postgres");
+        assert!(matches!(read("", "text"), Value::Text(text) if text.is_empty()));
+        assert!(matches!(read("NULL", "text"), Value::Null));
+        assert!(matches!(read("", "integer"), Value::Null));
+        assert!(matches!(read("", "date"), Value::Null));
+    }
+
+    #[test]
+    fn a_mysql_bit_is_a_number() {
+        assert!(matches!(
+            csv_field_to_value("0", "", "bit(1)", "mysql"),
+            Value::Int(0)
+        ));
     }
 
     #[test]
@@ -839,5 +900,77 @@ mod tests {
         assert_eq!(read("infinity", "date"), "Text(\"infinity\")");
         assert_eq!(read("true", "boolean"), "Bool(true)");
         assert_eq!(read("", "integer"), "Null");
+    }
+
+    #[cfg(feature = "driver-sqlite")]
+    async fn import(content: &str, on_conflict: &str) -> (CsvOutcome, Vec<String>) {
+        use qore_drivers::drivers::sqlite::SqliteDriver;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("import.db");
+        std::fs::File::create(&path).unwrap();
+        let driver = SqliteDriver::new();
+        let connection = qore_core::types::ConnectionConfig {
+            driver: "sqlite".into(),
+            host: path.display().to_string(),
+            ..Default::default()
+        };
+        let session = driver.connect(&connection).await.unwrap();
+        let create = "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, city TEXT)";
+        driver
+            .execute(session, create, QueryId::new())
+            .await
+            .unwrap();
+        let columns = [("id", "integer"), ("name", "text"), ("city", "text")]
+            .map(|(name, data_type)| (name.to_string(), data_type.to_string()));
+        let config = CsvImportConfig {
+            delimiter: None,
+            has_header: true,
+            null_string: None,
+            on_conflict: Some(on_conflict.into()),
+            column_mapping: None,
+        };
+        let outcome = insert_csv(
+            &driver,
+            session,
+            &Namespace::new("main"),
+            "people",
+            &columns,
+            content,
+            b',',
+            &config,
+        )
+        .await
+        .unwrap();
+        let read = "SELECT id || ':' || name FROM people ORDER BY id";
+        let result = driver.execute(session, read, QueryId::new()).await.unwrap();
+        let rows = result
+            .rows
+            .iter()
+            .map(|row| row.values[0].as_text().unwrap().to_string())
+            .collect();
+        (outcome, rows)
+    }
+
+    #[cfg(feature = "driver-sqlite")]
+    #[tokio::test]
+    async fn a_row_with_a_field_too_many_is_not_imported() {
+        let content = "id,name,city\n1,Ada,Paris\n2,Smith, John,Paris\n3,Bob,Lyon\n";
+        let (outcome, rows) = import(content, "skip").await;
+        assert_eq!(rows, ["1:Ada", "3:Bob"]);
+        assert_eq!((outcome.imported_rows, outcome.failed_rows), (2, 1));
+        assert_eq!(outcome.errors, ["Row 2: 4 fields instead of 3"]);
+    }
+
+    #[cfg(feature = "driver-sqlite")]
+    #[tokio::test]
+    async fn an_import_that_stops_leaves_nothing_behind() {
+        let (outcome, rows) = import("id,name,city\n1,Ada,\n1,Twin,\n3,Bob,\n", "abort").await;
+        assert!(rows.is_empty(), "{rows:?}");
+        assert_eq!((outcome.imported_rows, outcome.failed_rows), (0, 1));
+
+        let (outcome, rows) = import("id,name,city\n1,Ada,\n2,Bob,\n", "abort").await;
+        assert_eq!(rows, ["1:Ada", "2:Bob"]);
+        assert_eq!((outcome.imported_rows, outcome.failed_rows), (2, 0));
     }
 }

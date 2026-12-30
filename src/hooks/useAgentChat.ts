@@ -53,9 +53,16 @@ interface UseAgentChatOptions {
   connectionId?: string;
   /** Called when a run completes successfully (for auto-save). */
   onDone?: () => void;
+  /** Called with the thread as it stands when a run is left before its end. */
+  onInterrupted?: () => void;
 }
 
-export function useAgentChat({ sessionId, connectionId, onDone }: UseAgentChatOptions) {
+export function useAgentChat({
+  sessionId,
+  connectionId,
+  onDone,
+  onInterrupted,
+}: UseAgentChatOptions) {
   const [items, setItems] = useState<AgentChatItem[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -65,25 +72,32 @@ export function useAgentChat({ sessionId, connectionId, onDone }: UseAgentChatOp
   const requestIdRef = useRef<string | null>(null);
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
-
-  useEffect(() => {
-    return () => {
-      unlistenRef.current?.();
-      unlistenRef.current = null;
-    };
-  }, []);
+  const onInterruptedRef = useRef(onInterrupted);
+  onInterruptedRef.current = onInterrupted;
 
   const detach = useCallback(() => {
     unlistenRef.current?.();
     unlistenRef.current = null;
   }, []);
 
-  const reset = useCallback(() => {
+  /** Nobody would see the rest of the run, nor answer its requests. */
+  const abandon = useCallback(() => {
+    const isRunning = unlistenRef.current !== null;
+    if (requestIdRef.current && isRunning) {
+      agentCancel(requestIdRef.current).catch(() => {});
+      onInterruptedRef.current?.();
+    }
     detach();
+  }, [detach]);
+
+  useEffect(() => abandon, [abandon]);
+
+  const reset = useCallback(() => {
+    abandon();
     requestIdRef.current = null;
     setItems([]);
     setLoading(false);
-  }, [detach]);
+  }, [abandon]);
 
   /** Replaces the thread with persisted messages (conversation resume). */
   const loadMessages = useCallback(
@@ -106,6 +120,7 @@ export function useAgentChat({ sessionId, connectionId, onDone }: UseAgentChatOp
               result: { content: step.summary, isError: step.is_error },
             });
           }
+          if (!message.content) continue;
           restored.push({
             kind: 'assistant',
             id: crypto.randomUUID(),
@@ -340,6 +355,9 @@ export function useAgentChat({ sessionId, connectionId, onDone }: UseAgentChatOp
         });
         pendingSteps = [];
       }
+    }
+    if (pendingSteps.length > 0) {
+      out.push({ role: 'assistant', content: '', tool_steps: pendingSteps });
     }
     return out;
   }, []);

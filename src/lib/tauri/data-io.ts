@@ -8,6 +8,7 @@ export interface CsvPreviewResponse {
   headers: string[];
   preview_rows: string[][];
   total_lines: number;
+  has_null_word: boolean;
 }
 
 export interface CsvImportConfig {

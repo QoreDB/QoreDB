@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { parseExactJson } from '@/lib/query/exactInt';
 import { knownMutationError } from '../../lib/query/mutationErrors';
 import { insertRow, type RowData, updateRow } from '../../lib/tauri';
 import { changedDocumentFields } from './documentEditorUtils';
@@ -85,7 +86,7 @@ export function DocumentEditorModal({
       // 1. Validate JSON
       let parsed: unknown;
       try {
-        parsed = JSON.parse(value);
+        parsed = parseExactJson(value);
       } catch {
         setError(t('document.invalidJson'));
         setLoading(false);
@@ -101,7 +102,10 @@ export function DocumentEditorModal({
       const rowData: RowData = { columns: {} };
       const fields =
         mode === 'edit'
-          ? changedDocumentFields(JSON.parse(initialData), parsed as Record<string, unknown>)
+          ? changedDocumentFields(
+              parseExactJson(initialData) as Record<string, unknown>,
+              parsed as Record<string, unknown>
+            )
           : (parsed as Record<string, unknown>);
       for (const [k, v] of Object.entries(fields)) {
         rowData.columns[k] = v as unknown as import('../../lib/tauri').Value;

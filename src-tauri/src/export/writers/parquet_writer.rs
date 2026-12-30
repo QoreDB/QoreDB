@@ -166,6 +166,13 @@ impl ParquetExportWriter {
                     .map(|row| match row.get(col_idx).unwrap_or(&Value::Null) {
                         Value::Float(f) => Ok(Some(*f)),
                         Value::Int(i) if (*i as f64) as i128 == *i as i128 => Ok(Some(*i as f64)),
+                        // JSON has no such numbers: drivers send them as text.
+                        Value::Text(s) => match s.as_str() {
+                            "NaN" => Ok(Some(f64::NAN)),
+                            "Infinity" => Ok(Some(f64::INFINITY)),
+                            "-Infinity" => Ok(Some(f64::NEG_INFINITY)),
+                            _ => Err(invalid()),
+                        },
                         Value::Null => Ok(None),
                         _ => Err(invalid()),
                     })
@@ -399,6 +406,18 @@ mod tests {
                 "{ty}"
             );
         }
+    }
+
+    #[test]
+    fn a_double_that_is_no_finite_number_is_kept() {
+        let mut writer = ParquetExportWriter::new("unused".into());
+        writer.buffered_rows = ["NaN", "Infinity", "-Infinity"]
+            .map(|text| vec![Value::Text(text.into())])
+            .into();
+        let array = writer.build_column_array(0, &DataType::Float64).unwrap();
+        let doubles = array.as_any().downcast_ref::<Float64Array>().unwrap();
+        assert!(doubles.value(0).is_nan());
+        assert_eq!(doubles.values()[1..], [f64::INFINITY, f64::NEG_INFINITY]);
     }
 
     #[test]

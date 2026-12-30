@@ -5554,6 +5554,7 @@ dependencies = [
 name = "qore-sql"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "lru",
  "percent-encoding",
  "qore-core",

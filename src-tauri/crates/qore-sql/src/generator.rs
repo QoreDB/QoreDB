@@ -3,9 +3,11 @@
 //! Driver-specific INSERT / UPDATE / DELETE generation for sandbox
 //! migration scripts.
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use qore_core::types::TableSchema;
 use qore_core::{Namespace, RowData, Value};
 
 /// Type of sandbox change operation
@@ -41,6 +43,8 @@ pub struct MigrationScript {
 pub enum SqlDialect {
     Postgres,
     MySql,
+    /// Speaks the protocol of MySQL, without its character set introducers.
+    MySqlCompatible,
     Sqlite,
     SqlServer,
     Snowflake,
@@ -54,8 +58,8 @@ impl SqlDialect {
             // differ in connection handling, not in generated SQL.
             "postgres" | "postgresql" | "cockroachdb" | "cockroach" | "neon" | "supabase"
             | "timescaledb" | "yugabytedb" => Some(SqlDialect::Postgres),
-            "mysql" | "mariadb" | "planetscale" | "tidb" | "starrocks" | "doris"
-            | "singlestore" => Some(SqlDialect::MySql),
+            "mysql" | "mariadb" | "planetscale" | "tidb" => Some(SqlDialect::MySql),
+            "starrocks" | "doris" | "singlestore" => Some(SqlDialect::MySqlCompatible),
             "sqlite" => Some(SqlDialect::Sqlite),
             "sqlserver" | "mssql" | "azuresql" | "synapse" => Some(SqlDialect::SqlServer),
             "snowflake" => Some(SqlDialect::Snowflake),
@@ -70,7 +74,7 @@ impl SqlDialect {
             SqlDialect::Postgres | SqlDialect::Sqlite | SqlDialect::Snowflake => {
                 format!("\"{}\"", name.replace('"', "\"\""))
             }
-            SqlDialect::MySql => {
+            SqlDialect::MySql | SqlDialect::MySqlCompatible => {
                 format!("`{}`", name.replace('`', "``"))
             }
             SqlDialect::BigQuery => {
@@ -93,7 +97,7 @@ impl SqlDialect {
                     self.quote_ident(table_name)
                 )
             }
-            SqlDialect::MySql => {
+            SqlDialect::MySql | SqlDialect::MySqlCompatible => {
                 format!(
                     "{}.{}",
                     self.quote_ident(&namespace.database),
@@ -132,7 +136,9 @@ impl SqlDialect {
             Value::Null => "NULL".to_string(),
             Value::Bool(b) => match self {
                 SqlDialect::Postgres => if *b { "TRUE" } else { "FALSE" }.to_string(),
-                SqlDialect::MySql => if *b { "1" } else { "0" }.to_string(),
+                SqlDialect::MySql | SqlDialect::MySqlCompatible => {
+                    if *b { "1" } else { "0" }.to_string()
+                }
                 SqlDialect::Sqlite => if *b { "1" } else { "0" }.to_string(),
                 SqlDialect::SqlServer => if *b { "1" } else { "0" }.to_string(),
                 SqlDialect::Snowflake | SqlDialect::BigQuery => {
@@ -162,19 +168,20 @@ impl SqlDialect {
             }
             Value::Array(arr) => {
                 match self {
-                    SqlDialect::Postgres => {
-                        let elements: Vec<String> =
-                            arr.iter().map(|v| self.format_value(v)).collect();
-                        format!("ARRAY[{}]", elements.join(", "))
-                    }
+                    // `ARRAY['…']` would be a `text[]`, which the other array
+                    // columns refuse.
+                    SqlDialect::Postgres => self.escape_string(&postgres_array(arr)),
                     // MySQL/SQLite/SQL Server have no portable array literal —
                     // serialize as JSON text.
-                    SqlDialect::MySql | SqlDialect::Sqlite | SqlDialect::SqlServer => {
-                        let json = serde_json::to_string(arr).unwrap_or_else(|_| "[]".to_string());
+                    SqlDialect::MySql
+                    | SqlDialect::MySqlCompatible
+                    | SqlDialect::Sqlite
+                    | SqlDialect::SqlServer => {
+                        let json = value.to_json().to_string();
                         self.escape_string(&json)
                     }
                     SqlDialect::Snowflake => {
-                        let json = serde_json::to_string(arr).unwrap_or_else(|_| "[]".to_string());
+                        let json = value.to_json().to_string();
                         format!("PARSE_JSON({})", self.escape_string(&json))
                     }
                     SqlDialect::BigQuery => {
@@ -191,45 +198,22 @@ impl SqlDialect {
     fn escape_string(&self, s: &str) -> String {
         match self {
             SqlDialect::Postgres => {
-                let mut escaped = String::with_capacity(s.len());
-                let mut needs_e_prefix = false;
-
-                for ch in s.chars() {
-                    match ch {
-                        '\\' => escaped.push_str("\\\\"),
-                        '\'' => escaped.push_str("''"),
-                        '\n' => {
-                            needs_e_prefix = true;
-                            escaped.push_str("\\n");
-                        }
-                        '\r' => {
-                            needs_e_prefix = true;
-                            escaped.push_str("\\r");
-                        }
-                        '\t' => {
-                            needs_e_prefix = true;
-                            escaped.push_str("\\t");
-                        }
-                        _ => escaped.push(ch),
-                    }
-                }
-
-                if needs_e_prefix {
-                    format!("E'{}'", escaped)
-                } else {
-                    format!("'{}'", escaped)
-                }
-            }
-            SqlDialect::MySql => {
                 let escaped = s
                     .replace('\\', "\\\\")
                     .replace('\'', "''")
                     .replace('\n', "\\n")
                     .replace('\r', "\\r")
-                    .replace('\t', "\\t")
-                    .replace('\0', "\\0");
-                format!("'{}'", escaped)
+                    .replace('\t', "\\t");
+                // Without the prefix, a backslash stands for itself.
+                let prefix = if escaped.contains('\\') { "E" } else { "" };
+                format!("{prefix}'{escaped}'")
             }
+            // Whether `\` is an escape depends on the session that runs the script.
+            // The introducer, unlike `CONVERT`, leaves its collation to the column.
+            SqlDialect::MySql if s.contains(['\\', '\0']) => {
+                format!("_utf8mb4 X'{}'", hex(s.as_bytes()))
+            }
+            SqlDialect::MySql => format!("'{}'", s.replace('\'', "''")),
             SqlDialect::Sqlite => {
                 format!("'{}'", s.replace('\'', "''"))
             }
@@ -237,8 +221,8 @@ impl SqlDialect {
                 // N-prefix marks the literal as nvarchar (Unicode-safe).
                 format!("N'{}'", s.replace('\'', "''"))
             }
-            // Snowflake and BigQuery honour backslash escapes in every string literal.
-            SqlDialect::Snowflake | SqlDialect::BigQuery => {
+            // These honour backslash escapes in every string literal.
+            SqlDialect::MySqlCompatible | SqlDialect::Snowflake | SqlDialect::BigQuery => {
                 let escaped = s
                     .replace('\\', "\\\\")
                     .replace('\'', "''")
@@ -253,12 +237,12 @@ impl SqlDialect {
 
     /// Format a byte string as a SQL literal.
     fn format_bytes(&self, bytes: &[u8]) -> String {
-        let hex_string: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
+        let hex_string = hex(bytes);
         match self {
             SqlDialect::Postgres => {
                 format!("'\\x{}'", hex_string)
             }
-            SqlDialect::MySql => {
+            SqlDialect::MySql | SqlDialect::MySqlCompatible => {
                 format!("X'{}'", hex_string)
             }
             SqlDialect::Sqlite => {
@@ -278,6 +262,97 @@ impl SqlDialect {
 
     pub fn terminator(&self) -> &'static str {
         ";"
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The way PostgreSQL writes an array.
+pub fn postgres_array(items: &[Value]) -> String {
+    let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+    let items: Vec<String> = items
+        .iter()
+        .map(|item| match item {
+            Value::Null => "NULL".to_string(),
+            Value::Array(inner) => postgres_array(inner),
+            Value::Bytes(bytes) => quoted(&format!("\\x{}", hex(bytes))),
+            Value::Text(text) => quoted(text),
+            Value::Float(number) => quoted(&number.to_string()),
+            item => quoted(&item.to_json().to_string()),
+        })
+        .collect();
+    format!("{{{}}}", items.join(","))
+}
+
+/// A value of the interface as the type of its column has it: bytes come from
+/// there as base64, and arrays as documents.
+fn typed(dialect: SqlDialect, value: &Value, data_type: &str) -> Value {
+    let name = data_type.to_ascii_lowercase();
+    let base = name.split('(').next().unwrap_or_default().trim();
+    match value {
+        Value::Text(text)
+            if base.ends_with("blob")
+                || matches!(base, "bytea" | "bytes" | "image")
+                || base.ends_with("binary") =>
+        {
+            match STANDARD.decode(text) {
+                Ok(bytes) => Value::Bytes(bytes),
+                Err(_) => value.clone(),
+            }
+        }
+        Value::Json(serde_json::Value::Array(items))
+            if dialect == SqlDialect::Postgres && base.ends_with("[]") =>
+        {
+            let member = &name[..name.len() - 2];
+            Value::Array(
+                items
+                    .iter()
+                    .map(|item| member_value(dialect, item, member))
+                    .collect(),
+            )
+        }
+        // The text of a document has its own quotes.
+        Value::Text(text)
+            if dialect == SqlDialect::Postgres && matches!(base, "json" | "jsonb") =>
+        {
+            Value::Json(serde_json::from_str(text).unwrap_or_else(|_| text.clone().into()))
+        }
+        _ => value.clone(),
+    }
+}
+
+fn member_value(dialect: SqlDialect, item: &serde_json::Value, member: &str) -> Value {
+    use serde_json::Value as Json;
+    match item {
+        Json::Null => Value::Null,
+        item if member.starts_with("json") => Value::Json(item.clone()),
+        Json::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| member_value(dialect, item, member))
+                .collect(),
+        ),
+        Json::String(text) => typed(dialect, &Value::Text(text.clone()), member),
+        item => Value::Json(item.clone()),
+    }
+}
+
+/// Gives the values of a change the types that `table` declares.
+pub fn type_change(driver_id: &str, change: &mut SandboxChangeDto, table: &TableSchema) {
+    let Some(dialect) = SqlDialect::from_driver_id(driver_id) else {
+        return;
+    };
+    let key = change.primary_key.as_mut().map(|key| &mut key.columns);
+    for (name, value) in [key, change.new_values.as_mut()]
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if let Some(column) = table.columns.iter().find(|column| column.name == *name) {
+            *value = typed(dialect, value, &column.data_type);
+        }
     }
 }
 
@@ -515,7 +590,9 @@ pub fn generate_migration_script(driver_id: &str, changes: &[SandboxChangeDto]) 
         SqlDialect::Postgres => {
             "-- PostgreSQL Migration Script\n-- Generated by QoreDB Sandbox\n\n"
         }
-        SqlDialect::MySql => "-- MySQL Migration Script\n-- Generated by QoreDB Sandbox\n\n",
+        SqlDialect::MySql | SqlDialect::MySqlCompatible => {
+            "-- MySQL Migration Script\n-- Generated by QoreDB Sandbox\n\n"
+        }
         SqlDialect::Sqlite => "-- SQLite Migration Script\n-- Generated by QoreDB Sandbox\n\n",
         SqlDialect::SqlServer => {
             "-- SQL Server Migration Script\n-- Generated by QoreDB Sandbox\n\n"
@@ -529,7 +606,16 @@ pub fn generate_migration_script(driver_id: &str, changes: &[SandboxChangeDto]) 
     let sql = if statements.is_empty() {
         format!("{}-- No changes to apply", header)
     } else {
-        format!("{}BEGIN;\n\n{}\n\nCOMMIT;", header, statements.join("\n"))
+        let begin = match dialect {
+            SqlDialect::SqlServer | SqlDialect::BigQuery => "BEGIN TRANSACTION",
+            _ => "BEGIN",
+        };
+        format!(
+            "{}{};\n\n{}\n\nCOMMIT;",
+            header,
+            begin,
+            statements.join("\n")
+        )
     };
 
     MigrationScript {
@@ -578,6 +664,66 @@ mod tests {
     }
 
     #[test]
+    fn a_backslash_reads_back_as_itself() {
+        let path = Value::Text("C:\\new".into());
+        let expected = [
+            (SqlDialect::Postgres, r"E'C:\\new'"),
+            (SqlDialect::MySql, "_utf8mb4 X'433a5c6e6577'"),
+            (SqlDialect::MySqlCompatible, r"'C:\\new'"),
+            (SqlDialect::Sqlite, r"'C:\new'"),
+        ];
+        for (dialect, literal) in expected {
+            assert_eq!(dialect.format_value(&path), literal);
+        }
+        // A session of QoreDB takes `\n` for two characters.
+        let lines = Value::Text("a\nb".into());
+        assert_eq!(SqlDialect::MySql.format_value(&lines), "'a\nb'");
+    }
+
+    #[test]
+    fn an_array_fits_any_column() {
+        let array = Value::Array(vec![
+            Value::Text("a\"b".into()),
+            Value::Null,
+            Value::Array(vec![Value::Int(1)]),
+        ]);
+        let postgres = SqlDialect::Postgres;
+        assert_eq!(postgres.format_value(&array), r#"E'{"a\\"b",NULL,{"1"}}'"#);
+        assert_eq!(postgres.format_value(&Value::Array(Vec::new())), "'{}'");
+    }
+
+    #[test]
+    fn a_change_takes_the_types_of_its_table() {
+        let mut change: SandboxChangeDto = serde_json::from_value(serde_json::json!({
+            "change_type": "insert",
+            "namespace": { "database": "test" },
+            "table_name": "items",
+            "new_values": { "photo": "AP9B", "tags": ["a"], "note": "\"text\"", "name": "AP9B" }
+        }))
+        .unwrap();
+        let column = |name: &str, data_type: &str| {
+            serde_json::json!({
+                "name": name, "data_type": data_type, "nullable": true,
+                "default_value": null, "is_primary_key": false
+            })
+        };
+        let table: TableSchema = serde_json::from_value(serde_json::json!({
+            "columns": [
+                column("photo", "bytea"),
+                column("tags", "text[]"),
+                column("note", "jsonb"),
+                column("name", "text")
+            ],
+            "primary_key": null, "foreign_keys": [], "row_count_estimate": null, "indexes": []
+        }))
+        .unwrap();
+        type_change("postgres", &mut change, &table);
+        let sql = generate_migration_script("postgres", &[change]).sql;
+        let values = r#"VALUES ('AP9B', '"text"', '\x00ff41', '{"a"}')"#;
+        assert!(sql.contains(values), "{sql}");
+    }
+
+    #[test]
     fn managed_postgres_drivers_resolve_to_postgres() {
         for driver in [
             "cockroachdb",
@@ -596,8 +742,12 @@ mod tests {
 
     #[test]
     fn wire_compatible_drivers_resolve_to_their_sql_dialect() {
-        for driver in ["tidb", "starrocks", "doris", "singlestore"] {
-            assert_eq!(SqlDialect::from_driver_id(driver), Some(SqlDialect::MySql));
+        assert_eq!(SqlDialect::from_driver_id("tidb"), Some(SqlDialect::MySql));
+        for driver in ["starrocks", "doris", "singlestore"] {
+            assert_eq!(
+                SqlDialect::from_driver_id(driver),
+                Some(SqlDialect::MySqlCompatible)
+            );
         }
         for driver in ["azuresql", "synapse"] {
             assert_eq!(

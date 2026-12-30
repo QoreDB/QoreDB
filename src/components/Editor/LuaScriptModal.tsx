@@ -99,7 +99,10 @@ export function LuaScriptModal({
     setLoading(true);
     setError(null);
     try {
-      const res = await executeQuery(sessionId, command, { acknowledgedDangerous });
+      const res = await executeQuery(sessionId, command, {
+        acknowledgedDangerous,
+        namespace: connectionDatabase ? { database: connectionDatabase } : undefined,
+      });
       setResult(res);
       if (res.success) {
         if (command.startsWith('SCRIPT LOAD')) {

@@ -10,9 +10,9 @@ use async_trait::async_trait;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::DataEngine;
 use qore_core::types::{
-    CancelSupport, CollectionList, CollectionListOptions, ConnectionConfig, Namespace,
-    PaginatedQueryResult, PaginationCapability, QueryId, QueryResult, RowData, SessionId,
-    SnapshotSupport, TableQueryOptions, TableSchema, Value,
+    CancelSupport, CollectionList, CollectionListOptions, ColumnFilter, ConnectionConfig,
+    FilterOperator, Namespace, PaginatedQueryResult, PaginationCapability, QueryId, QueryResult,
+    RowData, SessionId, SnapshotSupport, TableQueryOptions, TableSchema, Value,
 };
 use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
@@ -22,6 +22,7 @@ use super::describe::{describe_table, list_databases, list_tables, ping};
 
 use super::literal::format_literal;
 use super::response::parse_query_result;
+use super::types::unwrap_modifiers;
 
 type SessionMap = Arc<RwLock<HashMap<SessionId, Arc<ClickHouseClient>>>>;
 
@@ -212,10 +213,13 @@ impl DataEngine for ClickHouseDriver {
             quote_ident(table)
         );
 
+        let client = self.get(session).await?;
+        let condition = grid_condition(&client, namespace, table, &options).await?;
+
         // MergeTree-family engines can answer `count()` cheaply, but it is
         // still a separate network round-trip. Interactive browsing skips it.
         let total = if options.wants_any_total() {
-            let total_sql = format!("SELECT count() FROM {qualified}");
+            let total_sql = format!("SELECT count() FROM {qualified}{condition}");
             // Reuses the caller's query id so the count lands in the tracking
             // map and `cancel` can KILL it server-side.
             Some(
@@ -244,9 +248,8 @@ impl DataEngine for ClickHouseDriver {
             };
             order.push(format!("{} {dir}", quote_ident(col)));
         }
-        let client = self.get(session).await?;
         order.extend(table_order(&client, namespace, table).await?);
-        let mut sql = format!("SELECT * FROM {qualified}");
+        let mut sql = format!("SELECT * FROM {qualified}{condition}");
         if !order.is_empty() {
             sql.push_str(&format!(" ORDER BY {}", order.join(", ")));
         }
@@ -492,6 +495,103 @@ async fn designates_one_row(
 
 /// What orders the rows of a table, down to the last one: `OFFSET` over an
 /// unordered table repeats rows and leaves others out.
+/// The `WHERE` of a grid: its filters and its search.
+async fn grid_condition(
+    client: &ClickHouseClient,
+    namespace: &Namespace,
+    table: &str,
+    options: &TableQueryOptions,
+) -> EngineResult<String> {
+    if options.estimate_matches_scope() {
+        return Ok(String::new());
+    }
+    let sql = "SELECT name, type FROM system.columns \
+         WHERE database = {db:String} AND table = {tbl:String} ORDER BY position";
+    let params = [("db", namespace.database.as_str()), ("tbl", table)];
+    let answer = client.fetch_json_with_params(sql, None, &params).await?;
+    let columns: Vec<(String, String)> = parse_query_result(&answer, 0.0)?
+        .rows
+        .into_iter()
+        .filter_map(|row| match <[Value; 2]>::try_from(row.values) {
+            Ok([Value::Text(name), Value::Text(declared)]) => Some((name, declared)),
+            _ => None,
+        })
+        .collect();
+
+    let mut conditions = Vec::new();
+    for filter in options.filters.iter().flatten() {
+        let declared = columns
+            .iter()
+            .find(|(name, _)| *name == filter.column)
+            .map(|(_, declared)| declared.as_str());
+        conditions.push(filter_condition(filter, declared.unwrap_or_default())?);
+    }
+    if let Some(term) = options.effective_search() {
+        let pattern = format_literal(&Value::Text(options.search_pattern(term)));
+        let names: Vec<&str> = match options.effective_search_columns() {
+            Some(names) => names.iter().map(String::as_str).collect(),
+            None => columns.iter().map(|(name, _)| name.as_str()).collect(),
+        };
+        let matches: Vec<String> = names
+            .into_iter()
+            .map(|name| format!("toString({}) ILIKE {pattern}", quote_ident(name)))
+            .collect();
+        if !matches.is_empty() {
+            conditions.push(format!("({})", matches.join(" OR ")));
+        }
+    }
+    Ok(match conditions.is_empty() {
+        true => String::new(),
+        false => format!(" WHERE {}", conditions.join(" AND ")),
+    })
+}
+
+fn filter_condition(filter: &ColumnFilter, declared: &str) -> EngineResult<String> {
+    let column = quote_ident(&filter.column);
+    let text = || {
+        filter
+            .value
+            .as_text()
+            .ok_or_else(|| EngineError::validation("This filter expects a text"))
+    };
+    let compare = |operator: &str| {
+        let (inner, _) = unwrap_modifiers(declared);
+        // A number is never equal to a text here: the comparison is an error.
+        let value = match &filter.value {
+            Value::Int(_) | Value::Float(_) if inner.contains("String") => {
+                Value::Text(format_literal(&filter.value))
+            }
+            value => value.clone(),
+        };
+        format!("{column} {operator} {}", format_literal(&value))
+    };
+    let like = |pattern: &str| {
+        let pattern = format_literal(&Value::Text(pattern.to_string()));
+        format!("toString({column}) ILIKE {pattern}")
+    };
+    Ok(match filter.operator {
+        FilterOperator::Eq => compare("="),
+        FilterOperator::Neq => compare("!="),
+        FilterOperator::Gt => compare(">"),
+        FilterOperator::Gte => compare(">="),
+        FilterOperator::Lt => compare("<"),
+        FilterOperator::Lte => compare("<="),
+        FilterOperator::Like => like(text()?),
+        FilterOperator::Text => like(&format!("%{}%", text()?)),
+        FilterOperator::Regex => {
+            let flags = filter.options.sanitized_regex_flags();
+            let pattern = match flags.is_empty() {
+                true => text()?.to_string(),
+                false => format!("(?{flags}){}", text()?),
+            };
+            let pattern = format_literal(&Value::Text(pattern));
+            format!("match(toString({column}), {pattern})")
+        }
+        FilterOperator::IsNull => format!("{column} IS NULL"),
+        FilterOperator::IsNotNull => format!("{column} IS NOT NULL"),
+    })
+}
+
 async fn table_order(
     client: &ClickHouseClient,
     namespace: &Namespace,

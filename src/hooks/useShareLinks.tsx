@@ -43,6 +43,7 @@ export interface ShareLiveExportRequest {
   table_name?: string;
   batch_size?: number;
   limit?: number;
+  table_view?: ExportConfig['table_view'];
 }
 
 function extensionForFormat(format: ShareLiveExportRequest['format']): string {
@@ -197,6 +198,7 @@ export function useShareLinks(sessionId?: string) {
           include_headers: request.include_headers,
           batch_size: request.batch_size,
           limit: request.limit,
+          table_view: request.table_view,
         };
 
         const response = await startExport(sessionId, exportConfig, prepared.share_id);

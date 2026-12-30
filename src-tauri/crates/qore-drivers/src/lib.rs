@@ -28,6 +28,7 @@ pub mod drivers;
 pub mod fulltext_strategy;
 pub mod mongo_pipeline;
 pub mod mongo_safety;
+pub mod mongo_shell;
 #[cfg(any(
     feature = "driver-sqlite",
     feature = "driver-sqlserver",

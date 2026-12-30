@@ -391,6 +391,8 @@ mod tests {
         use std::sync::Arc;
 
         let dir = tempfile::tempdir().unwrap();
+        // SQLite takes an empty file for a database, and read-only creates none.
+        std::fs::write(dir.path().join("test.db"), "").unwrap();
         let mut registry = qore_core::DriverRegistry::new();
         registry.register(Arc::new(qore_drivers::drivers::sqlite::SqliteDriver::new()));
         let manager = SessionManager::new(Arc::new(registry));

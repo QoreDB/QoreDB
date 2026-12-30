@@ -408,6 +408,10 @@ async fn sqlserver_merge_returns_its_rows() -> EngineResult<()> {
         panic!("{:?}", result.rows[0].values);
     };
     assert_eq!(action, "INSERT");
+    let update = format!("UPDATE {table} SET id = 2 OUTPUT deleted.id, inserted.id");
+    let result = driver.execute(session, &update, QueryId::new()).await?;
+    assert_eq!(result.rows[0].values, [Value::Int(1), Value::Int(2)]);
+    assert_eq!(result.affected_rows, Some(1));
     run(driver.as_ref(), session, &format!("DROP TABLE {table}")).await;
     driver.disconnect(session).await
 }

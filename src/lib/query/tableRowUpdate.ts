@@ -9,7 +9,7 @@ import {
   queryTable,
 } from '@/lib/tauri/query';
 import type { ColumnInfo, Namespace, Row, Value } from '@/lib/tauri/types';
-import { exactIntText, isExactInt } from './exactInt';
+import { exactIntText, exactJsonText, isExactInt } from './exactInt';
 import { estimatePayloadBytes, TAB_PAYLOAD_BUDGET_BYTES } from './payloadSize';
 
 export type RowAnchorReason = 'filter_mismatch' | 'order_changed' | 'inserted';
@@ -67,7 +67,7 @@ function valueToText(value: Value): string {
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (isExactInt(value)) return exactIntText(value);
-  return JSON.stringify(value);
+  return exactJsonText(value);
 }
 
 function toBigIntIfIntegral(value: Value): bigint | null {

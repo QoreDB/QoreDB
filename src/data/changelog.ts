@@ -247,6 +247,88 @@ export const CHANGELOG: ChangelogEntry[] = [
         type: 'fix',
       },
       {
+        title: 'MongoDB commands in the syntax of the shell',
+        description:
+          '`db.users.find({…}).sort({…}).limit(10)`, `insertOne`, `updateMany`, `aggregate` and the other usual methods now run as written. They used to return nothing or report a success without writing. Anything QoreDB does not understand is refused.',
+        type: 'fix',
+      },
+      {
+        title: 'Documents keep their types',
+        description:
+          'Editing a MongoDB document no longer changes the type of its numbers and identifiers, and a field that you remove is removed.',
+        type: 'fix',
+      },
+      {
+        title: 'Large integers inside documents',
+        description:
+          'JSON values keep every digit of their integers when you view, edit, copy or export them. Numeric columns of a result sort by value.',
+        type: 'fix',
+      },
+      {
+        title: 'Columns of the same name',
+        description: 'A join that returns two columns named `id` shows both, and exports both.',
+        type: 'fix',
+      },
+      {
+        title: 'Export of a filtered table',
+        description:
+          'Exporting a filtered or sorted table writes the rows you see, in their order, instead of the whole table.',
+        type: 'fix',
+      },
+      {
+        title: 'Snapshots of whole tables',
+        description:
+          'A snapshot reads the whole table, up to 100,000 rows, not only the rows already loaded. A partial snapshot is marked, and a comparison with it no longer suggests deletions.',
+        type: 'fix',
+      },
+      {
+        title: 'CSV import',
+        description:
+          'Rows with too many or too few fields are refused, the errors are shown, and an import that stops leaves nothing behind. Empty text and NULL are told apart, and binary columns are read as bytes.',
+        type: 'fix',
+      },
+      {
+        title: 'Copy as SQL and patches',
+        description:
+          'Binary, JSON and array values are written in the syntax of the database, with quoted names.',
+        type: 'fix',
+      },
+      {
+        title: 'Filters on ClickHouse and Elasticsearch',
+        description:
+          'The filters of the grid are applied, and so is the search on ClickHouse. Elasticsearch 8 indexes can be browsed. ClickHouse decimals keep all their digits.',
+        type: 'fix',
+      },
+      {
+        title: 'Redis commands',
+        description:
+          'Empty arguments and `\\n` are kept, commands run in the database you are looking at, and a cancelled `BLPOP` no longer blocks the session. Numbers are shown as they are stored.',
+        type: 'fix',
+      },
+      {
+        title: 'SQLite and DuckDB files',
+        description:
+          'Testing a connection no longer creates or changes a file. File names with `%` or `?` open the right file, and a read-only connection leaves the file as it is.',
+        type: 'fix',
+      },
+      {
+        title: 'Rows returned by SQL Server',
+        description: '`UPDATE … OUTPUT` and procedures show their rows.',
+        type: 'fix',
+      },
+      {
+        title: 'AI assistant',
+        description:
+          'Leaving the assistant during an answer stops the run and keeps the conversation.',
+        type: 'fix',
+      },
+      {
+        title: 'Triggers in production',
+        description:
+          'Enabling or disabling a trigger of a production database asks for a confirmation.',
+        type: 'fix',
+      },
+      {
         title: 'Missing translations',
         description:
           'A few buttons and messages showed an internal name such as common.refresh, and seven languages kept some texts in English. All languages are now complete.',

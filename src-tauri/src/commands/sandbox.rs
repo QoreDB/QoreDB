@@ -41,7 +41,8 @@ async fn license_allows_unlimited_sandbox(state: &State<'_, crate::SharedState>)
 
 mod sandbox_impl {
     use super::*;
-    use crate::engine::sql_generator::generate_migration_script;
+    use crate::engine::sql_generator::{generate_migration_script, type_change};
+    use crate::engine::types::{Namespace, TableSchema};
     use crate::time_travel::capture::capture_confirmed_batch;
     use std::sync::Arc;
     use tracing::instrument;
@@ -68,11 +69,11 @@ mod sandbox_impl {
             });
         }
 
-        let driver_id = {
+        let session = parse_session_id(&session_id)?;
+        let driver = {
             let state = state.lock().await;
-            let session = parse_session_id(&session_id)?;
             match state.session_manager.get_driver(session).await {
-                Ok(driver) => driver.driver_id().to_string(),
+                Ok(driver) => driver,
                 Err(e) => {
                     return Ok(MigrationScriptResponse {
                         success: false,
@@ -83,7 +84,26 @@ mod sandbox_impl {
             }
         };
 
-        let script = generate_migration_script(&driver_id, &changes);
+        let mut tables: Vec<(Namespace, String, Option<TableSchema>)> = Vec::new();
+        let mut changes = changes;
+        for change in &mut changes {
+            let known = tables.iter().position(|(namespace, name, _)| {
+                *namespace == change.namespace && *name == change.table_name
+            });
+            let index = match known {
+                Some(index) => index,
+                None => {
+                    let (namespace, name) = (change.namespace.clone(), change.table_name.clone());
+                    let table = driver.describe_table(session, &namespace, &name).await.ok();
+                    tables.push((namespace, name, table));
+                    tables.len() - 1
+                }
+            };
+            if let Some(table) = &tables[index].2 {
+                type_change(driver.driver_id(), change, table);
+            }
+        }
+        let script = generate_migration_script(driver.driver_id(), &changes);
         Ok(MigrationScriptResponse {
             success: true,
             script: Some(script),

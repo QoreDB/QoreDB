@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::engine::types::Namespace;
+use crate::engine::types::{Namespace, TableQueryOptions};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -25,6 +25,16 @@ pub struct ExportConfig {
     pub include_headers: bool,
     pub batch_size: Option<u32>,
     pub limit: Option<u64>,
+    /// Read in place of `query`, for the rows that a grid shows.
+    #[serde(default)]
+    pub table_view: Option<TableView>,
+}
+
+/// A table under the filters, the search and the order of its grid.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TableView {
+    pub table: String,
+    pub options: TableQueryOptions,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

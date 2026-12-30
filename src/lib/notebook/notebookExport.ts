@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { Value } from '@/lib/tauri';
+import { exactJsonText } from '../query/exactInt';
 import type { CellResult, QoreNotebook } from './notebookTypes';
 
 export function exportToMarkdown(notebook: QoreNotebook, includeResults = false): string {
@@ -92,7 +94,7 @@ function resultToMarkdownTable(result: CellResult, maxRows = 20): string | null 
   const header = '| ' + cols.map(c => c.name).join(' | ') + ' |';
   const separator = '| ' + cols.map(() => '---').join(' | ') + ' |';
   const body = rows
-    .map(row => '| ' + cols.map((_, i) => String(row.values[i] ?? '')).join(' | ') + ' |')
+    .map(row => '| ' + cols.map((_, i) => markdownCell(row.values[i])).join(' | ') + ' |')
     .join('\n');
 
   let table = [header, separator, body].join('\n');
@@ -100,6 +102,15 @@ function resultToMarkdownTable(result: CellResult, maxRows = 20): string | null 
     table += `\n\n*Showing ${maxRows} of ${result.rows.length} rows*`;
   }
   return table;
+}
+
+function cellText(value: Value): string {
+  if (value === null) return '';
+  return typeof value === 'object' ? exactJsonText(value) : String(value);
+}
+
+function markdownCell(value: Value): string {
+  return cellText(value).replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>');
 }
 
 function resultToHtmlTable(result: CellResult, maxRows = 50): string {
@@ -115,7 +126,7 @@ function resultToHtmlTable(result: CellResult, maxRows = 50): string {
     .map(
       row =>
         '<tr>' +
-        cols.map((_, i) => `<td>${escapeHtml(String(row.values[i] ?? ''))}</td>`).join('') +
+        cols.map((_, i) => `<td>${escapeHtml(cellText(row.values[i]))}</td>`).join('') +
         '</tr>'
     )
     .join('\n');

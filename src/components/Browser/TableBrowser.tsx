@@ -34,7 +34,9 @@ import { useTourManager } from '@/hooks/useTourManager';
 import { buildCreateIndexSQL, buildQualifiedTableName } from '@/lib/ddl';
 import { onTableChange } from '@/lib/events/tableEvents';
 import { UI_EVENT_REFRESH_TABLE } from '@/lib/events/uiEvents';
+import { exactJsonText } from '@/lib/query/exactInt';
 import { type SearchMode, searchCost } from '@/lib/query/indexCost';
+import { readWholeTable } from '@/lib/query/readWholeTable';
 import { defaultSearchColumns } from '@/lib/query/searchScope';
 import {
   acknowledgeSandboxChanges,
@@ -73,6 +75,7 @@ import {
   type SandboxChangeDto,
   type SearchFilter,
   type SortDirection,
+  type TableQueryOptions,
   type TableSchema,
   type TotalRowsSource,
   type Value,
@@ -278,9 +281,9 @@ export function TableBrowser({
   const isDocument = isDocumentDatabase(driver);
 
   const streamingExportQuery = useMemo(() => {
-    if (!namespace || !tableName || relationFilter) return undefined;
+    if (!namespace || !tableName) return undefined;
     return buildStreamingExportQuery(driver, namespace, tableName);
-  }, [driver, namespace, tableName, relationFilter]);
+  }, [driver, namespace, tableName]);
 
   const [docEditorOpen, setDocEditorOpen] = useState(false);
   const [docEditorMode, setDocEditorMode] = useState<'insert' | 'edit'>('insert');
@@ -414,6 +417,44 @@ export function TableBrowser({
     // fetching that page twice and showing the second one in another order.
     enabled: schemaSettled,
   });
+
+  const isNarrowed = Boolean(infiniteScrollFilters || debouncedSearchTerm);
+  const viewOptions = useMemo<TableQueryOptions>(
+    () => ({
+      sort_column: sortColumn,
+      sort_direction: sortDirection,
+      search: debouncedSearchTerm || undefined,
+      search_columns: searchColumns,
+      search_mode: searchMode,
+      keyset_columns: keysetColumns,
+      filters: infiniteScrollFilters,
+    }),
+    [
+      sortColumn,
+      sortDirection,
+      debouncedSearchTerm,
+      searchColumns,
+      searchMode,
+      keysetColumns,
+      infiniteScrollFilters,
+    ]
+  );
+  // Without any of them, the query reads the same rows in one go.
+  const exportView = useMemo(
+    () => (isNarrowed || sortColumn ? { table: tableName, options: viewOptions } : undefined),
+    [isNarrowed, sortColumn, tableName, viewOptions]
+  );
+  const maxOffsetWindow = driverCapabilities?.pagination?.max_offset_window ?? undefined;
+  const readAllRows = useCallback(async () => {
+    const rows = await readWholeTable(
+      sessionId,
+      namespace,
+      tableName,
+      viewOptions,
+      maxOffsetWindow
+    );
+    return { ...rows, isPartial: rows.isPartial || isNarrowed };
+  }, [sessionId, namespace, tableName, viewOptions, maxOffsetWindow, isNarrowed]);
 
   useEffect(() => {
     let cancelled = false;
@@ -767,7 +808,7 @@ export function TableBrowser({
         return;
       }
       setDocEditorMode('edit');
-      setDocEditorData(JSON.stringify(doc, null, 2));
+      setDocEditorData(exactJsonText(doc, 2));
       setDocOriginalId(idValue);
       setDocEditorOpen(true);
     },
@@ -965,6 +1006,8 @@ export function TableBrowser({
             onSandboxUpdate={handleSandboxUpdate}
             onSandboxDelete={handleSandboxDelete}
             exportQuery={streamingExportQuery}
+            exportView={exportView}
+            onReadAll={readAllRows}
             exportNamespace={namespace}
             infiniteScrollTotalRows={totalRows}
             infiniteScrollTotalRowsSource={totalRowsSource}

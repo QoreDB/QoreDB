@@ -37,6 +37,13 @@ describe('parseInputValue', () => {
     expect(parseInputValue('1e5', 'float8')).toBe(100000);
   });
 
+  // JSON has no infinity: as numbers, these would be written as NULL.
+  it('sends what is no finite number as text', () => {
+    for (const text of ['Infinity', '-Infinity', '1e400']) {
+      expect(parseInputValue(text, 'double precision')).toBe(text);
+    }
+  });
+
   it('leaves the other types alone', () => {
     expect(parseInputValue('NULL', 'text')).toBeNull();
     expect(parseInputValue('true', 'boolean')).toBe(true);

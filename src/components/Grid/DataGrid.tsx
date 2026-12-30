@@ -41,7 +41,7 @@ import { useStreamingExport } from '@/hooks/useStreamingExport';
 import { BULK_EDIT_CORE_LIMIT } from '@/lib/bulkEdit';
 import { type Driver, getDriverMetadata } from '@/lib/connection/drivers';
 import { type ExportDataDetail, UI_EVENT_EXPORT_DATA } from '@/lib/events/uiEvents';
-import type { ExportConfig } from '@/lib/export';
+import type { ExportConfig, TableView } from '@/lib/export';
 import { indexedLeadingColumns } from '@/lib/query/indexCost';
 import type { RowAnchorReason, TableCellUpdateHandler } from '@/lib/query/tableRowUpdate';
 import { applyOverlay, emptyOverlayResult, type OverlayResult } from '@/lib/sandbox/sandboxOverlay';
@@ -55,6 +55,7 @@ import type {
   OrderingGuarantee,
   QueryResult,
   RelationFilter,
+  SnapshotRows,
   SortDirection,
   TableSchema,
   TotalRowsSource,
@@ -82,7 +83,9 @@ import { useInlineEdit } from './hooks/useInlineEdit';
 import { NaturalLanguageFilterBar } from './NaturalLanguageFilterBar';
 import type { SearchScopeState } from './SearchScopeControl';
 import {
+  compareCells,
   convertToRowDataIncremental,
+  distinctColumns,
   formatValue,
   type RowData,
   type RowDataCache,
@@ -194,6 +197,11 @@ interface DataGridProps {
   onServerSearchChange?: (term: string) => void;
   onServerColumnFiltersChange?: (filters: ColumnFilter[]) => void;
   exportQuery?: string;
+  exportView?: TableView;
+  /** Reads the rows that the grid has not loaded yet, for a snapshot. */
+  onReadAll?: () => Promise<SnapshotRows>;
+  /** The result holds only a part of the rows. */
+  isPartial?: boolean;
   onExplainResultWithAi?: (query: string, summary: string) => void;
   footerMode?: 'auto' | 'pagination' | 'infinite' | 'none';
   /** SQL dialect for embedded previews (Bulk Edit, etc.). Defaults to Postgres. */
@@ -203,7 +211,7 @@ interface DataGridProps {
 }
 
 export function DataGrid({
-  result,
+  result: givenResult,
   sessionId,
   namespace,
   tableName,
@@ -249,6 +257,9 @@ export function DataGrid({
   onServerSearchChange,
   onServerColumnFiltersChange,
   exportQuery,
+  exportView,
+  onReadAll,
+  isPartial = false,
   onExplainResultWithAi,
   footerMode = 'auto',
   driver,
@@ -403,6 +414,15 @@ export function DataGrid({
     }
   }, [initialFilter, globalFilter, setGlobalFilter]);
 
+  const givenColumns = givenResult?.columns;
+  const resultColumns = useMemo(() => distinctColumns(givenColumns ?? []), [givenColumns]);
+  const result = useMemo(
+    () =>
+      givenResult && givenResult.columns !== resultColumns
+        ? { ...givenResult, columns: resultColumns }
+        : givenResult,
+    [givenResult, resultColumns]
+  );
   const searchInputRef = useRef<HTMLInputElement>(null);
   const parentRef = useRef<HTMLDivElement>(null);
   const confirmationLabel = (connectionDatabase || connectionName || 'PROD').trim() || 'PROD';
@@ -717,15 +737,8 @@ export function DataGrid({
             />
           );
         },
-        sortingFn: (rowA, rowB, columnId) => {
-          const a = rowA.getValue(columnId) as Value;
-          const b = rowB.getValue(columnId) as Value;
-          if (a === null && b === null) return 0;
-          if (a === null) return 1;
-          if (b === null) return -1;
-          if (typeof a === 'number' && typeof b === 'number') return a - b;
-          return String(a).localeCompare(String(b));
-        },
+        sortingFn: (rowA, rowB, columnId) =>
+          compareCells(rowA.getValue(columnId), rowB.getValue(columnId), col.data_type),
         filterFn: columnFilterFn,
       });
     });
@@ -853,6 +866,9 @@ export function DataGrid({
     getSelectedRows,
     result,
     tableName,
+    namespace,
+    tableSchema,
+    driver,
   });
 
   const { exportToFile } = useDataGridExport({
@@ -872,12 +888,12 @@ export function DataGrid({
 
   const handleStreamingExportConfirm = useCallback(
     async (config: ExportConfig) => {
-      const exportId = await startStreamingExport(config);
+      const exportId = await startStreamingExport({ ...config, table_view: exportView });
       if (exportId) {
         setStreamingDialogOpen(false);
       }
     },
-    [startStreamingExport]
+    [startStreamingExport, exportView]
   );
 
   const handleShareExportConfirm = useCallback(
@@ -893,13 +909,14 @@ export function DataGrid({
         table_name: config.table_name,
         batch_size: config.batch_size,
         limit: config.limit,
+        table_view: exportView,
       });
 
       if (shareUrl) {
         setShareDialogOpen(false);
       }
     },
-    [exportQuery, namespace, startShareExport]
+    [exportQuery, exportView, namespace, startShareExport]
   );
 
   const { isFeatureEnabled } = useLicense();
@@ -1226,6 +1243,8 @@ export function DataGrid({
             open={snapshotDialogOpen}
             onOpenChange={setSnapshotDialogOpen}
             result={result}
+            isPartial={isPartial}
+            onReadAll={onReadAll}
             source={exportQuery || tableName || 'query'}
             sourceType={tableName ? 'table' : 'query'}
             connectionName={connectionName}

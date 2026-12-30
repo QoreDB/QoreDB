@@ -5,6 +5,7 @@ import { Binary, Check, SearchX } from 'lucide-react';
 import { lazy, Suspense, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { estimateByteSizeFromBase64, formatFileSize, isBinaryType } from '@/lib/binaryUtils';
+import { exactJsonText } from '@/lib/query/exactInt';
 import { cn } from '@/lib/utils';
 import type { QueryResult } from '../../lib/tauri';
 
@@ -25,7 +26,7 @@ function formatValue(value: unknown, dataType?: string): string {
     return `<binary ${formatFileSize(size)}>`;
   }
   if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (typeof value === 'object') return JSON.stringify(value);
+  if (typeof value === 'object') return exactJsonText(value);
   return String(value);
 }
 

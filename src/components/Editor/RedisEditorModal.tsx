@@ -303,6 +303,7 @@ export function RedisEditorModal({
     try {
       const res = await executeQuery(sessionId, command, {
         acknowledgedDangerous,
+        namespace: connectionDatabase ? { database: connectionDatabase } : undefined,
       });
       if (res.success) {
         toast.success(t('redis.mutationSuccess'));

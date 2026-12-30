@@ -43,6 +43,27 @@ export function exactIntReplacer(_key: string, value: unknown): unknown {
   return isExactInt(value) ? exactIntText(value) : value;
 }
 
+const ENVELOPE = /\{\s*"\$qoreInt":\s*"(-?\d+)"\s*\}/g;
+const JSON_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g;
+
+/** A document as JSON text, its large integers written out in full. */
+export function exactJsonText(value: unknown, indent?: number): string {
+  // Inside a string, the quotes of the pattern would be escaped.
+  return JSON.stringify(value, null, indent).replace(ENVELOPE, '$1');
+}
+
+/** `JSON.parse`, with the integers a number would round in their envelope. */
+export function parseExactJson(text: string): unknown {
+  if (!/\d{16}/.test(text)) return JSON.parse(text);
+  return JSON.parse(
+    text.replace(JSON_TOKEN, token =>
+      /^-?[1-9]\d*$/.test(token) && !Number.isSafeInteger(Number(token))
+        ? `{"${EXACT_INT_KEY}":"${token}"}`
+        : token
+    )
+  );
+}
+
 /**
  * The envelope when `text` needs one, a plain number otherwise.
  *

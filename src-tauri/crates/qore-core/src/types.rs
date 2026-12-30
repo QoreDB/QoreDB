@@ -597,8 +597,33 @@ pub const MAX_SAFE_JSON_INT: i64 = 9_007_199_254_740_991;
 /// something no engine produces by accident.
 pub const EXACT_INT_KEY: &str = "$qoreInt";
 
+/// The names of `columns`, for a row written as an object: the second `id` of a
+/// join is `id (2)`. Same names as in the grid (`dataGridUtils.ts`).
+pub fn distinct_names(columns: &[ColumnInfo]) -> Vec<String> {
+    let mut taken: std::collections::HashSet<String> = columns
+        .iter()
+        .map(|column| column.name.to_string())
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    columns
+        .iter()
+        .map(|column| {
+            let name = column.name.to_string();
+            if seen.insert(name.clone()) {
+                return name;
+            }
+            let distinct = (2..)
+                .map(|rank| format!("{name} ({rank})"))
+                .find(|candidate| !taken.contains(candidate))
+                .unwrap_or_default();
+            taken.insert(distinct.clone());
+            distinct
+        })
+        .collect()
+}
+
 /// Universal value representation
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum Value {
     Null,
@@ -607,7 +632,7 @@ pub enum Value {
     Float(f64),
     Text(String),
     Bytes(#[serde(with = "base64_bytes")] Vec<u8>),
-    Json(serde_json::Value),
+    Json(#[serde(with = "exact_json")] serde_json::Value),
     Array(Vec<Value>),
 }
 
@@ -887,6 +912,79 @@ mod exact_int {
             }
             text.parse::<i64>().map_err(DeError::custom)
         }
+    }
+}
+
+/// Wire form of a document: the integers it holds travel as `exact_int` ones do.
+mod exact_json {
+    use super::{EXACT_INT_KEY, MAX_SAFE_JSON_INT};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde_json::{Map, Number, Value};
+
+    fn is_beyond_safe(number: &Number) -> bool {
+        match number.as_i64() {
+            Some(value) => !(-MAX_SAFE_JSON_INT..=MAX_SAFE_JSON_INT).contains(&value),
+            None => number.is_u64(),
+        }
+    }
+
+    fn holds_one(value: &Value) -> bool {
+        match value {
+            Value::Number(number) => is_beyond_safe(number),
+            Value::Array(items) => items.iter().any(holds_one),
+            Value::Object(map) => map.values().any(holds_one),
+            _ => false,
+        }
+    }
+
+    fn wrapped(value: &Value) -> Value {
+        match value {
+            Value::Number(number) if is_beyond_safe(number) => Value::Object(Map::from_iter([(
+                EXACT_INT_KEY.to_string(),
+                Value::String(number.to_string()),
+            )])),
+            Value::Array(items) => Value::Array(items.iter().map(wrapped).collect()),
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(key, value)| (key.clone(), wrapped(value)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    fn unwrap(value: &mut Value) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(unwrap),
+            Value::Object(map) => {
+                let number = match (map.len(), map.get(EXACT_INT_KEY)) {
+                    (1, Some(Value::String(text))) => text
+                        .parse::<i64>()
+                        .map(Number::from)
+                        .or_else(|_| text.parse::<u64>().map(Number::from))
+                        .ok(),
+                    _ => None,
+                };
+                match number {
+                    Some(number) => *value = Value::Number(number),
+                    None => map.values_mut().for_each(unwrap),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn serialize<S: Serializer>(value: &Value, serializer: S) -> Result<S::Ok, S::Error> {
+        match holds_one(value) {
+            true => wrapped(value).serialize(serializer),
+            false => value.serialize(serializer),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
+        let mut value = Value::deserialize(deserializer)?;
+        unwrap(&mut value);
+        Ok(value)
     }
 }
 
@@ -2204,6 +2302,23 @@ mod pagination_tests {
 
         let back: Value = serde_json::from_str(&json).unwrap();
         assert!(matches!(back, Value::Int(v) if v == value));
+    }
+
+    #[test]
+    fn a_document_keeps_its_large_integers() {
+        let document = serde_json::json!({
+            "account": 9_007_199_254_740_993i64, "ids": [u64::MAX, 7], "price": 1.5
+        });
+        let json = serde_json::to_string(&Value::Json(document.clone())).unwrap();
+        assert_eq!(
+            json,
+            concat!(
+                r#"{"account":{"$qoreInt":"9007199254740993"},"#,
+                r#""ids":[{"$qoreInt":"18446744073709551615"},7],"price":1.5}"#
+            )
+        );
+        let back: Value = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back, Value::Json(back) if back == document));
     }
 
     #[test]

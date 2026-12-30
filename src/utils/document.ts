@@ -3,6 +3,7 @@
 import type { VirtualItem } from '@tanstack/react-virtual';
 import type { UseTranslationOptions } from 'react-i18next';
 import type { TableView } from '@/lib/export';
+import { exactJsonText } from '@/lib/query/exactInt';
 import type {
   CancelSupport,
   Environment,
@@ -94,7 +95,7 @@ function formatIdLabel(id: unknown): string {
     const oid = (id as Record<string, unknown>).$oid;
     if (typeof oid === 'string') return oid;
   }
-  return JSON.stringify(id);
+  return exactJsonText(id);
 }
 
 function normalizeDocument(

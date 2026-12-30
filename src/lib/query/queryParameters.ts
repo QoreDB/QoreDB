@@ -116,7 +116,10 @@ export function skipLiteral(sql: string, i: number, backslashEscapes: boolean): 
     return len;
   }
 
-  if (ch === '-' && sql[i + 1] === '-') {
+  const next = sql[i + 1];
+  // MySQL, ClickHouse and BigQuery read `#`, and Snowflake `//`.
+  const isOtherComment = backslashEscapes && (ch === '#' || (ch === '/' && next === '/'));
+  if ((ch === '-' && next === '-') || isOtherComment) {
     const end = sql.indexOf('\n', i);
     return end === -1 ? len : end;
   }

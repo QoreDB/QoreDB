@@ -175,14 +175,16 @@ pub fn save_semantic_context(
 
     let primary = primary_context_path(workspace_dir);
     // It was shown as empty, and must not become so.
-    if primary.exists()
-        && let Err(error) = fs::read_to_string(&primary)
+    for path in candidate_context_paths(workspace_dir) {
+        if !path.is_file() {
+            continue;
+        }
+        fs::read_to_string(&path)
             .map_err(|error| error.to_string())
             .and_then(|raw| {
                 serde_json::from_str::<SemanticContextFile>(&raw).map_err(|error| error.to_string())
             })
-    {
-        return Err(format!("{} cannot be read: {error}", primary.display()));
+            .map_err(|error| format!("{} cannot be read: {error}", path.display()))?;
     }
     crate::atomic_write::write_atomic(&primary, serialized.as_bytes())
         .map_err(|e| format!("Failed to write {}: {e}", primary.display()))?;
@@ -520,6 +522,12 @@ mod tests {
         let loaded = load_semantic_context(&qoredb_dir);
         assert_eq!(loaded.domain_notes.as_deref(), Some("Shared via Git"));
         assert_eq!(loaded.business_rules, vec!["Net = Gross - Tax"]);
+
+        let conflict = "<<<<<<< HEAD\n{}";
+        fs::write(&dotfile, conflict).unwrap();
+        let context = load_semantic_context(&qoredb_dir);
+        assert!(save_semantic_context(&qoredb_dir, &context).is_err());
+        assert_eq!(fs::read_to_string(&dotfile).unwrap(), conflict);
     }
 
     #[test]

@@ -329,6 +329,12 @@ export const CHANGELOG: ChangelogEntry[] = [
         type: 'fix',
       },
       {
+        title: 'Your text stays in the editor',
+        description:
+          'Running a MongoDB, Elasticsearch or Lua query no longer puts the first text of the editor back in place of what you typed.',
+        type: 'fix',
+      },
+      {
         title: 'Missing translations',
         description:
           'A few buttons and messages showed an internal name such as common.refresh, and seven languages kept some texts in English. All languages are now complete.',

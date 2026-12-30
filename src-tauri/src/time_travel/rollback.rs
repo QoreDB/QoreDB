@@ -385,7 +385,9 @@ impl Writer<'_> {
             return None;
         }
         let data_type = self.column(name).map(|column| column.data_type.as_str());
-        let is_document = matches!(data_type, Some("json" | "jsonb"));
+        // Elsewhere a document is read, and kept, as the text it is stored as.
+        let is_document = matches!(data_type, Some("json" | "jsonb"))
+            && matches!(self.dialect, Some(SqlDialect::Postgres | SqlDialect::MySql));
         Some(match value {
             Value::Null => "NULL".to_string(),
             // The text of a document has its own quotes.
@@ -758,6 +760,23 @@ mod tests {
             .next()
             .unwrap();
         assert!(!comment.contains(['\n', '\r']));
+    }
+
+    #[test]
+    fn a_document_stored_as_text_is_restored_as_that_text() {
+        let table = TableSchema {
+            columns: vec![TableColumn {
+                name: "doc".into(),
+                data_type: "json".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let row = HashMap::from([("doc".to_string(), serde_json::json!(r#"{"a":1}"#))]);
+        let key = HashMap::from([("id".to_string(), serde_json::json!(1))]);
+        let entry = make_entry(ChangeOperation::Delete, key, Some(row), None);
+        let sql = generate_rollback_statements(&[entry], "sqlite", Some(&table)).sql;
+        assert!(sql.contains(r#"'{"a":1}'"#), "{sql}");
     }
 
     #[test]

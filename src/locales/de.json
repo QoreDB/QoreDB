@@ -289,7 +289,7 @@
     "updateSuccess": "Verbindung aktualisiert",
     "failedRetrieveCredentials": "Zugangsdaten konnten nicht abgerufen werden",
     "failedRetrieveCredentialsEdit": "Zugangsdaten zum Bearbeiten konnten nicht abgerufen werden",
-    "destinationChanged": "Der Server dieser Verbindung hat sich geändert, seit das Passwort gespeichert wurde. Prüfen Sie ihn und geben Sie das Passwort erneut ein.",
+    "destinationChanged": "Der Server dieser Verbindung hat sich geändert, seit das Passwort gespeichert wurde. Prüfen Sie ihn und geben Sie die Passwörter erneut ein, auch die von SSH und Proxy.",
     "menu": {
       "testConnection": "Verbindung testen",
       "edit": "Bearbeiten",

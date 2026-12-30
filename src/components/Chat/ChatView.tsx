@@ -161,11 +161,15 @@ export function ChatView({ sessionId, connectionId, connectionName, environment 
     [toStoredMessages, getConfig, connectionName, refreshList]
   );
 
-  const handleNew = useCallback(() => {
-    chat.reset();
-    setActiveId(null);
-    setTitle('');
-  }, [chat]);
+  const startNew = useCallback(
+    (isKept: boolean) => {
+      chat.reset({ isKept });
+      setActiveId(null);
+      setTitle('');
+    },
+    [chat]
+  );
+  const handleNew = useCallback(() => startNew(true), [startNew]);
 
   const handleSelect = useCallback(
     async (id: string) => {
@@ -198,14 +202,15 @@ export function ChatView({ sessionId, connectionId, connectionName, environment 
   const handleDelete = useCallback(
     async (id: string) => {
       try {
+        // First, or a run that ends meanwhile would save it again.
+        if (activeIdRef.current === id) startNew(false);
         await chatDeleteConversation(id);
-        if (activeIdRef.current === id) handleNew();
         await refreshList();
       } catch (err) {
         console.error('Failed to delete conversation', err);
       }
     },
-    [refreshList, handleNew]
+    [refreshList, startNew]
   );
 
   const disabled = !sessionId || !isReady;

@@ -314,7 +314,7 @@
     "updateSuccess": "Connection updated",
     "failedRetrieveCredentials": "Failed to retrieve credentials",
     "failedRetrieveCredentialsEdit": "Failed to retrieve credentials for editing",
-    "destinationChanged": "The server of this connection changed since its password was saved. Check it, then enter the password again.",
+    "destinationChanged": "The server of this connection changed since its password was saved. Check it, then enter its passwords again, including those of SSH and the proxy.",
     "menu": {
       "testConnection": "Test Connection",
       "edit": "Edit",

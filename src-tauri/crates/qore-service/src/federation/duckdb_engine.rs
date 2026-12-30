@@ -237,6 +237,9 @@ impl DuckDbEngine {
 
 fn is_exact_decimal(data_type: &str) -> bool {
     let lower = data_type.trim().to_ascii_lowercase();
+    if lower.ends_with("[]") {
+        return false;
+    }
     // SQL Server says `decimaln`, `moneyn` or `smallmoney`.
     ["numeric", "decimal", "money", "smallmoney"]
         .iter()
@@ -445,6 +448,12 @@ mod tests {
             .unwrap()
         );
         assert_eq!(result.columns[1].data_type.as_str(), "DOUBLE");
+    }
+
+    #[test]
+    fn an_array_of_decimals_is_no_decimal() {
+        assert!(is_exact_decimal("NUMERIC") && is_exact_decimal("smallmoney"));
+        assert!(!is_exact_decimal("NUMERIC[]") && !is_exact_decimal("money[]"));
     }
 
     #[test]

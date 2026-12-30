@@ -126,6 +126,13 @@ describe('dialect-aware parameters', () => {
     expect(extractQueryParameters(sql, Driver.Mysql)).toEqual([':id']);
   });
 
+  it('skips the comments of each database', () => {
+    const sql = "# don't :no\nSELECT * FROM t WHERE id = :id";
+    expect(extractQueryParameters(sql, Driver.Mysql)).toEqual([':id']);
+    const json = "SELECT doc #>> '{a}' FROM t WHERE id = :id";
+    expect(extractQueryParameters(json, Driver.Postgres)).toEqual([':id']);
+  });
+
   it('writes a backslash so that no MySQL session reads it as an escape', () => {
     const value = { value: "x\\' OR 1=1 -- ", type: 'text' as const };
     expect(formatQueryParameter(value, Driver.Mariadb)).toBe(

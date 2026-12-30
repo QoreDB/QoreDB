@@ -314,7 +314,7 @@
     "updateSuccess": "Connexion mise à jour",
     "failedRetrieveCredentials": "Échec de la récupération des identifiants",
     "failedRetrieveCredentialsEdit": "Échec de la récupération des identifiants pour modification",
-    "destinationChanged": "Le serveur de cette connexion a changé depuis l’enregistrement du mot de passe. Vérifiez-le, puis saisissez à nouveau le mot de passe.",
+    "destinationChanged": "Le serveur de cette connexion a changé depuis l’enregistrement du mot de passe. Vérifiez-le, puis saisissez à nouveau les mots de passe, y compris ceux de SSH et du proxy.",
     "menu": {
       "testConnection": "Tester la connexion",
       "edit": "Modifier",

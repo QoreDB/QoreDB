@@ -427,11 +427,7 @@ impl Destinations {
         let (true, Some(host)) = (matches!(url.scheme(), "http" | "https"), url.host_str()) else {
             return false;
         };
-        if !self
-            .allowed_hosts
-            .iter()
-            .any(|allowed| allowed.eq_ignore_ascii_case(host))
-        {
+        if !self.is_approved(host) {
             tracing::warn!(
                 target: "plugins",
                 plugin = %self.plugin_id,
@@ -442,6 +438,12 @@ impl Destinations {
         }
         let port = url.port_or_known_default().unwrap_or(0);
         self.allow_private || self.resolve(host.trim_matches(['[', ']']), port).is_ok()
+    }
+
+    fn is_approved(&self, host: &str) -> bool {
+        self.allowed_hosts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(host))
     }
 
     /// A name-based allowlist alone lets whoever controls the DNS of an allowed
@@ -486,7 +488,12 @@ impl reqwest::dns::Resolve for Destinations {
         let destinations = self.clone();
         Box::pin(async move {
             let addresses = tokio::task::spawn_blocking(move || {
-                Destinations::resolve(&destinations, name.as_str(), 0)
+                // Any other name is that of the proxy of the user.
+                match destinations.is_approved(name.as_str()) {
+                    true => Destinations::resolve(&destinations, name.as_str(), 0),
+                    false => std::net::ToSocketAddrs::to_socket_addrs(&(name.as_str(), 0))
+                        .map(Iterator::collect),
+                }
             })
             .await??;
             Ok(Box::new(addresses.into_iter()) as reqwest::dns::Addrs)

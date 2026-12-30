@@ -81,23 +81,29 @@ export function useAgentChat({
   }, []);
 
   /** Nobody would see the rest of the run, nor answer its requests. */
-  const abandon = useCallback(() => {
-    const isRunning = unlistenRef.current !== null;
-    if (requestIdRef.current && isRunning) {
-      agentCancel(requestIdRef.current).catch(() => {});
-      onInterruptedRef.current?.();
-    }
-    detach();
-  }, [detach]);
+  const abandon = useCallback(
+    (isKept: boolean) => {
+      const isRunning = unlistenRef.current !== null;
+      if (requestIdRef.current && isRunning) {
+        agentCancel(requestIdRef.current).catch(() => {});
+        if (isKept) onInterruptedRef.current?.();
+      }
+      detach();
+    },
+    [detach]
+  );
 
-  useEffect(() => abandon, [abandon]);
+  useEffect(() => () => abandon(true), [abandon]);
 
-  const reset = useCallback(() => {
-    abandon();
-    requestIdRef.current = null;
-    setItems([]);
-    setLoading(false);
-  }, [abandon]);
+  const reset = useCallback(
+    ({ isKept = true } = {}) => {
+      abandon(isKept);
+      requestIdRef.current = null;
+      setItems([]);
+      setLoading(false);
+    },
+    [abandon]
+  );
 
   /** Replaces the thread with persisted messages (conversation resume). */
   const loadMessages = useCallback(

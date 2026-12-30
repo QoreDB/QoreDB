@@ -87,6 +87,13 @@ describe('documents', () => {
     expect(parseExactJson(exactJsonText(parsed, 2))).toEqual(parsed);
   });
 
+  it('keep as a number what the engine has no integer for', () => {
+    expect(parseExactJson('{"a":100000000000000000000}')).toEqual({ a: 1e20 });
+    expect(parseExactJson('[18446744073709551615]')).toEqual([
+      { [EXACT_INT_KEY]: '18446744073709551615' },
+    ]);
+  });
+
   it('refuse what is no JSON', () => {
     expect(() => parseExactJson('{"id": 9007199254740993')).toThrow();
   });

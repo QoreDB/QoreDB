@@ -459,7 +459,11 @@ async fn insert_csv(
     } else {
         vec![]
     };
-    let mut width = config.has_header.then_some(headers.len());
+    // A separator at the end of the lines names no column.
+    let named = headers.iter().rposition(|name| !name.trim().is_empty());
+    let mut width = config
+        .has_header
+        .then_some(named.map_or(headers.len(), |last| last + 1));
     let target = |index: usize| -> Option<&(String, String)> {
         let name = match &config.column_mapping {
             Some(mapping) => mapping.get(&index)?,
@@ -481,7 +485,8 @@ async fn insert_csv(
             let record = result.map_err(|e| format!("parse error: {e}"))?;
             // A separator left unquoted moves every field that follows it.
             let expected = *width.get_or_insert(record.len());
-            if record.len() != expected {
+            let is_blank = |field: &str| field.trim().is_empty();
+            if record.len() < expected || !record.iter().skip(expected).all(is_blank) {
                 return Err(format!("{} fields instead of {expected}", record.len()));
             }
             let mut row = RowData::new();
@@ -960,6 +965,19 @@ mod tests {
         assert_eq!(rows, ["1:Ada", "3:Bob"]);
         assert_eq!((outcome.imported_rows, outcome.failed_rows), (2, 1));
         assert_eq!(outcome.errors, ["Row 2: 4 fields instead of 3"]);
+    }
+
+    #[cfg(feature = "driver-sqlite")]
+    #[tokio::test]
+    async fn a_separator_at_the_end_of_a_line_is_no_field() {
+        for content in [
+            "id,name,city,\n1,Ada,Paris\n",
+            "id,name,city\n1,Ada,Paris,,\n",
+            "id,name,city,\n1,Ada,Paris,\n",
+        ] {
+            let (outcome, rows) = import(content, "skip").await;
+            assert_eq!(rows, ["1:Ada"], "{content}: {:?}", outcome.errors);
+        }
     }
 
     #[cfg(feature = "driver-sqlite")]

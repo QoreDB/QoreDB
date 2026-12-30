@@ -289,7 +289,7 @@
     "updateSuccess": "连接已更新",
     "failedRetrieveCredentials": "获取凭据失败",
     "failedRetrieveCredentialsEdit": "获取编辑凭据失败",
-    "destinationChanged": "自保存密码以来，此连接的服务器已更改。请核对后重新输入密码。",
+    "destinationChanged": "自保存密码以来，此连接的服务器已更改。请核对后重新输入密码，包括 SSH 和代理的密码。",
     "menu": {
       "testConnection": "测试连接",
       "edit": "编辑",

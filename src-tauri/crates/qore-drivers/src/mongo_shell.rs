@@ -80,6 +80,8 @@ fn check_keys(command: &Json) -> EngineResult<()> {
             "sparse",
             "expireAfterSeconds",
             "partialFilterExpression",
+            // Read by servers before 4.2 only, and still in many scripts.
+            "background",
         ],
         _ => &["returnDocument"],
     };

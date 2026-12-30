@@ -11,44 +11,75 @@ export function getDefaultQuery(dialect: QueryDialect): string {
   return '';
 }
 
+const SHELL_SPACE = /^(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)+/;
+const SHELL_NAME = /^[\p{L}\p{N}_$]+/u;
+const SHELL_TEXT = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/;
+
 /**
- * What a document query reads. The database is the one it names, which may not
- * be that of the connection.
+ * What a document query reads: rows are edited and deleted there. The database
+ * is the one it names, which may not be that of the connection. The collection
+ * is empty when the query cannot be read.
  */
 export function getDocumentTarget(
   query: string,
   defaultDatabase?: string
 ): { database?: string; collection: string } {
-  let database = defaultDatabase;
   if (query.trim().startsWith('{')) {
+    let named: { database?: unknown; collection?: unknown } = {};
     try {
-      const named = JSON.parse(query)?.database;
-      if (typeof named === 'string' && named) database = named;
+      named = JSON.parse(query);
     } catch {
       // Not a query that ran.
     }
+    const text = (value: unknown) => (typeof value === 'string' ? value : '');
+    return {
+      database: text(named.database) || defaultDatabase || undefined,
+      collection: text(named.collection),
+    };
   }
-  return { database: database || undefined, collection: getCollectionFromQuery(query) };
+  return getShellTarget(query, defaultDatabase || undefined);
 }
 
-export function getCollectionFromQuery(query: string): string {
-  const trimmed = query.trim();
-  if (trimmed.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (parsed && typeof parsed === 'object' && parsed.collection) {
-        return String(parsed.collection);
-      }
-    } catch {
-      return '';
+/** Follows `mongo_shell.rs`: `db.fs.files.find()` reads the collection `fs.files`. */
+function getShellTarget(query: string, defaultDatabase?: string) {
+  const unknown = { database: defaultDatabase, collection: '' };
+  let database = defaultDatabase;
+  let rest = query.replace(SHELL_SPACE, '');
+  const take = (pattern: RegExp): RegExpExecArray | null => {
+    const found = pattern.exec(rest);
+    if (found) rest = rest.slice(found[0].length).replace(SHELL_SPACE, '');
+    return found;
+  };
+  const takeText = (): string | null => {
+    const found = take(SHELL_TEXT);
+    const text = found?.[1] ?? found?.[2];
+    // Rather no collection than the wrong one.
+    return text === undefined || text.includes('\\') ? null : text;
+  };
+
+  if (take(SHELL_NAME)?.[0] !== 'db') return unknown;
+  const path: string[] = [];
+  for (;;) {
+    if (take(/^\[/)) {
+      const name = takeText();
+      if (name === null || !take(/^\]/)) return unknown;
+      path.push(name);
+      continue;
     }
+    const name = take(/^\./) && take(SHELL_NAME)?.[0];
+    if (!name) return unknown;
+    if (!take(/^\(/)) {
+      path.push(name);
+      continue;
+    }
+    if (path.length > 0 || (name !== 'getCollection' && name !== 'getSiblingDB')) {
+      return { database, collection: path.join('.') };
+    }
+    const argument = takeText();
+    if (argument === null || !take(/^\)/)) return unknown;
+    if (name === 'getCollection') path.push(argument);
+    else database = argument;
   }
-
-  const directMatch = trimmed.match(/^db\.([a-zA-Z0-9_-]+)\./);
-  if (directMatch) return directMatch[1];
-
-  const getCollectionMatch = trimmed.match(/db\.getCollection\(['"]([^'"]+)['"]\)/);
-  return getCollectionMatch ? getCollectionMatch[1] : '';
 }
 
 /**

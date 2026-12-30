@@ -148,7 +148,7 @@ pub async fn handle_endpoint(
     extract_placeholders(&endpoint.query_source)
         .and_then(|names| {
             let driver = dialect.safety_driver_id();
-            check_placeholder_positions(driver, &endpoint.query_source, &names)
+            check_placeholder_positions(driver, &endpoint.query_source, &names, &endpoint.params)
         })
         .map_err(ApiError::BadRequest)?;
     let final_sql = substitute_params(&endpoint, &params, dialect)?;
@@ -254,7 +254,12 @@ pub(crate) fn validate_endpoint_definition(
     let dialect = ParamDialect::from_driver_id(driver_id)
         .ok_or_else(|| format!("driver {driver_id} is not supported by Instant Data API"))?;
     let placeholders = extract_placeholders(query_source)?;
-    check_placeholder_positions(dialect.safety_driver_id(), query_source, &placeholders)?;
+    check_placeholder_positions(
+        dialect.safety_driver_id(),
+        query_source,
+        &placeholders,
+        params,
+    )?;
     let mut declared = HashSet::with_capacity(params.len());
     let mut values = HashMap::with_capacity(params.len());
 
@@ -320,22 +325,33 @@ pub(crate) fn validate_endpoint_definition(
 }
 
 /// A placeholder stands for a whole value. In a string, a quoted name or a
-/// comment, the value of a request would end it and be read as SQL.
+/// comment, the value of a request would end it and be read as SQL. A number
+/// cannot: `INTERVAL '{{days}} days'` is safe.
 fn check_placeholder_positions(
     driver_id: &str,
     query_source: &str,
     placeholders: &[String],
+    params: &[EndpointParam],
 ) -> Result<(), String> {
     const MARK: &str = "qoredb_placeholder_";
     if query_source.contains(MARK) {
         return Err(format!("a query cannot contain `{MARK}`"));
     }
-    let marked = placeholders
-        .iter()
-        .enumerate()
-        .fold(query_source.to_string(), |sql, (index, name)| {
-            sql.replace(&format!("{{{{{name}}}}}"), &format!(" {MARK}{index} "))
-        });
+    let marked =
+        placeholders
+            .iter()
+            .enumerate()
+            .fold(query_source.to_string(), |sql, (index, name)| {
+                let is_text = params
+                    .iter()
+                    .find(|param| param.name == *name)
+                    .is_none_or(|param| matches!(param.kind, EndpointParamType::String));
+                let mark = match is_text {
+                    true => format!(" {MARK}{index} "),
+                    false => "0".to_string(),
+                };
+                sql.replace(&format!("{{{{{name}}}}}"), &mark)
+            });
     let expected = marked.matches(MARK).count();
     let bare = sql_safety::bare_words(driver_id, &marked)
         .map_err(|error| format!("invalid query: {error}"))?
@@ -1139,6 +1155,22 @@ mod tests {
         )
         .unwrap_err();
         assert!(unterminated.contains("unterminated"));
+    }
+
+    #[test]
+    fn only_a_number_may_stand_inside_a_literal() {
+        let validate = |kind| {
+            let days = EndpointParam {
+                name: "days".into(),
+                kind,
+                required: true,
+                default: None,
+            };
+            let query = "SELECT now() - INTERVAL '{{days}} days'";
+            validate_endpoint_definition("postgres", query, &[days], 100)
+        };
+        assert_eq!(validate(EndpointParamType::Integer), Ok(()));
+        assert!(validate(EndpointParamType::String).is_err());
     }
 
     #[test]

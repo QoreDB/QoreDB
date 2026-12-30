@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use qore_core::types::Namespace;
 
-pub const REPLAY_SET_VERSION: u32 = 1;
+/// Since version 2, the row count of a write is the number of rows it wrote.
+pub const REPLAY_SET_VERSION: u32 = 2;
 
 /// Rows captured per entry. Same default as the Visual Data Diff, so a report
 /// row can be opened in the diff viewer without a second bound to explain.

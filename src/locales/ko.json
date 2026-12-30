@@ -289,7 +289,7 @@
     "updateSuccess": "연결이 업데이트되었습니다",
     "failedRetrieveCredentials": "자격 증명을 가져오지 못했습니다",
     "failedRetrieveCredentialsEdit": "편집용 자격 증명을 가져오지 못했습니다",
-    "destinationChanged": "비밀번호를 저장한 뒤 이 연결의 서버가 변경되었습니다. 확인한 다음 비밀번호를 다시 입력하세요.",
+    "destinationChanged": "비밀번호를 저장한 뒤 이 연결의 서버가 변경되었습니다. 확인한 다음 SSH와 프록시를 포함한 비밀번호를 다시 입력하세요.",
     "menu": {
       "testConnection": "연결 테스트",
       "edit": "편집",

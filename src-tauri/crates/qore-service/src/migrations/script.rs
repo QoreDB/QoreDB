@@ -136,6 +136,8 @@ mod tests {
                 "sqlserver",
                 "BEGIN TRAN\nGO\nSELECT 1\nGO\nCOMMIT\nGO\nCOMMIT",
             ),
+            ("sqlserver", "PRINT 'BEGIN TRAN'\nGO\nCOMMIT"),
+            ("sqlserver", "BEGIN TRAN\nGO\nSELECT 1"),
         ] {
             let error = texts(driver, sql).unwrap_err();
             assert!(
@@ -161,6 +163,10 @@ mod tests {
                 "CREATE PROCEDURE p AS BEGIN TRAN; ROLLBACK\nGO\nSELECT 1",
             ),
             ("postgres", "DO $$ BEGIN PERFORM 1; END $$; SELECT 'COMMIT'"),
+            (
+                "sqlserver",
+                "CREATE TABLE d (id INT, [commit] INT) -- rollback\nGO\nPRINT 'rollback'",
+            ),
         ] {
             assert!(texts(driver, sql).is_ok(), "{driver}: {sql}");
         }

@@ -516,26 +516,23 @@ pub fn ends_outer_transaction(driver_id: &str, statements: &[&str]) -> Option<us
     }
     let dialect = crate::migration_split::dialect_for(driver_id);
     let mut open = 0;
-    statements.iter().position(|statement| {
+    let mut opened_at = 0;
+    let ends = statements.iter().enumerate().position(|(at, statement)| {
         if crate::migration_split::is_procedural(statement, dialect) {
             return false;
         }
-        let Ok(parts) = split_script(driver_id, statement) else {
+        // A column named `[commit]` or the text of a `PRINT` ends nothing.
+        let Ok(words) = bare_words(driver_id, statement) else {
             return true;
         };
-        parts.iter().any(|part| {
-            let Ok(readings) = part.readings() else {
-                return true;
-            };
-            let text = readings.join(" ").to_ascii_uppercase();
-            let words: Vec<&str> = text
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .filter(|word| !word.is_empty())
-                .collect();
-            words.iter().enumerate().any(|(i, word)| match *word {
+        let words: Vec<String> = words.iter().map(|w| w.to_ascii_uppercase()).collect();
+        words.iter().enumerate().any(|(i, word)| {
+            let next = words.get(i + 1).map(String::as_str);
+            match word.as_str() {
                 "ROLLBACK" => true,
-                "BEGIN" if matches!(words.get(i + 1), Some(&("TRAN" | "TRANSACTION"))) => {
+                "BEGIN" if matches!(next, Some("TRAN" | "TRANSACTION")) => {
                     open += 1;
+                    opened_at = at;
                     false
                 }
                 "COMMIT" if open == 0 => true,
@@ -544,9 +541,11 @@ pub fn ends_outer_transaction(driver_id: &str, statements: &[&str]) -> Option<us
                     false
                 }
                 _ => false,
-            })
+            }
         })
-    })
+    });
+    // Left open, it would keep the transaction around it from being saved.
+    ends.or((open > 0).then_some(opened_at))
 }
 
 /// What `PRAGMA foreign_keys = …` sets, for a statement that is one.

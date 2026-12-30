@@ -10,11 +10,13 @@ use std::collections::HashSet;
 use std::ops::ControlFlow;
 
 use sqlparser::ast::{
-    Expr, FunctionArg, FunctionArgExpr, FunctionArguments, Ident, ObjectName, OrderByKind, Query,
-    Select, SelectItem, SetExpr, Statement, TableAlias, TableFactor, Value, Visit, Visitor,
-    WildcardAdditionalOptions,
+    Expr, ForClause, FunctionArg, FunctionArgExpr, FunctionArguments, Ident, ObjectName,
+    OrderByKind, Query, Select, SelectItem, SetExpr, Statement, TableAlias, TableFactor, Value,
+    Visit, Visitor, WildcardAdditionalOptions,
 };
-use sqlparser::dialect::{ClickHouseDialect, Dialect, MySqlDialect, SQLiteDialect};
+use sqlparser::dialect::{
+    ClickHouseDialect, Dialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect,
+};
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer, Word};
 
@@ -112,11 +114,23 @@ pub fn check_agent_query(
     let is_masked = |name: &str| masking.mode_for(None, name).is_some();
 
     if !is_sql_driver(driver_id) {
-        return match query
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .find(|word| !word.is_empty() && is_masked(word))
-        {
-            Some(word) => Err(refusal(word)),
+        // Quotes and escapes that the database reads could split the name.
+        let read = without_escapes(query);
+        let joined = read.replace(['"', '\'', '\\'], "");
+        for text in [query, &read, &joined] {
+            let masked = text
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .find(|word| !word.is_empty() && is_masked(word));
+            if let Some(word) = masked {
+                return Err(refusal(word));
+            }
+        }
+        // These turn the names of the fields into values.
+        let renames = ["$objectToArray", "$getField"]
+            .into_iter()
+            .find(|operator| !masking.is_empty() && joined.contains(operator));
+        return match renames {
+            Some(operator) => Err(format!("{ACTIVE}: `{operator}` is refused.")),
             None => Ok(()),
         };
     }
@@ -177,6 +191,7 @@ pub fn check_agent_query(
     let mut relations = Relations::default();
     let mut guard = Guard {
         is_masked: &is_masked,
+        is_postgres: dialect.is::<PostgreSqlDialect>(),
         relations: HashSet::new(),
         named: HashSet::new(),
         tested: HashSet::new(),
@@ -206,6 +221,45 @@ pub fn hides_sensitive_values(driver_id: &str, query: &str) -> bool {
         mask_detected_columns: true,
     };
     check_agent_query(driver_id, query, &detected).is_err()
+}
+
+/// `text` with `\x65`, `\u0065` and `\u{65}` replaced by what they stand for.
+fn without_escapes(text: &str) -> String {
+    let mut read = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        read.push_str(&rest[..at]);
+        let escape = &rest[at + 1..];
+        let (digits, length) = match escape.as_bytes().first() {
+            Some(b'x') => (escape.get(1..3), 3),
+            Some(b'u') if escape[1..].starts_with('{') => match escape.find('}') {
+                Some(end) => (escape.get(2..end), end + 1),
+                None => (None, 0),
+            },
+            Some(b'u') => (escape.get(1..5), 5),
+            _ => (None, 0),
+        };
+        let character = digits
+            .and_then(|digits| u32::from_str_radix(digits, 16).ok())
+            .and_then(char::from_u32);
+        match character {
+            Some(character) => {
+                read.push(character);
+                rest = &escape[length..];
+            }
+            None => {
+                read.push('\\');
+                rest = escape;
+                // The second of two is no escape of its own.
+                if let Some(after) = rest.strip_prefix('\\') {
+                    read.push('\\');
+                    rest = after;
+                }
+            }
+        }
+    }
+    read.push_str(rest);
+    read
 }
 
 const ACTIVE: &str = "Column masking is active on this connection";
@@ -287,6 +341,7 @@ fn alias_of(factor: &TableFactor) -> Option<&TableAlias> {
 /// Nodes are told apart by their address, which lasts as long as the tree.
 struct Guard<'a> {
     is_masked: &'a dyn Fn(&str) -> bool,
+    is_postgres: bool,
     relations: HashSet<String>,
     /// Queries whose columns keep their name up to the result.
     named: HashSet<*const Query>,
@@ -516,6 +571,17 @@ impl Visitor for Guard<'_> {
     }
 
     fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<String> {
+        // The rows come back as one text, or under other names.
+        if matches!(
+            query.for_clause,
+            Some(ForClause::Json { .. } | ForClause::Xml { .. })
+        ) || query.format_clause.is_some()
+            || !query.pipe_operators.is_empty()
+        {
+            return ControlFlow::Break(format!(
+                "{ACTIVE}: FOR JSON, FOR XML, FORMAT and pipes are refused."
+            ));
+        }
         for cte in query.with.iter().flat_map(|with| &with.cte_tables) {
             if !cte.alias.columns.is_empty() {
                 return ControlFlow::Break(alias_list());
@@ -592,7 +658,10 @@ impl Visitor for Guard<'_> {
                 let is_qualified = self.is_relation(first);
                 let qualifiers = &path[..path.len() - 1];
                 let is_row = match is_qualified {
-                    true => ROW_SERIALIZERS.contains(&last.value.to_lowercase().as_str()),
+                    true => {
+                        self.is_postgres
+                            && ROW_SERIALIZERS.contains(&last.value.to_lowercase().as_str())
+                    }
                     false => self.is_relation(last),
                 };
                 if is_row {
@@ -748,6 +817,9 @@ mod tests {
     fn a_value_cannot_leave_under_another_name() {
         for (driver, query) in [
             ("postgres", "SELECT u::text AS x FROM users u"),
+            ("sqlserver", "SELECT id, email FROM users FOR JSON AUTO"),
+            ("sqlserver", "SELECT * FROM users FOR XML PATH"),
+            ("bigquery", "SELECT * FROM users |> RENAME email AS e"),
             ("postgres", "SELECT concat(u) FROM users u"),
             ("postgres", "SELECT format('%s', u) FROM users u"),
             ("postgres", "SELECT u.to_jsonb FROM users u"),
@@ -882,6 +954,8 @@ mod tests {
         }
         assert!(check("WITH c AS (SELECT email FROM users) SELECT email FROM c").is_ok());
         assert!(check("SELECT count(*) AS total FROM users").is_ok());
+        // A column of that name, and no cast outside PostgreSQL.
+        assert!(check_agent_query("mysql", "SELECT c.text FROM comments c", &masking()).is_ok());
         assert!(check("SELECT count(*) AS materialized FROM users").is_ok());
     }
 
@@ -897,6 +971,31 @@ mod tests {
             )
             .is_err()
         );
+        for (driver, query) in [
+            ("redis", r#"HGET user:1 "\x65mail""#),
+            ("redis", r#"HGET user:1 e"mail""#),
+            ("redis", r#"HGET user:1 "\email""#),
+            (
+                "mongodb",
+                r#"db.users.aggregate([{$project: {e: "$\u0065mail"}}])"#,
+            ),
+            (
+                "mongodb",
+                r#"db.users.aggregate([{$project: {e: '$\u{65}mail'}}])"#,
+            ),
+            (
+                "mongodb",
+                r#"db.users.aggregate([{$project: {e: {$objectToArray: "$$ROOT"}}}])"#,
+            ),
+        ] {
+            assert!(
+                check_agent_query(driver, query, &rules).is_err(),
+                "{query} should be refused"
+            );
+        }
+        for query in [r#"HGET user:1 "na\x6de""#, r#"SET k "a\\x65mail b é\u""#] {
+            assert_eq!(check_agent_query("redis", query, &rules), Ok(()), "{query}");
+        }
     }
 
     #[test]

@@ -674,8 +674,9 @@ pub(crate) async fn run_migration(run: MigrationRun<'_>) -> ApplyMigrationRespon
     };
 
     let broken_before = match without_foreign_keys {
-        true => sqlite::broken_references(target).await.unwrap_or(0),
-        false => 0,
+        // SQLite refuses to check a schema where a reference has no unique key.
+        true => sqlite::broken_references(target).await.ok(),
+        false => None,
     };
     let started = std::time::Instant::now();
     for (index, sql, ctx, warn) in &planned {
@@ -752,13 +753,14 @@ pub(crate) async fn run_migration(run: MigrationRun<'_>) -> ApplyMigrationRespon
     let elapsed_ms = started.elapsed().as_millis() as u64;
 
     if without_foreign_keys {
-        let refusal = match sqlite::broken_references(target).await {
-            Ok(broken) if broken <= broken_before => None,
-            Ok(broken) => Some(format!(
+        let refusal = match (broken_before, sqlite::broken_references(target).await) {
+            (None, _) => None,
+            (Some(before), Ok(broken)) if broken <= before => None,
+            (Some(before), Ok(broken)) => Some(format!(
                 "{} row(s) would refer to a row that no longer exists. Nothing was changed.",
-                broken - broken_before
+                broken - before
             )),
-            Err(e) => Some(e.sanitized_message()),
+            (Some(_), Err(e)) => Some(e.sanitized_message()),
         };
         if let Some(message) = refusal {
             open.abandon().await;

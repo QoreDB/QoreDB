@@ -12,7 +12,8 @@ use crate::engine::types::{
     EventDefinition, EventOperationResult, Namespace, TriggerDefinition, TriggerOperationResult,
 };
 use crate::interceptor::{
-    InterceptorPipeline, QueryContext, QueryExecutionResult, SafetyAction, map_environment,
+    Environment, InterceptorPipeline, QueryContext, QueryExecutionResult, SafetyAction,
+    map_environment,
 };
 
 const READ_ONLY_BLOCKED: &str = "Operation blocked: read-only mode";
@@ -329,6 +330,14 @@ pub async fn toggle_trigger(
         .get_environment(session)
         .await
         .unwrap_or_else(|_| "development".to_string());
+    // The rules only warn of an ALTER, and this one changes what every write does.
+    if matches!(map_environment(&environment), Environment::Production) && !acknowledged {
+        return Ok(TriggerToggleResponse {
+            success: false,
+            result: None,
+            error: Some(DANGEROUS_BLOCKED.to_string()),
+        });
+    }
     let action = if enable { "ENABLE" } else { "DISABLE" };
     let interceptor_context = interceptor.build_context(
         &session_id,

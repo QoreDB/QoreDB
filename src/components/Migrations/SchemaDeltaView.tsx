@@ -67,7 +67,7 @@ export function SchemaDeltaView({
   if (!delta.hasChanges) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-4 text-sm text-muted-foreground">
-        {emptyMessage ?? t('migrations.driftNone')}
+        <p>{emptyMessage ?? t('migrations.driftNone')}</p>
         <UncomparedList delta={delta} />
       </div>
     );

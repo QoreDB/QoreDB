@@ -289,7 +289,7 @@
     "updateSuccess": "Conexão atualizada",
     "failedRetrieveCredentials": "Falha ao recuperar credenciais",
     "failedRetrieveCredentialsEdit": "Falha ao recuperar credenciais para edição",
-    "destinationChanged": "O servidor desta conexão mudou desde que a senha foi salva. Confira-o e digite a senha novamente.",
+    "destinationChanged": "O servidor desta conexão mudou desde que a senha foi salva. Confira-o e digite as senhas novamente, incluindo as de SSH e do proxy.",
     "menu": {
       "testConnection": "Testar Conexão",
       "edit": "Editar",

@@ -52,12 +52,18 @@ export function exactJsonText(value: unknown, indent?: number): string {
   return JSON.stringify(value, null, indent).replace(ENVELOPE, '$1');
 }
 
+/** Beyond 64 bits the engine has no integer either: a number stays one. */
+function fitsEngine(digits: string): boolean {
+  const value = BigInt(digits);
+  return value >= -(2n ** 63n) && value < 2n ** 64n;
+}
+
 /** `JSON.parse`, with the integers a number would round in their envelope. */
 export function parseExactJson(text: string): unknown {
   if (!/\d{16}/.test(text)) return JSON.parse(text);
   return JSON.parse(
     text.replace(JSON_TOKEN, token =>
-      /^-?[1-9]\d*$/.test(token) && !Number.isSafeInteger(Number(token))
+      /^-?[1-9]\d*$/.test(token) && !Number.isSafeInteger(Number(token)) && fitsEngine(token)
         ? `{"${EXACT_INT_KEY}":"${token}"}`
         : token
     )

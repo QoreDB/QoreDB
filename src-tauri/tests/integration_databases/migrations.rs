@@ -753,6 +753,17 @@ async fn sqlite_rebuilds_a_table_without_losing_what_refers_to_it() -> EngineRes
     assert!(applied.success, "{:?}", applied.error);
     assert_eq!(fixture.count(session, None, "orders").await, 2);
 
+    // SQLite cannot check a reference to a column that is not unique.
+    for sql in [
+        "CREATE TABLE codes (code TEXT)",
+        "CREATE TABLE uses (code TEXT REFERENCES codes(code))",
+    ] {
+        fixture.sql(session, None, sql).await;
+    }
+    fixture.write("0002_again.sql", &without(rebuild("")), "");
+    let applied = fixture.run(session, selection, "0002_again.sql", up).await;
+    assert!(applied.success, "{:?}", applied.error);
+
     // The connections enforce them again, all of them.
     for _ in 0..5 {
         let pragma = "pragma_foreign_keys WHERE foreign_keys = 1";

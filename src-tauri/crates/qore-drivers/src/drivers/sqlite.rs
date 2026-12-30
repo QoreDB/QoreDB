@@ -541,8 +541,14 @@ impl SqliteDriver {
     }
 }
 
-/// Whether connecting would create the file at `path`.
-pub(super) fn is_new_file(path: &Path) -> EngineResult<()> {
+/// Whether connecting would create the file that is not at `path`.
+pub(super) fn check_new_file(path: &Path, read_only: bool) -> EngineResult<()> {
+    if read_only {
+        return Err(EngineError::connection_failed(format!(
+            "The file '{}' does not exist",
+            path.display()
+        )));
+    }
     let folder = path.parent().filter(|folder| *folder != Path::new(""));
     match folder.is_none_or(Path::is_dir) {
         true => Ok(()),
@@ -679,12 +685,15 @@ impl DataEngine for SqliteDriver {
 
     async fn test_connection(&self, config: &ConnectionConfig) -> EngineResult<()> {
         Self::validate_path(&config.host)?;
+        let connects_read_only = config.read_only;
         let mut config = config.clone();
         config.read_only = true;
         // A test leaves nothing behind, neither the file nor its journal mode.
         let path = Path::new(&config.host);
-        if !Self::is_in_memory(&config.host) && !path.exists() {
-            is_new_file(path)?;
+        // SQLite itself reads a URI.
+        let is_uri = config.host.starts_with("file:");
+        if !is_uri && !Self::is_in_memory(&config.host) && !path.exists() {
+            check_new_file(path, connects_read_only)?;
             config.host = ":memory:".into();
         }
         let read_only = Arc::new(AtomicBool::new(true));
@@ -2365,6 +2374,12 @@ mod tests {
             .await
             .unwrap();
         assert!(!absent.exists());
+        assert!(
+            driver
+                .test_connection(&config(&absent, true))
+                .await
+                .is_err()
+        );
         let lost = folder.path().join("absent").join("a.db");
         assert!(driver.test_connection(&config(lost, false)).await.is_err());
         assert!(driver.connect(&config(&absent, true)).await.is_err());
@@ -2378,6 +2393,14 @@ mod tests {
             .await
             .unwrap();
         pool.close().await;
+
+        let plain = folder.path().join("plain.db");
+        std::fs::copy(&absent, &plain).unwrap();
+        #[cfg(unix)]
+        driver
+            .test_connection(&config(format!("file:{}", plain.display()), false))
+            .await
+            .unwrap();
 
         let journal = |bytes: Vec<u8>| bytes[18..20].to_vec();
         let before = journal(std::fs::read(&absent).unwrap());

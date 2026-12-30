@@ -365,7 +365,7 @@ a mock server only; no live project was available.
   `regex` apply to one word at a time in such a field.
 - Inserting a document whose `_id` exists is refused. Saving `_source` replaces the
   document, and is refused when it changed in the meantime.
-- A SQL result is limited to one million rows when it is not streamed.
+- A SQL result is limited to 100,000 rows when it is not streamed.
 
 ## MongoDB
 

@@ -599,7 +599,7 @@ impl DataEngine for DuckDbDriver {
         let path = Path::new(config.host.trim());
         if !path.exists() && !Self::is_in_memory(&config.host) {
             // A test leaves nothing behind.
-            super::sqlite::is_new_file(path)?;
+            super::sqlite::check_new_file(path, config.read_only)?;
             config.host = ":memory:".into();
             config.read_only = false;
         }
@@ -2628,10 +2628,11 @@ mod tests {
         let driver = DuckDbDriver::new();
         let absent = folder.path().join("new.duckdb");
         for read_only in [false, true] {
-            driver
+            // Connecting would fail too when it cannot create the file.
+            let tested = driver
                 .test_connection(&test_config(&absent, read_only))
-                .await
-                .unwrap();
+                .await;
+            assert_eq!(tested.is_ok(), !read_only);
             assert!(!absent.exists());
         }
         let lost = folder.path().join("absent").join("a.duckdb");

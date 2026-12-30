@@ -289,7 +289,7 @@
     "updateSuccess": "接続を更新しました",
     "failedRetrieveCredentials": "認証情報の取得に失敗しました",
     "failedRetrieveCredentialsEdit": "編集用の認証情報の取得に失敗しました",
-    "destinationChanged": "パスワードの保存後に、この接続のサーバーが変更されました。確認してから、パスワードを再入力してください。",
+    "destinationChanged": "パスワードの保存後に、この接続のサーバーが変更されました。確認してから、SSH とプロキシを含むパスワードを再入力してください。",
     "menu": {
       "testConnection": "接続テスト",
       "edit": "編集",

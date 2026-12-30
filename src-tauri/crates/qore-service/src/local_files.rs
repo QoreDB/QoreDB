@@ -6,7 +6,7 @@
 
 use std::ops::ControlFlow;
 
-use sqlparser::ast::{ObjectName, TableFactor, Visit, Visitor};
+use sqlparser::ast::{ObjectName, Statement, TableFactor, Visit, Visitor};
 use sqlparser::dialect::DuckDbDialect;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer};
@@ -70,6 +70,17 @@ struct Files;
 impl Visitor for Files {
     type Break = String;
 
+    fn pre_visit_statement(&mut self, statement: &Statement) -> ControlFlow<String> {
+        let name = match statement {
+            Statement::Copy { .. } | Statement::CopyIntoSnowflake { .. } => "COPY",
+            Statement::AttachDatabase { .. } | Statement::AttachDuckDBDatabase { .. } => "ATTACH",
+            Statement::Install { .. } => "INSTALL",
+            Statement::Load { .. } => "LOAD",
+            _ => return ControlFlow::Continue(()),
+        };
+        ControlFlow::Break(name.into())
+    }
+
     fn pre_visit_relation(&mut self, relation: &ObjectName) -> ControlFlow<String> {
         let names: Vec<_> = relation.0.iter().filter_map(|p| p.as_ident()).collect();
         let is_text = names.iter().any(|name| name.quote_style == Some('\''));
@@ -125,6 +136,15 @@ mod tests {
             "INSERT INTO t SELECT * FROM read_text('x')",
             "SUMMARIZE 'x.csv'",
             "SUMMARIZE \"x.csv\"",
+        ] {
+            assert!(check_agent_query(query).is_err(), "{query}");
+        }
+        for query in [
+            "COPY t FROM '/etc/passwd'",
+            "COPY t FROM 'https://example.com/a.csv' (HEADER)",
+            "ATTACH 'other.duckdb' AS o",
+            "INSTALL httpfs",
+            "LOAD httpfs",
         ] {
             assert!(check_agent_query(query).is_err(), "{query}");
         }

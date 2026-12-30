@@ -289,7 +289,7 @@
     "updateSuccess": "Conexión actualizada",
     "failedRetrieveCredentials": "Error al obtener las credenciales",
     "failedRetrieveCredentialsEdit": "Error al obtener las credenciales para edición",
-    "destinationChanged": "El servidor de esta conexión ha cambiado desde que se guardó su contraseña. Compruébalo y vuelve a introducir la contraseña.",
+    "destinationChanged": "El servidor de esta conexión ha cambiado desde que se guardó su contraseña. Compruébalo y vuelve a introducir las contraseñas, también las de SSH y del proxy.",
     "menu": {
       "testConnection": "Probar conexión",
       "edit": "Editar",

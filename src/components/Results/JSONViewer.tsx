@@ -2,6 +2,7 @@
 
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { type KeyboardEvent, useState } from 'react';
+import { exactIntText, isExactInt } from '@/lib/query/exactInt';
 
 const CHILD_LIMIT = 100;
 
@@ -59,11 +60,13 @@ function JSONNode({ value, keyName, depth, initialExpanded, maxDepth }: JSONNode
     );
   }
 
-  if (typeof value === 'number') {
+  if (typeof value === 'number' || isExactInt(value)) {
     return (
       <div className="flex" style={indent}>
         {keyName && <span className="text-muted-foreground mr-1">"{keyName}": </span>}
-        <span className="text-blue-500 dark:text-blue-400">{value}</span>
+        <span className="text-blue-500 dark:text-blue-400">
+          {isExactInt(value) ? exactIntText(value) : value}
+        </span>
       </div>
     );
   }

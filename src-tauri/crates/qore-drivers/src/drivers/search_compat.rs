@@ -33,7 +33,7 @@ use serde_json::{Map as JsonMap, Value as Json, json};
 use tokio::sync::RwLock;
 
 /// Kept in memory when a SQL result is not streamed.
-const MAX_SQL_ROWS: usize = 1_000_000;
+const MAX_SQL_ROWS: usize = 100_000;
 
 /// Document meta fields produced by the search hit mapping. They are never sent
 /// back as part of a document body on mutation.

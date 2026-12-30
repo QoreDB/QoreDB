@@ -703,6 +703,107 @@ async fn sqlite_migrations_lock_order_and_resume() -> EngineResult<()> {
 }
 
 #[tokio::test]
+async fn sqlite_rebuilds_a_table_without_losing_what_refers_to_it() -> EngineResult<()> {
+    let selection = TargetSelection {
+        database: Some("main"),
+        schema: None,
+    };
+    let fixture = Fixture::new();
+    let config = embedded_config("sqlite", &fixture.workspace().join("rebuild.db"));
+    let session = fixture.manager.connect(config).await?;
+    for sql in [
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)",
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, \
+         owner INT REFERENCES users ON DELETE CASCADE)",
+        "INSERT INTO users VALUES (1, 'a'), (2, 'b')",
+        "INSERT INTO orders VALUES (1, 1), (2, 2)",
+    ] {
+        fixture.sql(session, None, sql).await;
+    }
+    let rebuild = |copied: &str| {
+        format!(
+            "CREATE TABLE new_users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\n\
+             INSERT INTO new_users SELECT * FROM users{copied};\n\
+             DROP TABLE users;\nALTER TABLE new_users RENAME TO users;"
+        )
+    };
+    let without = |script: String| {
+        format!("PRAGMA foreign_keys=OFF;\nBEGIN;\n{script}\nCOMMIT;\nPRAGMA foreign_keys=ON;")
+    };
+    let up = MigrationDirection::Up;
+
+    fixture.write("0001_rebuild.sql", &rebuild(""), "");
+    let refused = fixture
+        .run(session, selection, "0001_rebuild.sql", up)
+        .await;
+    assert!(refused.error.unwrap().contains("rows of `orders`"));
+    assert_eq!(refused.failed_statement, Some(2));
+
+    fixture.write("0001_rebuild.sql", &without(rebuild(" WHERE id = 1")), "");
+    let refused = fixture
+        .run(session, selection, "0001_rebuild.sql", up)
+        .await;
+    assert!(refused.error.unwrap().contains("Foreign key check failed"));
+    assert_eq!(fixture.count(session, None, "users").await, 2);
+
+    fixture.write("0001_rebuild.sql", &without(rebuild("")), "");
+    let applied = fixture
+        .run(session, selection, "0001_rebuild.sql", up)
+        .await;
+    assert!(applied.success, "{:?}", applied.error);
+    assert_eq!(fixture.count(session, None, "orders").await, 2);
+
+    // The connections enforce them again, all of them.
+    for _ in 0..5 {
+        let pragma = "pragma_foreign_keys WHERE foreign_keys = 1";
+        assert_eq!(fixture.count(session, None, pragma).await, 1);
+    }
+    fixture.manager.disconnect(session).await
+}
+
+#[tokio::test]
+async fn postgres_migrations_keep_their_own_transaction() -> EngineResult<()> {
+    let fixture = Fixture::new();
+    let Some((session, schema)) = postgres_schema(&fixture, "own_transaction").await? else {
+        return Ok(());
+    };
+    let selection = TargetSelection {
+        database: Some(DEFAULT_DB),
+        schema: Some(&schema),
+    };
+    let up = MigrationDirection::Up;
+    fixture.write(
+        "0001_t.sql",
+        "CREATE TABLE t (id int); COMMIT; SELECT 1/0;",
+        "",
+    );
+    let refused = fixture.run(session, selection, "0001_t.sql", up).await;
+    assert_eq!(
+        refused.blocked_reason,
+        Some(MigrationBlockReason::UnsplittableScript)
+    );
+    let report = fixture.status(session, selection).await;
+    assert_eq!(statuses(&report), [("0001", "pending")]);
+
+    // Wrapped, a failure still undoes everything.
+    fixture.write(
+        "0001_t.sql",
+        "BEGIN; CREATE TABLE t (id int); SELECT 1/0; COMMIT;",
+        "",
+    );
+    let failed = fixture.run(session, selection, "0001_t.sql", up).await;
+    assert_eq!(failed.failed_statement, Some(2));
+    fixture.write("0001_t.sql", "BEGIN; CREATE TABLE t (id int); COMMIT;", "");
+    let applied = fixture.run(session, selection, "0001_t.sql", up).await;
+    assert!(applied.success, "{:?}", applied.error);
+
+    fixture
+        .sql(session, None, &format!("DROP SCHEMA {schema} CASCADE"))
+        .await;
+    fixture.manager.disconnect(session).await
+}
+
+#[tokio::test]
 async fn duckdb_migrations_order_and_resume() -> EngineResult<()> {
     let selection = TargetSelection {
         database: Some("main"),

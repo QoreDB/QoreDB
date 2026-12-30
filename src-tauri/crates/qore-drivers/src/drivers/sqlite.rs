@@ -287,6 +287,60 @@ impl SqliteDriver {
             .await
     }
 
+    /// SQLite ignores the setting of the foreign keys inside a transaction.
+    async fn begin(
+        &self,
+        session: SessionId,
+        statement: &str,
+        foreign_keys: bool,
+    ) -> EngineResult<()> {
+        let sqlite_session = self.get_session(session).await?;
+        let mut tx = sqlite_session.transaction_conn.lock().await;
+
+        if tx.is_some() {
+            return Err(EngineError::transaction_error(
+                "A transaction is already active on this session",
+            ));
+        }
+
+        let mut conn = sqlite_session.pool.acquire().await.map_err(|e| {
+            EngineError::connection_failed(format!(
+                "Failed to acquire connection for transaction: {}",
+                e
+            ))
+        })?;
+
+        let failed =
+            |e| EngineError::execution_error(format!("Failed to begin transaction: {}", e));
+        if !foreign_keys {
+            sqlx::query("PRAGMA foreign_keys = OFF")
+                .execute(&mut *conn)
+                .await
+                .map_err(failed)?;
+        }
+        let begun = sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&mut *conn)
+            .await;
+        if let Err(error) = begun {
+            Self::enforce_foreign_keys(conn).await;
+            return Err(failed(error));
+        }
+
+        *tx = Some(conn);
+        Ok(())
+    }
+
+    /// Before the connection serves anything else.
+    async fn enforce_foreign_keys(mut conn: PoolConnection<Sqlite>) {
+        let enforced = sqlx::query("PRAGMA foreign_keys = ON")
+            .execute(&mut *conn)
+            .await;
+        if let Err(error) = enforced {
+            tracing::warn!(%error, "Closing a connection without foreign keys");
+            conn.close_on_drop();
+        }
+    }
+
     /// Whether a transaction was open. SQLite ends some by itself, for instance
     /// when the disk is full, and then refuses the `ROLLBACK`.
     async fn roll_back(conn: &mut PoolConnection<Sqlite>) -> bool {
@@ -1783,7 +1837,11 @@ impl DataEngine for SqliteDriver {
     }
 
     async fn begin_transaction(&self, session: SessionId) -> EngineResult<()> {
-        self.begin_transaction_with(session, "BEGIN").await
+        self.begin(session, "BEGIN", true).await
+    }
+
+    async fn begin_without_foreign_keys(&self, session: SessionId) -> EngineResult<()> {
+        self.begin(session, "BEGIN", false).await
     }
 
     async fn begin_transaction_with(
@@ -1791,31 +1849,7 @@ impl DataEngine for SqliteDriver {
         session: SessionId,
         statement: &str,
     ) -> EngineResult<()> {
-        let sqlite_session = self.get_session(session).await?;
-        let mut tx = sqlite_session.transaction_conn.lock().await;
-
-        if tx.is_some() {
-            return Err(EngineError::transaction_error(
-                "A transaction is already active on this session",
-            ));
-        }
-
-        let mut conn = sqlite_session.pool.acquire().await.map_err(|e| {
-            EngineError::connection_failed(format!(
-                "Failed to acquire connection for transaction: {}",
-                e
-            ))
-        })?;
-
-        sqlx::query(sqlx::AssertSqlSafe(statement))
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| {
-                EngineError::execution_error(format!("Failed to begin transaction: {}", e))
-            })?;
-
-        *tx = Some(conn);
-        Ok(())
+        self.begin(session, statement, true).await
     }
 
     async fn pin_connection(
@@ -1871,11 +1905,13 @@ impl DataEngine for SqliteDriver {
 
         if let Err(e) = sqlx::query("COMMIT").execute(&mut *conn).await {
             // The connection goes back to the pool: not with an open transaction.
-            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            Self::roll_back(&mut conn).await;
+            Self::enforce_foreign_keys(conn).await;
             return Err(EngineError::execution_error(format!(
                 "Failed to commit transaction: {e}"
             )));
         }
+        Self::enforce_foreign_keys(conn).await;
 
         Ok(())
     }
@@ -1889,6 +1925,7 @@ impl DataEngine for SqliteDriver {
             .ok_or_else(|| EngineError::transaction_error("No active transaction to rollback"))?;
 
         Self::roll_back(&mut conn).await;
+        Self::enforce_foreign_keys(conn).await;
 
         Ok(())
     }

@@ -151,6 +151,18 @@ export const CHANGELOG: ChangelogEntry[] = [
         type: 'fix',
       },
       {
+        title: 'Migrations stop instead of guessing',
+        description:
+          'A section written --migrate:down, without the space, was run together with the up section. It is now read as its own section, and a marker that cannot be read is refused. A COMMIT or ROLLBACK inside a migration is refused too: a failed migration could be recorded as applied. qore migrate --database now opens the database you name on PostgreSQL and SQL Server.',
+        type: 'fix',
+      },
+      {
+        title: 'Rebuilding a SQLite table keeps the linked rows',
+        description:
+          'A migration that rebuilt a table could empty the tables that refer to it. It now stops and says so, and the usual PRAGMA foreign_keys = OFF is honoured, with a check of the references before the end.',
+        type: 'fix',
+      },
+      {
         title: 'Missing translations',
         description:
           'A few buttons and messages showed an internal name such as common.refresh, and seven languages kept some texts in English. All languages are now complete.',

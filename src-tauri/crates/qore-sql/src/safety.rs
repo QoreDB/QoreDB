@@ -454,6 +454,76 @@ pub fn touches_transaction(driver_id: &str, sql: &str) -> bool {
     })
 }
 
+/// The first of `statements` to end a transaction opened before them all.
+///
+/// T-SQL counts the transactions opened inside another one, and `ROLLBACK` ends
+/// them all. The body of a routine is not run by what creates it.
+pub fn ends_outer_transaction(driver_id: &str, statements: &[&str]) -> Option<usize> {
+    if !is_tsql(driver_id) {
+        return statements
+            .iter()
+            .position(|statement| touches_transaction(driver_id, statement));
+    }
+    let dialect = crate::migration_split::dialect_for(driver_id);
+    let mut open = 0;
+    statements.iter().position(|statement| {
+        if crate::migration_split::is_procedural(statement, dialect) {
+            return false;
+        }
+        let Ok(parts) = split_script(driver_id, statement) else {
+            return true;
+        };
+        parts.iter().any(|part| {
+            let Ok(readings) = part.readings() else {
+                return true;
+            };
+            let text = readings.join(" ").to_ascii_uppercase();
+            let words: Vec<&str> = text
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .filter(|word| !word.is_empty())
+                .collect();
+            words.iter().enumerate().any(|(i, word)| match *word {
+                "ROLLBACK" => true,
+                "BEGIN" if matches!(words.get(i + 1), Some(&("TRAN" | "TRANSACTION"))) => {
+                    open += 1;
+                    false
+                }
+                "COMMIT" if open == 0 => true,
+                "COMMIT" => {
+                    open -= 1;
+                    false
+                }
+                _ => false,
+            })
+        })
+    })
+}
+
+/// What `PRAGMA foreign_keys = …` sets, for a statement that is one.
+pub fn sqlite_foreign_keys_setting(sql: &str) -> Option<bool> {
+    let text = strip_leading_sql_noise(sql).to_ascii_uppercase();
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .collect();
+    let value = match words.as_slice() {
+        ["PRAGMA", "FOREIGN_KEYS", value] | ["PRAGMA", "MAIN", "FOREIGN_KEYS", value] => *value,
+        _ => return None,
+    };
+    Some(matches!(value, "ON" | "TRUE" | "YES" | "1"))
+}
+
+/// Whether the foreign keys of SQLite can make `sql` change other tables.
+pub fn sqlite_may_cascade(sql: &str) -> bool {
+    let text = strip_leading_sql_noise(sql).to_ascii_uppercase();
+    let mut words = text.split(|c: char| !c.is_ascii_alphabetic());
+    match words.next() {
+        Some("CREATE" | "ALTER" | "PRAGMA" | "SELECT") => false,
+        Some("INSERT") => words.find(|word| !word.is_empty()) == Some("OR"),
+        _ => true,
+    }
+}
+
 /// What follows `BEGIN TRAN` is its name and its options, unless it is the next
 /// statement of the batch: nothing has to separate them.
 fn names_a_tsql_transaction(rest: &[&str]) -> bool {
@@ -931,7 +1001,7 @@ pub fn classify_duckdb_script_dangerous(sql: &str) -> Option<DuckDbDanger> {
     }
 }
 
-fn strip_leading_sql_noise(sql: &str) -> &str {
+pub fn strip_leading_sql_noise(sql: &str) -> &str {
     let mut s = sql.trim_start();
     loop {
         if let Some(rest) = s.strip_prefix("--") {

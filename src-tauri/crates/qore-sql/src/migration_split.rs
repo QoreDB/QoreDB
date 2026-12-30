@@ -595,12 +595,22 @@ pub(crate) fn is_comment_only(sql: &str, d: SplitDialect) -> bool {
     true
 }
 
-fn first_keywords(s: &str) -> String {
-    s.split_whitespace()
+/// The first words, comments before them left out.
+fn first_keywords(s: &str, d: SplitDialect) -> Vec<String> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match comment_end(bytes, i, d) {
+            _ if bytes[i].is_ascii_whitespace() => i += 1,
+            Ok(Some(end)) => i = end,
+            _ => break,
+        }
+    }
+    s[i..]
+        .split_whitespace()
         .take(6)
-        .map(|w| w.to_ascii_uppercase())
-        .collect::<Vec<_>>()
-        .join(" ")
+        .map(str::to_ascii_uppercase)
+        .collect()
 }
 
 /// The first `count` words, comments left out. Stops at anything else.
@@ -640,8 +650,9 @@ pub(crate) fn is_procedural(sql: &str, d: SplitDialect) -> bool {
 }
 
 fn reject_unsupported(stmt: &str, d: SplitDialect, offset: usize) -> Result<(), SplitError> {
-    let head = first_keywords(stmt);
-    if d.hash_comment && head.starts_with("DELIMITER") {
+    let head = first_keywords(stmt, d);
+    let starts_with = |keyword: &str| head.first().is_some_and(|word| word == keyword);
+    if d.hash_comment && starts_with("DELIMITER") {
         return Err(SplitError::new(
             SplitErrorCode::UnsupportedDelimiter,
             offset,
@@ -652,9 +663,10 @@ fn reject_unsupported(stmt: &str, d: SplitDialect, offset: usize) -> Result<(), 
     // Without DELIMITER, a MySQL routine body's `;` are indistinguishable from
     // separators — splitting would silently truncate the body.
     if d.hash_comment || d.backtick_ident {
-        let is_routine = head.contains("PROCEDURE") || head.contains("FUNCTION");
-        let is_trigger = head.contains("TRIGGER");
-        if head.starts_with("CREATE") && (is_routine || is_trigger) {
+        let is_routine = head
+            .iter()
+            .any(|word| matches!(word.as_str(), "PROCEDURE" | "FUNCTION" | "TRIGGER"));
+        if starts_with("CREATE") && is_routine {
             return Err(SplitError::new(
                 SplitErrorCode::UnsupportedProceduralBlock,
                 offset,
@@ -1024,6 +1036,18 @@ mod tests {
     fn mysql_create_procedure_is_rejected() {
         assert_eq!(
             err("mysql", "CREATE PROCEDURE p() BEGIN SELECT 1; END;").code,
+            SplitErrorCode::UnsupportedProceduralBlock
+        );
+    }
+
+    #[test]
+    fn a_name_that_holds_a_keyword_is_no_routine() {
+        assert_eq!(
+            split("mysql", "CREATE TABLE user_functions (id INT)").len(),
+            1
+        );
+        assert_eq!(
+            err("mysql", "-- why\nCREATE PROCEDURE p() BEGIN SELECT 1; END").code,
             SplitErrorCode::UnsupportedProceduralBlock
         );
     }

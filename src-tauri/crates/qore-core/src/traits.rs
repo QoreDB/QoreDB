@@ -520,6 +520,16 @@ pub trait DataEngine: Send + Sync {
         ))
     }
 
+    /// Same as `begin_transaction`, with the foreign keys left aside until the
+    /// end. SQLite rebuilds a table by dropping it, which would otherwise delete
+    /// the rows that refer to it. Only the caller can check the result.
+    async fn begin_without_foreign_keys(&self, session: SessionId) -> EngineResult<()> {
+        let _ = session;
+        Err(EngineError::not_supported(
+            "Foreign keys cannot be turned off with this driver",
+        ))
+    }
+
     /// Same as `begin_transaction`, with a `BEGIN` that the user wrote with
     /// options, such as an isolation level.
     async fn begin_transaction_with(

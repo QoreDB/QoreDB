@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
+use std::sync::LazyLock;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, header::AUTHORIZATION};
@@ -7,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::auth::parse_bearer;
-use crate::controlplane::auth::{issue_jwt, verify_password};
+use crate::controlplane::auth::{hash_password, issue_jwt, verify_password};
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -27,12 +29,13 @@ pub async fn login(
         .await
         .map_err(ApiError::internal)?;
 
-    let Some((user, hash)) = found else {
+    // As slow for an unknown address: the delay must not tell which ones exist.
+    static NOBODY: LazyLock<String> = LazyLock::new(|| hash_password("nobody").unwrap_or_default());
+    let hash = found.as_ref().map_or(&*NOBODY, |(_, hash)| hash);
+    let is_right = verify_password(&req.password, hash);
+    let Some((user, _)) = found.filter(|_| is_right) else {
         return Err(ApiError::unauthorized("invalid credentials"));
     };
-    if !verify_password(&req.password, &hash) {
-        return Err(ApiError::unauthorized("invalid credentials"));
-    }
 
     let token = issue_jwt(&state.config.token, &user.id, &user.email, user.is_admin)
         .map_err(ApiError::internal)?;

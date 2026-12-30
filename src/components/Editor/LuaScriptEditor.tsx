@@ -8,10 +8,10 @@ import {
 import { defaultKeymap } from '@codemirror/commands';
 import { StreamLanguage } from '@codemirror/language';
 import { lua } from '@codemirror/legacy-modes/mode/lua';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTheme } from '../../hooks/useTheme';
 
 interface LuaScriptEditorProps {
@@ -94,7 +94,11 @@ export function LuaScriptEditor({
 }: LuaScriptEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const initialValueRef = useRef(value);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+  const [editable] = useState(() => new Compartment());
   const onChangeRef = useRef(onChange);
   const onExecuteRef = useRef(onExecute);
   const { isDark } = useTheme();
@@ -133,7 +137,7 @@ export function LuaScriptEditor({
           onChangeRef.current(update.state.doc.toString());
         }
       }),
-      EditorView.editable.of(!readOnly),
+      editable.of(EditorView.editable.of(!readOnlyRef.current)),
     ];
 
     if (isDark) {
@@ -162,7 +166,7 @@ export function LuaScriptEditor({
     );
 
     const state = EditorState.create({
-      doc: initialValueRef.current,
+      doc: valueRef.current,
       extensions,
     });
 
@@ -176,7 +180,14 @@ export function LuaScriptEditor({
     return () => {
       view.destroy();
     };
-  }, [isDark, readOnly]);
+  }, [isDark, editable]);
+
+  // Made again on each run, the editor would lose its cursor and its history.
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: editable.reconfigure(EditorView.editable.of(!readOnly)),
+    });
+  }, [readOnly, editable]);
 
   useEffect(() => {
     const view = viewRef.current;

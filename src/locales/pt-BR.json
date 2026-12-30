@@ -3097,7 +3097,7 @@
       "dataTitle": "Dados compartilhados com a IA",
       "dataDescription": "Controle qual contexto do banco pode ser incluído em solicitações de IA.",
       "localDataNotice": "{{provider}} processa as solicitações localmente. Nada é enviado a um provedor de IA na nuvem.",
-      "cloudDataNotice": "O esquema e os dados de exemplo habilitados podem ser enviados a {{provider}}.",
+      "cloudDataNotice": "O esquema, suas consultas mais frequentes sem os valores e os dados de exemplo habilitados podem ser enviados a {{provider}}.",
       "local": "Local",
       "configured": "Configurado",
       "notConfigured": "Não configurado",

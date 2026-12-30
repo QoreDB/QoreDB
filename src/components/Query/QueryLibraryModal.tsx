@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Tooltip } from '@/components/ui/tooltip';
+import type { Driver } from '@/lib/connection/drivers';
 import { extractVariableReferences } from '@/lib/notebook/notebookVariables';
 import {
   createFolder,
@@ -57,6 +58,8 @@ const QueryVariablesPrompt = lazy(() =>
 
 interface QueryLibraryModalProps {
   isOpen: boolean;
+  /** The database the query is meant for, whose quoting its variables follow. */
+  driver?: Driver | string;
   onClose: () => void;
   onSelectQuery: (query: string) => void;
 }
@@ -85,6 +88,7 @@ function WorkspaceQueryLibraryModal({
   isOpen,
   onClose,
   onSelectQuery,
+  driver,
   projectId,
 }: QueryLibraryModalProps & { projectId: string }) {
   const scope = useRef(0);
@@ -557,6 +561,7 @@ function WorkspaceQueryLibraryModal({
             title={varPromptItem.title}
             query={varPromptItem.query}
             variables={varPromptItem.variables}
+            driver={driver}
             onSubmit={resolved => {
               if (!isCurrent()) return;
               onSelectQuery(resolved);

@@ -3122,7 +3122,7 @@
       "dataTitle": "Données partagées avec l’IA",
       "dataDescription": "Contrôlez le contexte de base de données qui peut être inclus dans les requêtes IA.",
       "localDataNotice": "{{provider}} traite les requêtes localement. Rien n’est envoyé à un fournisseur IA cloud.",
-      "cloudDataNotice": "Le schéma et les lignes d’exemple autorisées peuvent être envoyés à {{provider}}.",
+      "cloudDataNotice": "Le schéma, vos requêtes les plus fréquentes sans leurs valeurs et les lignes d’exemple autorisées peuvent être envoyés à {{provider}}.",
       "local": "Local",
       "configured": "Configuré",
       "notConfigured": "Non configuré",

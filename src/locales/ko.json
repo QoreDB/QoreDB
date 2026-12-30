@@ -3083,7 +3083,7 @@
       "dataTitle": "AI와 공유하는 데이터",
       "dataDescription": "AI 요청에 포함할 수 있는 데이터베이스 컨텍스트를 제어합니다.",
       "localDataNotice": "{{provider}}가 요청을 로컬에서 처리합니다. 클라우드 AI 제공자에게 전송되지 않습니다.",
-      "cloudDataNotice": "스키마 컨텍스트와 허용된 샘플 데이터가 {{provider}}에 전송될 수 있습니다.",
+      "cloudDataNotice": "스키마 컨텍스트, 값을 제외한 자주 쓰는 쿼리, 허용된 샘플 데이터가 {{provider}}에 전송될 수 있습니다.",
       "local": "로컬",
       "configured": "구성됨",
       "notConfigured": "미구성",

@@ -594,8 +594,10 @@ pub async fn execute(
         && driver.supports_transactions()
         && !matches!(driver.driver_id(), "mongodb" | "documentdb")
         && sql_safety::touches_transaction(driver.driver_id(), query);
+    let ends_transaction = touches_transaction
+        || context.source.is_agent() && sql_safety::commits_implicitly(driver.driver_id(), query);
     let refusal = async || {
-        if !touches_transaction || !context.source.is_agent() {
+        if !ends_transaction || !context.source.is_agent() {
             None
         } else if driver.has_open_transaction(session).await == Some(true) {
             Some(EngineError::not_supported(TRANSACTION_OF_USER))

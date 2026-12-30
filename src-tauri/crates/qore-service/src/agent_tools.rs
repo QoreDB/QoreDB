@@ -61,12 +61,15 @@ pub async fn run_query(
 ) -> Result<QueryResult, String> {
     let session_id = session.0.to_string();
 
+    let driver = ctx
+        .session_manager
+        .get_driver(session)
+        .await
+        .map_err(|e| e.sanitized_message())?;
+    if source.is_agent() && driver.driver_id() == "duckdb" {
+        crate::local_files::check_agent_query(query)?;
+    }
     if let Some(masking) = ctx.session_manager.masking(session).await {
-        let driver = ctx
-            .session_manager
-            .get_driver(session)
-            .await
-            .map_err(|e| e.sanitized_message())?;
         crate::masking_guard::check_agent_query(driver.driver_id(), query, &masking.config)?;
     }
 

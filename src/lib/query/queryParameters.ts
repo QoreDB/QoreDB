@@ -87,6 +87,95 @@ export function formatQueryParameter(
   }
 }
 
+/**
+ * The end of the literal, quoted identifier or comment that starts at `i`, or
+ * `i` when none does.
+ */
+function skipLiteral(sql: string, i: number, backslashEscapes: boolean): number {
+  const len = sql.length;
+  const ch = sql[i];
+  const prev = i > 0 ? sql[i - 1] : undefined;
+  // PostgreSQL's E'...' reads backslashes whatever the driver.
+  const isPgEscapeString = (ch === 'E' || ch === 'e') && sql[i + 1] === "'" && !isIdentChar(prev);
+  const quote = isPgEscapeString ? "'" : ch;
+
+  if (quote === "'" || quote === '"' || quote === '`') {
+    const allowBackslash = quote !== '`' && (backslashEscapes || isPgEscapeString);
+    let end = i + (isPgEscapeString ? 2 : 1);
+    while (end < len) {
+      if (allowBackslash && sql[end] === '\\') {
+        end += 2;
+      } else if (sql[end] !== quote) {
+        end++;
+      } else if (sql[end + 1] === quote) {
+        end += 2;
+      } else {
+        return end + 1;
+      }
+    }
+    return len;
+  }
+
+  if (ch === '-' && sql[i + 1] === '-') {
+    const end = sql.indexOf('\n', i);
+    return end === -1 ? len : end;
+  }
+
+  // Block comments nest.
+  if (ch === '/' && sql[i + 1] === '*') {
+    let end = i + 2;
+    let depth = 1;
+    while (end < len && depth > 0) {
+      if (sql[end] === '/' && sql[end + 1] === '*') {
+        depth++;
+        end += 2;
+      } else if (sql[end] === '*' && sql[end + 1] === '/') {
+        depth--;
+        end += 2;
+      } else {
+        end++;
+      }
+    }
+    return Math.min(end, len);
+  }
+
+  const tag = ch === '$' ? execAt(DOLLAR_TAG_RE, sql, i)?.[0] : undefined;
+  if (tag) {
+    const close = sql.indexOf(tag, i + tag.length);
+    return close === -1 ? len : close + tag.length;
+  }
+  return i;
+}
+
+/**
+ * Replaces what `pattern` finds, `replacement` giving the SQL of a value. Inside
+ * a literal or a comment a quoted value would end it, so only a number is written.
+ */
+export function replaceValues(
+  sql: string,
+  pattern: RegExp,
+  replacement: (match: RegExpMatchArray) => string | null,
+  driver?: Driver | string
+): string {
+  const backslashEscapes = Boolean(driver && usesBackslashStringEscapes(driver));
+  const literals: Array<[number, number]> = [];
+  for (let i = 0; i < sql.length; ) {
+    const end = skipLiteral(sql, i, backslashEscapes);
+    if (end > i) literals.push([i, end]);
+    i = Math.max(end, i + 1);
+  }
+  let out = '';
+  let cursor = 0;
+  for (const match of sql.matchAll(pattern)) {
+    const value = replacement(match);
+    const isInside = literals.some(([start, end]) => start <= match.index && match.index < end);
+    if (value === null || (isInside && !NUMBER_LITERAL_RE.test(value))) continue;
+    out += sql.slice(cursor, match.index) + value;
+    cursor = match.index + match[0].length;
+  }
+  return out + sql.slice(cursor);
+}
+
 function scanQueryParameters(sql: string, driver?: Driver | string): ParameterMatch[] {
   const matches: ParameterMatch[] = [];
   const len = sql.length;
@@ -99,85 +188,9 @@ function scanQueryParameters(sql: string, driver?: Driver | string): ParameterMa
 
     const prev = i > 0 ? sql[i - 1] : undefined;
 
-    // Single-quoted string literal (handles '' escapes, plus \' in MySQL-family or PG E'...')
-    const isPgEscapeString = (ch === 'E' || ch === 'e') && sql[i + 1] === "'" && !isIdentChar(prev);
-    if (ch === "'" || isPgEscapeString) {
-      const allowBackslash = backslashEscapes || isPgEscapeString;
-      i += isPgEscapeString ? 2 : 1;
-      while (i < len) {
-        if (allowBackslash && sql[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        if (sql[i] === "'") {
-          if (sql[i + 1] === "'") {
-            i += 2;
-            continue;
-          }
-          i++;
-          break;
-        }
-        i++;
-      }
-      continue;
-    }
-
-    // Double-quoted identifier (handles "" escapes)
-    if (ch === '"') {
-      i++;
-      while (i < len) {
-        if (sql[i] === '"') {
-          if (sql[i + 1] === '"') {
-            i += 2;
-            continue;
-          }
-          i++;
-          break;
-        }
-        i++;
-      }
-      continue;
-    }
-
-    // Backtick-quoted identifier (handles `` escapes)
-    if (ch === '`') {
-      i++;
-      while (i < len) {
-        if (sql[i] === '`') {
-          if (sql[i + 1] === '`') {
-            i += 2;
-            continue;
-          }
-          i++;
-          break;
-        }
-        i++;
-      }
-      continue;
-    }
-
-    // Line comment: -- ...
-    if (ch === '-' && sql[i + 1] === '-') {
-      i += 2;
-      while (i < len && sql[i] !== '\n') i++;
-      continue;
-    }
-
-    // Block comment: /* ... */ (supports nesting)
-    if (ch === '/' && sql[i + 1] === '*') {
-      i += 2;
-      let depth = 1;
-      while (i < len && depth > 0) {
-        if (sql[i] === '/' && sql[i + 1] === '*') {
-          depth++;
-          i += 2;
-        } else if (sql[i] === '*' && sql[i + 1] === '/') {
-          depth--;
-          i += 2;
-        } else {
-          i++;
-        }
-      }
+    const end = skipLiteral(sql, i, backslashEscapes);
+    if (end > i) {
+      i = end;
       continue;
     }
 
@@ -191,32 +204,22 @@ function scanQueryParameters(sql: string, driver?: Driver | string): ParameterMa
       }
     }
 
-    // Dollar-quoted strings ($tag$...$tag$ or $$...$$) and $1 / $name
-    if (ch === '$') {
-      const tagMatch = execAt(DOLLAR_TAG_RE, sql, i);
-      if (tagMatch) {
-        const tag = tagMatch[0];
-        const closeIdx = sql.indexOf(tag, i + tag.length);
-        i = closeIdx >= 0 ? closeIdx + tag.length : len;
+    // $1 / $name
+    if (ch === '$' && !isIdentChar(prev)) {
+      const posMatch = execAt(POSITIONAL_PARAM_RE, sql, i);
+      if (posMatch) {
+        matches.push({ key: posMatch[0], start: i, end: i + posMatch[0].length });
+        i += posMatch[0].length;
         continue;
       }
 
-      if (!isIdentChar(prev)) {
-        const posMatch = execAt(POSITIONAL_PARAM_RE, sql, i);
-        if (posMatch) {
-          matches.push({ key: posMatch[0], start: i, end: i + posMatch[0].length });
-          i += posMatch[0].length;
-          continue;
+      const nameMatch = execAt(DOLLAR_NAME_PARAM_RE, sql, i);
+      if (nameMatch) {
+        if (!nameMatch[2]) {
+          matches.push({ key: nameMatch[1], start: i, end: i + nameMatch[0].length });
         }
-
-        const nameMatch = execAt(DOLLAR_NAME_PARAM_RE, sql, i);
-        if (nameMatch) {
-          if (!nameMatch[2]) {
-            matches.push({ key: nameMatch[1], start: i, end: i + nameMatch[0].length });
-          }
-          i += nameMatch[0].length;
-          continue;
-        }
+        i += nameMatch[0].length;
+        continue;
       }
     }
 

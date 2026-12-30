@@ -501,7 +501,8 @@ export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
         const resolvedSource = resolveNotebookReferences(
           cell.source,
           notebookRef.current.variables,
-          notebookRef.current.cells
+          notebookRef.current.cells,
+          options.dialect
         );
         const response = await executeQuery(sessionId, resolvedSource, {
           namespace: cellNamespace,
@@ -581,7 +582,7 @@ export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
         }
       }
     },
-    [sessionId, namespace, updateCell, t, executeContractCell]
+    [sessionId, namespace, updateCell, t, executeContractCell, options.dialect]
   );
 
   const executeCell = useCallback(

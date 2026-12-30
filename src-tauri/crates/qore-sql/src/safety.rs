@@ -454,6 +454,40 @@ pub fn touches_transaction(driver_id: &str, sql: &str) -> bool {
     })
 }
 
+/// Whether the server ends the open transaction to run `sql`: MySQL does before
+/// a change of schema or of rights.
+pub fn commits_implicitly(driver_id: &str, sql: &str) -> bool {
+    if !matches!(
+        driver_id,
+        "mysql" | "mariadb" | "planetscale" | "tidb" | "singlestore"
+    ) {
+        return false;
+    }
+    let commits = |reading: String| {
+        let reading = reading.to_ascii_uppercase();
+        let mut words = reading
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|word| !word.is_empty());
+        match words.next() {
+            Some("CREATE" | "DROP") => words.next() != Some("TEMPORARY"),
+            Some(
+                "ALTER" | "ANALYZE" | "CACHE" | "CHECK" | "FLUSH" | "GRANT" | "INSTALL" | "LOCK"
+                | "OPTIMIZE" | "RENAME" | "REPAIR" | "RESET" | "REVOKE" | "TRUNCATE" | "UNINSTALL"
+                | "UNLOCK",
+            ) => true,
+            Some("SET") => words.any(|word| matches!(word, "AUTOCOMMIT" | "PASSWORD")),
+            _ => false,
+        }
+    };
+    split_script(driver_id, sql).map_or(true, |statements| {
+        statements.iter().any(|statement| {
+            statement
+                .readings()
+                .map_or(true, |readings| readings.into_iter().any(commits))
+        })
+    })
+}
+
 /// The first of `statements` to end a transaction opened before them all.
 ///
 /// T-SQL counts the transactions opened inside another one, and `ROLLBACK` ends
@@ -558,7 +592,7 @@ pub fn is_select_prefix(sql: &str) -> bool {
 /// `GenericDialect`: this dialect decides how the statement is tokenized before
 /// `analyze_sql` classifies it as a mutation, so a driver that falls through to
 /// the generic parser is classified on a best-effort tokenization.
-pub(crate) fn dialect_for_driver(driver_id: &str) -> Box<dyn Dialect> {
+pub fn dialect_for_driver(driver_id: &str) -> Box<dyn Dialect> {
     match driver_id.to_ascii_lowercase().as_str() {
         "postgres" | "postgresql" | "cockroachdb" | "cockroach" | "supabase" | "neon"
         | "timescaledb" | "yugabytedb" => Box::new(PostgreSqlDialect {}),
@@ -1164,6 +1198,25 @@ fn has_copy_to_clause(upper: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mysql_commits_before_a_change_of_schema() {
+        for sql in [
+            "CREATE INDEX i ON t (a)",
+            "SELECT 1; truncate t",
+            "/*!50000 DROP TABLE t */",
+            "SET @a = 1, autocommit = 1",
+        ] {
+            assert!(super::commits_implicitly("mysql", sql), "{sql}");
+            assert!(!super::commits_implicitly("postgres", sql), "{sql}");
+        }
+        for sql in [
+            "CREATE TEMPORARY TABLE t (a int)",
+            "UPDATE t SET a = 'DROP'",
+        ] {
+            assert!(!super::commits_implicitly("mysql", sql), "{sql}");
+        }
+    }
+
     use super::*;
 
     #[test]

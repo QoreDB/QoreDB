@@ -3121,7 +3121,7 @@
       "dataTitle": "Data shared with AI",
       "dataDescription": "Control which database context may be included in AI requests.",
       "localDataNotice": "{{provider}} processes requests locally. Nothing is sent to a cloud AI provider.",
-      "cloudDataNotice": "Schema context and enabled sample data may be sent to {{provider}}.",
+      "cloudDataNotice": "Schema context, your most frequent queries without their values, and enabled sample data may be sent to {{provider}}.",
       "local": "Local",
       "configured": "Configured",
       "notConfigured": "Not configured",

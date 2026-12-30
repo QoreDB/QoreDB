@@ -4,12 +4,18 @@
 //! column may only appear as a bare projection: the output keeps the column
 //! name and gets masked. Aliases, expressions, filters, sorts, set operations
 //! and whole-row serialisation would carry the value out under another name,
-//! or let the agent probe it.
+//! or let the agent probe it. What cannot be analysed is refused.
 
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 
-use sqlparser::dialect::GenericDialect;
-use sqlparser::keywords::Keyword;
+use sqlparser::ast::{
+    Expr, FunctionArg, FunctionArgExpr, FunctionArguments, Ident, ObjectName, OrderByKind, Query,
+    Select, SelectItem, SetExpr, Statement, TableAlias, TableFactor, Value, Visit, Visitor,
+    WildcardAdditionalOptions,
+};
+use sqlparser::dialect::{ClickHouseDialect, Dialect, MySqlDialect, SQLiteDialect};
+use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer, Word};
 
 use qore_core::masking::ConnectionMasking;
@@ -55,6 +61,7 @@ pub fn check_row_update(
     Ok(())
 }
 
+/// PostgreSQL also reads `u.to_jsonb` as `to_jsonb(u)`.
 const ROW_SERIALIZERS: &[&str] = &[
     "row_to_json",
     "to_json",
@@ -63,14 +70,38 @@ const ROW_SERIALIZERS: &[&str] = &[
     "jsonb_agg",
     "array_agg",
     "hstore",
-    "row",
-    "json_object",
-    "json_build_object",
-    "jsonb_build_object",
-    "json_arrayagg",
-    "json_objectagg",
-    "object_construct",
-    "to_json_string",
+    "text",
+    "varchar",
+];
+
+/// They run SQL, or pick columns, given as text.
+const TEXT_RUNNERS: &[&str] = &[
+    "columns",
+    "connectby",
+    "crosstab",
+    "external_query",
+    "json_execute_serialized_sql",
+    "load_extension",
+    "opendatasource",
+    "openquery",
+    "openrowset",
+    "query",
+    "query_table",
+    "result_scan",
+    "ts_rewrite",
+    "ts_stat",
+];
+
+/// Samples of the values of other tables, kept for the query planner.
+const STATISTICS: &[&str] = &[
+    "column_statistics",
+    "pg_statistic",
+    "pg_statistic_ext_data",
+    "pg_stats",
+    "pg_stats_ext",
+    "pg_stats_ext_exprs",
+    "sqlite_stat3",
+    "sqlite_stat4",
 ];
 
 pub fn check_agent_query(
@@ -90,131 +121,530 @@ pub fn check_agent_query(
         };
     }
 
-    let tokens: Vec<Token> = Tokenizer::new(&GenericDialect {}, query)
+    let dialect = dialect_for(driver_id);
+    let is_mysql = dialect.is::<MySqlDialect>();
+    let tokens: Vec<Token> = Tokenizer::new(dialect.as_ref(), query)
         .tokenize()
-        .map_err(|_| {
-            "Column masking is active on this connection and the query could not be analysed; \
-             write it as a plain SELECT."
-                .to_string()
-        })?
+        .map_err(|_| not_analysed())?
         .into_iter()
         .filter(|token| !matches!(token, Token::Whitespace(_)))
         .collect();
-
-    let mut depths = Vec::with_capacity(tokens.len());
-    let mut depth = 0usize;
-    for token in &tokens {
-        if matches!(token, Token::RParen) {
-            depth = depth.saturating_sub(1);
-        }
-        depths.push(depth);
-        if matches!(token, Token::LParen) {
-            depth += 1;
-        }
-    }
-
-    for (index, token) in tokens.iter().enumerate() {
-        let serializer = word(token).is_some_and(|w| {
-            w.quote_style.is_none() && ROW_SERIALIZERS.contains(&w.value.to_lowercase().as_str())
-        }) && matches!(tokens.get(index + 1), Some(Token::LParen));
-        let star_in_call = depths[index] > 0
-            && matches!(token, Token::Period)
-            && matches!(tokens.get(index + 1), Some(Token::Mul));
-        if serializer || star_in_call {
-            return Err(
-                "Column masking is active on this connection: whole-row serialisation \
-                 (row_to_json, json_agg, t.* inside a function, ...) is refused."
-                    .to_string(),
-            );
-        }
-    }
-
-    let (relation_positions, relation_names) = relations(&tokens, &depths);
-    // Column lists rename by position, including columns hidden behind `*`.
-    // Without source lineage we cannot safely mask their output names.
-    for (index, token) in tokens.iter().enumerate() {
-        if word(token).is_none() || !matches!(tokens.get(index + 1), Some(Token::LParen)) {
-            continue;
-        }
-        let after_derived = index.checked_sub(1).is_some_and(|previous| {
-            matches!(tokens[previous], Token::RParen)
-                || (is_kw(&tokens[previous], "AS")
-                    && previous
-                        .checked_sub(1)
-                        .is_some_and(|before_as| matches!(tokens[before_as], Token::RParen)))
+    // An executable comment, or a name written with escapes, hides what runs.
+    let is_hidden = is_mysql && (query.contains("/*!") || query.contains("/*M!"))
+        || tokens.windows(3).any(|t| {
+            is_kw(&t[0], "U")
+                && matches!(t[1], Token::Ampersand)
+                && word(&t[2]).is_some_and(|w| w.quote_style.is_some())
         });
-        let cte_columns = (index + 2..tokens.len())
-            .find(|&end| depths[end] == depths[index])
-            .is_some_and(|end| {
-                matches!(tokens[end], Token::RParen)
-                    && tokens.get(end + 1).is_some_and(|t| is_kw(t, "AS"))
-                    && tokens.get(end + 2).is_some_and(|t| {
-                        matches!(t, Token::LParen)
-                            || (is_kw(t, "MATERIALIZED")
-                                && matches!(tokens.get(end + 3), Some(Token::LParen)))
-                            || (is_kw(t, "NOT")
-                                && tokens
-                                    .get(end + 3)
-                                    .is_some_and(|t| is_kw(t, "MATERIALIZED"))
-                                && matches!(tokens.get(end + 4), Some(Token::LParen)))
-                    })
-            });
-        if relation_positions.contains(&index) || after_derived || cte_columns {
-            return Err(
-                "Column masking is active on this connection: column alias lists on CTEs \
-                 and table references are refused. Keep the original column names."
-                    .to_string(),
-            );
-        }
+    if is_hidden {
+        return Err(not_analysed());
     }
-    let masked: Vec<usize> = tokens
+
+    let mentions: Vec<&str> = tokens
         .iter()
-        .enumerate()
-        .filter(|(index, token)| {
-            word(token).is_some_and(|w| is_masked(&w.value))
-                && !relation_positions.contains(index)
-                && !matches!(tokens.get(index + 1), Some(Token::Period))
+        .filter_map(|token| match token {
+            Token::Word(word) => Some(word.value.as_str()),
+            // A name on a server in ANSI_QUOTES mode.
+            Token::DoubleQuotedString(text) if is_mysql => Some(text.as_str()),
+            _ => None,
         })
-        .map(|(index, _)| index)
+        .filter(|name| is_masked(name))
         .collect();
 
-    let set_operation = tokens.iter().any(|token| {
-        ["UNION", "INTERSECT", "EXCEPT", "MINUS"]
-            .iter()
-            .any(|k| is_kw(token, k))
-    });
-    if set_operation && !masked.is_empty() {
-        return Err(refusal(&word(&tokens[masked[0]]).expect("word").value));
+    let Ok(statements) = Parser::parse_sql(dialect.as_ref(), query) else {
+        let is_catalog = tokens.first().is_some_and(|first| {
+            ["SHOW", "DESCRIBE", "DESC", "PRAGMA"]
+                .iter()
+                .any(|keyword| is_kw(first, keyword))
+        }) && !tokens.iter().any(|token| is_kw(token, "SELECT"));
+        return match mentions.first() {
+            Some(name) => Err(refusal(name)),
+            None if is_catalog => Ok(()),
+            None => Err(not_analysed()),
+        };
+    };
+
+    // Matched by name, so values under one name on both sides can be compared.
+    if tokens
+        .windows(2)
+        .any(|t| is_kw(&t[0], "NATURAL") && word(&t[1]).is_some())
+    {
+        return Err(format!(
+            "{ACTIVE}: NATURAL JOIN is refused, name the columns."
+        ));
     }
 
-    let mut allowed = HashSet::new();
-    for item in projection_items(&tokens, &depths) {
-        let Some(column) = bare_column(&tokens, &item) else {
-            continue;
+    let mut relations = Relations::default();
+    let mut guard = Guard {
+        is_masked: &is_masked,
+        relations: HashSet::new(),
+        named: HashSet::new(),
+        tested: HashSet::new(),
+        bare: HashSet::new(),
+        accounted: 0,
+    };
+    for statement in &statements {
+        let _ = statement.visit(&mut relations);
+    }
+    guard.relations = relations.0;
+    for statement in &statements {
+        if let ControlFlow::Break(message) = statement.visit(&mut guard) {
+            return Err(message);
+        }
+    }
+    // Whatever the walk has not met: `USING (email)`, a column definition, …
+    if mentions.len() > guard.accounted {
+        return Err(refusal(mentions[0]));
+    }
+    Ok(())
+}
+
+/// Whether a result may hold values of a sensitive column under another name.
+pub fn hides_sensitive_values(driver_id: &str, query: &str) -> bool {
+    let detected = ConnectionMasking {
+        rules: Vec::new(),
+        mask_detected_columns: true,
+    };
+    check_agent_query(driver_id, query, &detected).is_err()
+}
+
+const ACTIVE: &str = "Column masking is active on this connection";
+
+fn not_analysed() -> String {
+    format!("{ACTIVE} and the query could not be analysed; write it as a plain SELECT.")
+}
+
+fn dialect_for(driver_id: &str) -> Box<dyn Dialect> {
+    match driver_id.to_ascii_lowercase().as_str() {
+        "clickhouse" => Box::new(ClickHouseDialect {}),
+        "sqlite" | "libsql" | "turso" | "d1" => Box::new(SQLiteDialect {}),
+        other => qore_sql::safety::dialect_for_driver(other),
+    }
+}
+
+/// The names under which a query can designate a whole row.
+#[derive(Default)]
+struct Relations(HashSet<String>);
+
+impl Relations {
+    fn add(&mut self, name: &Ident) {
+        self.0.insert(name.value.to_lowercase());
+    }
+}
+
+impl Visitor for Relations {
+    type Break = ();
+
+    fn pre_visit_statement(&mut self, statement: &Statement) -> ControlFlow<()> {
+        if !matches!(statement, Statement::Query(_) | Statement::Explain { .. }) {
+            // `RETURNING new`, `excluded` in an upsert.
+            self.0
+                .extend(["old", "new", "excluded"].map(str::to_string));
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<()> {
+        for cte in query.with.iter().flat_map(|with| &with.cte_tables) {
+            self.add(&cte.alias.name);
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_relation(&mut self, relation: &ObjectName) -> ControlFlow<()> {
+        if let Some(name) = relation.0.last().and_then(|part| part.as_ident()) {
+            self.add(name);
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_table_factor(&mut self, factor: &TableFactor) -> ControlFlow<()> {
+        if let Some(alias) = alias_of(factor) {
+            self.add(&alias.name);
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+fn alias_of(factor: &TableFactor) -> Option<&TableAlias> {
+    match factor {
+        TableFactor::Table { alias, .. }
+        | TableFactor::Derived { alias, .. }
+        | TableFactor::TableFunction { alias, .. }
+        | TableFactor::Function { alias, .. }
+        | TableFactor::UNNEST { alias, .. }
+        | TableFactor::JsonTable { alias, .. }
+        | TableFactor::OpenJsonTable { alias, .. }
+        | TableFactor::NestedJoin { alias, .. }
+        | TableFactor::Pivot { alias, .. }
+        | TableFactor::Unpivot { alias, .. }
+        | TableFactor::MatchRecognize { alias, .. }
+        | TableFactor::XmlTable { alias, .. }
+        | TableFactor::SemanticView { alias, .. } => alias.as_ref(),
+    }
+}
+
+/// Nodes are told apart by their address, which lasts as long as the tree.
+struct Guard<'a> {
+    is_masked: &'a dyn Fn(&str) -> bool,
+    relations: HashSet<String>,
+    /// Queries whose columns keep their name up to the result.
+    named: HashSet<*const Query>,
+    /// Queries of an `EXISTS`, whose columns are not read.
+    tested: HashSet<*const Query>,
+    /// The masked columns that may be read.
+    bare: HashSet<*const Expr>,
+    /// How many of the masked names in the text were found harmless.
+    accounted: usize,
+}
+
+impl Guard<'_> {
+    fn is_relation(&self, name: &Ident) -> bool {
+        self.relations.contains(&name.value.to_lowercase())
+    }
+
+    fn account<'i>(&mut self, names: impl IntoIterator<Item = &'i Ident>) {
+        let is_masked = self.is_masked;
+        self.accounted += names.into_iter().filter(|n| is_masked(&n.value)).count();
+    }
+
+    /// The masked column that `expr` names, and nothing more.
+    fn masked_column<'e>(&self, expr: &'e Expr) -> Option<&'e Ident> {
+        let column = match expr {
+            Expr::Identifier(column) => column,
+            Expr::CompoundIdentifier(path) => path.last()?,
+            _ => return None,
         };
-        let single = item.len() == 1
-            || (item.len() == 3 && is_kw(&tokens[item[1]], "AS"))
-            || item.len() == 2;
-        if single {
-            let name = word(&tokens[column]).expect("word").value.to_lowercase();
-            if relation_names.contains(&name) {
-                return Err(format!(
-                    "Column masking is active on this connection: selecting the whole row `{name}` \
-                     as a value is refused. Select its columns instead."
-                ));
+        (self.is_masked)(&column.value).then_some(column)
+    }
+
+    fn check_wildcard(&mut self, options: &WildcardAdditionalOptions) {
+        use sqlparser::ast::{ExceptSelectItem, ExcludeSelectItem};
+        match &options.opt_exclude {
+            Some(ExcludeSelectItem::Single(name)) => self.account([name]),
+            Some(ExcludeSelectItem::Multiple(names)) => self.account(names),
+            None => {}
+        }
+        if let Some(ExceptSelectItem {
+            first_element,
+            additional_elements,
+        }) = &options.opt_except
+        {
+            self.account([first_element]);
+            self.account(additional_elements);
+        }
+    }
+
+    fn check_select(&mut self, select: &Select, use_: Use) -> ControlFlow<String> {
+        let use_ = match select.into.is_some() || select.value_table_mode.is_some() {
+            true => Use::Value,
+            false => use_,
+        };
+        let is_star = select.projection.is_empty()
+            || select.projection.iter().any(|item| {
+                matches!(
+                    item,
+                    SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..)
+                )
+            });
+        if is_star && use_ == Use::Value {
+            return ControlFlow::Break(format!(
+                "{ACTIVE}: `*` is refused in a set operation, a subquery used as a value and a \
+                 write. Name the columns."
+            ));
+        }
+        for item in &select.projection {
+            let (expr, alias) = match item {
+                SelectItem::UnnamedExpr(expr) => (expr, None),
+                SelectItem::ExprWithAlias { expr, alias } => (expr, Some(alias)),
+                SelectItem::Wildcard(options) | SelectItem::QualifiedWildcard(_, options) => {
+                    self.check_wildcard(options);
+                    continue;
+                }
+            };
+            let Some(column) = self.masked_column(expr) else {
+                continue;
+            };
+            // `email AS email`: the alias repeats the column name.
+            let keeps_name = alias.is_none_or(|a| a.value.eq_ignore_ascii_case(&column.value));
+            if use_ == Use::Result && keeps_name {
+                self.bare.insert(expr);
+                self.account([column]);
+                self.account(alias);
             }
         }
-        allowed.insert(column);
-        // `email AS email`: the alias repeats the column name, so it is allowed too.
-        if let Some(&alias) = item.last() {
-            allowed.insert(alias);
+        ControlFlow::Continue(())
+    }
+
+    fn check_body(&mut self, body: &SetExpr, use_: Use) -> ControlFlow<String> {
+        match body {
+            SetExpr::Select(select) => self.check_select(select, use_),
+            SetExpr::Query(query) => {
+                match use_ {
+                    Use::Result => self.named.insert(&**query),
+                    Use::Test => self.tested.insert(&**query),
+                    Use::Value => false,
+                };
+                ControlFlow::Continue(())
+            }
+            // Rows are matched by position, and compared.
+            SetExpr::SetOperation { left, right, .. } => {
+                self.check_body(left, Use::Value)?;
+                self.check_body(right, Use::Value)
+            }
+            SetExpr::Table(_) if use_ == Use::Value => ControlFlow::Break(format!(
+                "{ACTIVE}: `TABLE` is refused here. Name the columns."
+            )),
+            _ => ControlFlow::Continue(()),
         }
     }
 
-    match masked.iter().find(|index| !allowed.contains(*index)) {
-        Some(index) => Err(refusal(&word(&tokens[*index]).expect("word").value)),
-        None => Ok(()),
+    /// `ORDER BY 2` sorts by a masked column without naming it.
+    fn check_order(&self, query: &Query) -> ControlFlow<String> {
+        let (Some(order), SetExpr::Select(select)) = (&query.order_by, query.body.as_ref()) else {
+            return ControlFlow::Continue(());
+        };
+        let hides = |item: &SelectItem| match item {
+            SelectItem::UnnamedExpr(expr) | SelectItem::ExprWithAlias { expr, .. } => {
+                self.masked_column(expr).is_some()
+            }
+            _ => true,
+        };
+        let is_refused = match &order.kind {
+            OrderByKind::All(_) => select.projection.iter().any(hides),
+            OrderByKind::Expressions(sorts) => sorts.iter().any(|sort| {
+                let Expr::Value(value) = &sort.expr else {
+                    return false;
+                };
+                let Value::Number(position, _) = &value.value else {
+                    return false;
+                };
+                // After a `*`, a position designates any column.
+                let position = position.to_string().parse().unwrap_or(usize::MAX);
+                select.projection.iter().take(position).any(|item| {
+                    matches!(
+                        item,
+                        SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..)
+                    )
+                }) || position
+                    .checked_sub(1)
+                    .and_then(|index| select.projection.get(index))
+                    .is_none_or(hides)
+            }),
+        };
+        match is_refused {
+            true => ControlFlow::Break(format!(
+                "{ACTIVE}: a sort by position may use a masked column. Name the columns to sort by."
+            )),
+            false => ControlFlow::Continue(()),
+        }
     }
+
+    fn check_function(&self, name: &ObjectName) -> ControlFlow<String> {
+        let Some(last) = name.0.last().and_then(|part| part.as_ident()) else {
+            return ControlFlow::Break(not_analysed());
+        };
+        let last = last.value.to_lowercase();
+        if TEXT_RUNNERS.contains(&last.as_str())
+            || last.contains("_to_xml")
+            || last.starts_with("dblink")
+            || last.starts_with("crosstab")
+        {
+            return ControlFlow::Break(format!("{ACTIVE}: the function `{last}` is refused."));
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// What becomes of the columns of a query.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Result,
+    Value,
+    Test,
+}
+
+impl Visitor for Guard<'_> {
+    type Break = String;
+
+    fn pre_visit_statement(&mut self, statement: &Statement) -> ControlFlow<String> {
+        match statement {
+            Statement::Query(query) => {
+                self.named.insert(&**query);
+                ControlFlow::Continue(())
+            }
+            Statement::Explain { .. }
+            | Statement::ExplainTable { .. }
+            | Statement::Pragma { .. }
+            | Statement::ShowVariable { .. }
+            | Statement::ShowVariables { .. }
+            | Statement::ShowStatus { .. }
+            | Statement::ShowCreate { .. }
+            | Statement::ShowColumns { .. }
+            | Statement::ShowTables { .. }
+            | Statement::ShowDatabases { .. }
+            | Statement::ShowSchemas { .. }
+            | Statement::ShowViews { .. }
+            | Statement::ShowFunctions { .. }
+            | Statement::ShowCollation { .. }
+            | Statement::Use(_)
+            | Statement::Set(_)
+            | Statement::Insert(_)
+            | Statement::Update(_)
+            | Statement::Delete(_)
+            | Statement::Merge { .. }
+            | Statement::CreateTable(_)
+            | Statement::CreateView(_)
+            | Statement::CreateIndex(_)
+            | Statement::CreateSchema { .. }
+            | Statement::CreateDatabase { .. }
+            | Statement::AlterTable(_)
+            | Statement::AlterIndex { .. }
+            | Statement::Drop { .. }
+            | Statement::Truncate(_)
+            | Statement::Comment { .. }
+            | Statement::Analyze(_)
+            | Statement::Vacuum(_)
+            | Statement::StartTransaction { .. }
+            | Statement::Commit { .. }
+            | Statement::Rollback { .. }
+            | Statement::Savepoint { .. }
+            | Statement::ReleaseSavepoint { .. } => ControlFlow::Continue(()),
+            // It may run SQL given as text, or keep it for later.
+            _ => ControlFlow::Break(not_analysed()),
+        }
+    }
+
+    fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<String> {
+        for cte in query.with.iter().flat_map(|with| &with.cte_tables) {
+            if !cte.alias.columns.is_empty() {
+                return ControlFlow::Break(alias_list());
+            }
+            self.account([&cte.alias.name]);
+            self.named.insert(&*cte.query);
+        }
+        let address: *const Query = query;
+        let use_ = if self.named.contains(&address) {
+            Use::Result
+        } else if self.tested.contains(&address) {
+            Use::Test
+        } else {
+            Use::Value
+        };
+        self.check_order(query)?;
+        self.check_body(&query.body, use_)
+    }
+
+    fn pre_visit_relation(&mut self, relation: &ObjectName) -> ControlFlow<String> {
+        let names: Vec<&Ident> = relation.0.iter().filter_map(|p| p.as_ident()).collect();
+        if let Some(table) = names.last()
+            && STATISTICS.contains(&table.value.to_lowercase().as_str())
+        {
+            return ControlFlow::Break(format!(
+                "{ACTIVE}: `{table}` holds samples of the values and is refused."
+            ));
+        }
+        self.account(names);
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_table_factor(&mut self, factor: &TableFactor) -> ControlFlow<String> {
+        if let Some(alias) = alias_of(factor) {
+            if !alias.columns.is_empty() {
+                return ControlFlow::Break(alias_list());
+            }
+            self.account([&alias.name]);
+        }
+        match factor {
+            TableFactor::Derived { subquery, .. } => {
+                self.named.insert(&**subquery);
+                ControlFlow::Continue(())
+            }
+            TableFactor::Table {
+                name,
+                args: Some(_),
+                ..
+            }
+            | TableFactor::Function { name, .. } => self.check_function(name),
+            TableFactor::Pivot { .. }
+            | TableFactor::Unpivot { .. }
+            | TableFactor::MatchRecognize { .. } => ControlFlow::Break(format!(
+                "{ACTIVE}: PIVOT, UNPIVOT and MATCH_RECOGNIZE are refused."
+            )),
+            _ => ControlFlow::Continue(()),
+        }
+    }
+
+    fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<String> {
+        if let Some(column) = self.masked_column(expr)
+            && !self.bare.contains(&(expr as *const Expr))
+        {
+            return ControlFlow::Break(refusal(&column.value));
+        }
+        match expr {
+            Expr::Identifier(name) if self.is_relation(name) => {
+                ControlFlow::Break(whole_row(&name.value))
+            }
+            Expr::CompoundIdentifier(path) => {
+                let (Some(first), Some(last)) = (path.first(), path.last()) else {
+                    return ControlFlow::Continue(());
+                };
+                let is_qualified = self.is_relation(first);
+                let qualifiers = &path[..path.len() - 1];
+                let is_row = match is_qualified {
+                    true => ROW_SERIALIZERS.contains(&last.value.to_lowercase().as_str()),
+                    false => self.is_relation(last),
+                };
+                if is_row {
+                    return ControlFlow::Break(whole_row(&last.value));
+                }
+                // `email.id` reads the table named email, or a field of the column.
+                if is_qualified {
+                    self.account(qualifiers);
+                } else if let Some(name) = qualifiers.iter().find(|q| (self.is_masked)(&q.value)) {
+                    return ControlFlow::Break(refusal(&name.value));
+                }
+                ControlFlow::Continue(())
+            }
+            Expr::Wildcard(_) | Expr::QualifiedWildcard(..) => ControlFlow::Break(whole_row("*")),
+            Expr::Exists { subquery, .. } => {
+                self.tested.insert(&**subquery);
+                ControlFlow::Continue(())
+            }
+            Expr::Function(function) => {
+                self.check_function(&function.name)?;
+                let is_count = function.name.to_string().eq_ignore_ascii_case("count");
+                let FunctionArguments::List(list) = &function.args else {
+                    return ControlFlow::Continue(());
+                };
+                let takes_row = list.args.iter().any(|arg| {
+                    let (FunctionArg::Unnamed(value)
+                    | FunctionArg::Named { arg: value, .. }
+                    | FunctionArg::ExprNamed { arg: value, .. }) = arg;
+                    !matches!(value, FunctionArgExpr::Expr(_))
+                });
+                match takes_row && !is_count {
+                    true => ControlFlow::Break(whole_row("*")),
+                    false => ControlFlow::Continue(()),
+                }
+            }
+            _ => ControlFlow::Continue(()),
+        }
+    }
+}
+
+fn alias_list() -> String {
+    format!(
+        "{ACTIVE}: column alias lists on CTEs and table references are refused. Keep the original \
+         column names."
+    )
+}
+
+fn whole_row(name: &str) -> String {
+    format!(
+        "{ACTIVE}: reading the whole row `{name}` as a value is refused. Select its columns; if \
+         `{name}` is a column, write its table before it."
+    )
 }
 
 fn is_sql_driver(driver_id: &str) -> bool {
@@ -234,7 +664,7 @@ fn is_sql_driver(driver_id: &str) -> bool {
 
 fn refusal(column: &str) -> String {
     format!(
-        "Column masking is active on this connection: `{column}` may only be selected as a plain \
+        "{ACTIVE}: `{column}` may only be selected as a plain \
          column (no alias, expression, filter, sort, join condition or set operation). Its values \
          come back masked."
     )
@@ -249,126 +679,6 @@ fn word(token: &Token) -> Option<&Word> {
 
 fn is_kw(token: &Token, keyword: &str) -> bool {
     word(token).is_some_and(|w| w.quote_style.is_none() && w.value.eq_ignore_ascii_case(keyword))
-}
-
-/// Table references after FROM/JOIN (with their schema qualifiers and
-/// aliases): positions to skip, and names a bare projection must not use.
-fn relations(tokens: &[Token], depths: &[usize]) -> (HashSet<usize>, HashSet<String>) {
-    let mut positions = HashSet::new();
-    let mut names = HashSet::new();
-    let mut index = 0;
-    while index < tokens.len() {
-        if !(is_kw(&tokens[index], "FROM") || is_kw(&tokens[index], "JOIN")) {
-            index += 1;
-            continue;
-        }
-        let clause_depth = depths[index];
-        index += 1;
-        loop {
-            if !matches!(tokens.get(index), Some(Token::Word(_))) {
-                break;
-            }
-            while let Some(Token::Word(w)) = tokens.get(index) {
-                positions.insert(index);
-                if !matches!(tokens.get(index + 1), Some(Token::Period)) {
-                    names.insert(w.value.to_lowercase());
-                    index += 1;
-                    break;
-                }
-                index += 2;
-            }
-            if tokens.get(index).is_some_and(|t| is_kw(t, "AS")) {
-                index += 1;
-            }
-            if let Some(Token::Word(alias)) = tokens.get(index)
-                && alias.keyword == Keyword::NoKeyword
-            {
-                positions.insert(index);
-                names.insert(alias.value.to_lowercase());
-                index += 1;
-            }
-            if matches!(tokens.get(index), Some(Token::Comma)) && depths[index] == clause_depth {
-                index += 1;
-                continue;
-            }
-            break;
-        }
-    }
-    (positions, names)
-}
-
-/// Token positions of each SELECT list item, at every nesting level.
-fn projection_items(tokens: &[Token], depths: &[usize]) -> Vec<Vec<usize>> {
-    let mut items = Vec::new();
-    for (start, token) in tokens.iter().enumerate() {
-        if !is_kw(token, "SELECT") {
-            continue;
-        }
-        let depth = depths[start];
-        let mut current = Vec::new();
-        let mut index = start + 1;
-        while index < tokens.len() {
-            let token = &tokens[index];
-            if depths[index] < depth
-                || (depths[index] == depth
-                    && [
-                        "FROM", "WHERE", "GROUP", "ORDER", "LIMIT", "HAVING", "INTO", "UNION",
-                    ]
-                    .iter()
-                    .any(|k| is_kw(token, k)))
-            {
-                break;
-            }
-            if depths[index] == depth && matches!(token, Token::Comma) {
-                items.push(std::mem::take(&mut current));
-            } else if !(current.is_empty()
-                && depths[index] == depth
-                && (is_kw(token, "DISTINCT") || is_kw(token, "ALL")))
-            {
-                current.push(index);
-            }
-            index += 1;
-        }
-        if !current.is_empty() {
-            items.push(current);
-        }
-    }
-    items
-}
-
-/// `col`, `t.col`, `s.t.col`, optionally followed by `AS col` or `col` with
-/// the same name. Returns the position of the column word.
-fn bare_column(tokens: &[Token], item: &[usize]) -> Option<usize> {
-    let mut end = item.len();
-    let mut alias = None;
-    if end >= 3 && is_kw(&tokens[item[end - 2]], "AS") {
-        alias = word(&tokens[item[end - 1]]);
-        end -= 2;
-    } else if end >= 2
-        && matches!(tokens[item[end - 2]], Token::Word(_))
-        && matches!(tokens[item[end - 1]], Token::Word(_))
-    {
-        alias = word(&tokens[item[end - 1]]);
-        end -= 1;
-    }
-    let path = &item[..end];
-    if path.is_empty() || path.len().is_multiple_of(2) {
-        return None;
-    }
-    for (offset, position) in path.iter().enumerate() {
-        let expected_word = offset % 2 == 0;
-        match &tokens[*position] {
-            Token::Word(_) if expected_word => {}
-            Token::Period if !expected_word => {}
-            _ => return None,
-        }
-    }
-    let column = *path.last()?;
-    let name = &word(&tokens[column])?.value;
-    match alias {
-        Some(alias) if !alias.value.eq_ignore_ascii_case(name) => None,
-        _ => Some(column),
-    }
 }
 
 #[cfg(test)]
@@ -431,6 +741,127 @@ mod tests {
             "SELECT users FROM users",
         ] {
             assert!(check(query).is_err(), "{query} should be refused");
+        }
+    }
+
+    #[test]
+    fn a_value_cannot_leave_under_another_name() {
+        for (driver, query) in [
+            ("postgres", "SELECT u::text AS x FROM users u"),
+            ("postgres", "SELECT concat(u) FROM users u"),
+            ("postgres", "SELECT format('%s', u) FROM users u"),
+            ("postgres", "SELECT u.to_jsonb FROM users u"),
+            ("postgres", "SELECT (u).email AS x FROM users u"),
+            ("postgres", "SELECT x::text FROM (SELECT * FROM users) x"),
+            ("postgres", "SELECT ROW(u.*)::text FROM users u"),
+            (
+                "postgres",
+                "SELECT 1 AS a, 'x' AS b UNION ALL SELECT * FROM users",
+            ),
+            ("postgres", "SELECT 1 AS a, 'x' AS b UNION ALL TABLE users"),
+            (
+                "postgres",
+                "SELECT * FROM users INTERSECT SELECT 1, 'a@b.c'",
+            ),
+            ("postgres", "SELECT (SELECT email FROM users LIMIT 1) AS x"),
+            ("postgres", "SELECT ARRAY(SELECT email FROM users) AS x"),
+            (
+                "postgres",
+                "SELECT (WITH c AS (SELECT * FROM users) SELECT * FROM c) AS x",
+            ),
+            (
+                "postgres",
+                "SELECT query_to_xml('select 1', true, false, '')",
+            ),
+            ("postgres", r#"SELECT U&"\0065mail" AS x FROM users"#),
+            (
+                "postgres",
+                "SELECT most_common_vals FROM pg_catalog.pg_stats",
+            ),
+            ("postgres", "SELECT id, email FROM users ORDER BY 2"),
+            ("postgres", "SELECT * FROM users ORDER BY 2"),
+            (
+                "postgres",
+                "SELECT id FROM users JOIN (SELECT 'a' AS n) p USING (email)",
+            ),
+            ("postgres", "SELECT id FROM users NATURAL JOIN probes"),
+            (
+                "postgres",
+                "INSERT INTO notes (body) SELECT email FROM users",
+            ),
+            ("postgres", "INSERT INTO notes SELECT * FROM users"),
+            ("postgres", "CREATE TABLE c AS SELECT * FROM users"),
+            ("postgres", "UPDATE users u SET id = 1 RETURNING u::text"),
+            ("postgres", "UPDATE users SET id = 1 RETURNING new"),
+            ("postgres", "PREPARE p AS SELECT 1"),
+            ("mysql", "SELECT /*! email AS */ x FROM users"),
+            ("mysql", "PREPARE p FROM 'select 1'"),
+            ("mysql", r#"SELECT "email" AS x FROM users"#),
+            ("duckdb", "SELECT COLUMNS('ema(.*)') AS x FROM users"),
+            ("duckdb", "SELECT u::varchar FROM users u"),
+            ("duckdb", "SELECT * RENAME (email AS x) FROM users"),
+            ("duckdb", "SELECT email.domain FROM users"),
+            ("duckdb", "SUMMARIZE users"),
+            ("duckdb", "SELECT * FROM query('select 1')"),
+            ("sqlserver", "EXEC('select 1')"),
+            ("sqlserver", "SELECT * INTO copy FROM users"),
+            ("clickhouse", "SELECT * APPLY(toString) FROM users"),
+        ] {
+            let checked = check_agent_query(driver, query, &masking());
+            assert!(checked.is_err(), "{driver}: {query} should be refused");
+        }
+    }
+
+    #[test]
+    fn what_keeps_the_names_still_runs() {
+        for (driver, query) in [
+            (
+                "postgres",
+                "SELECT u.id, u.email FROM users u JOIN orders o ON o.owner = u.id",
+            ),
+            (
+                "postgres",
+                "WITH c AS (SELECT * FROM users) SELECT * FROM c ORDER BY id",
+            ),
+            (
+                "postgres",
+                "SELECT id FROM users u WHERE EXISTS (SELECT * FROM orders o WHERE o.owner = u.id)",
+            ),
+            (
+                "postgres",
+                "SELECT id FROM orders WHERE owner IN (SELECT id FROM users)",
+            ),
+            (
+                "postgres",
+                "SELECT id, count(*) AS n FROM orders GROUP BY 1 ORDER BY 2 DESC",
+            ),
+            ("postgres", "SELECT id FROM a UNION ALL SELECT id FROM b"),
+            (
+                "postgres",
+                "SELECT date_trunc('day', at), sum(total) FROM orders GROUP BY 1",
+            ),
+            (
+                "postgres",
+                "UPDATE users SET name = 'x' WHERE id = 1 RETURNING *",
+            ),
+            (
+                "postgres",
+                "INSERT INTO orders (owner) SELECT id FROM users",
+            ),
+            ("postgres", "EXPLAIN SELECT email FROM users"),
+            ("mysql", "SHOW TABLES"),
+            ("mysql", "DESCRIBE users"),
+            ("duckdb", "SELECT * EXCLUDE (email) FROM users"),
+            ("duckdb", "FROM users"),
+            ("sqlite", "PRAGMA table_info(users)"),
+            (
+                "sqlserver",
+                "SELECT TOP 10 [id], [email] FROM [dbo].[users]",
+            ),
+            ("clickhouse", "SELECT id, email FROM users LIMIT 10"),
+        ] {
+            let checked = check_agent_query(driver, query, &masking());
+            assert_eq!(checked, Ok(()), "{driver}: {query}");
         }
     }
 

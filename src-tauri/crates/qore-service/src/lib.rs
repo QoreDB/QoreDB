@@ -17,6 +17,7 @@ pub mod federation;
 pub mod governance;
 pub mod interceptor;
 pub mod license;
+pub mod local_files;
 pub mod masking_guard;
 pub mod metrics;
 pub mod migrations;

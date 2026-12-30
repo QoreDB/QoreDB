@@ -163,6 +163,18 @@ export const CHANGELOG: ChangelogEntry[] = [
         type: 'fix',
       },
       {
+        title: 'Masked columns stay masked for AI agents',
+        description:
+          'A query written by an AI agent could show a masked value under another name, for instance by turning a whole row into text. Such queries are now refused. In the assistant, text is withheld when a query renames or combines a sensitive column. An agent can no longer read files or URLs through DuckDB, nor end your open transaction with a schema change on MySQL.',
+        type: 'fix',
+      },
+      {
+        title: 'Notebook values follow the quoting of the database',
+        description:
+          'A value that held a backslash could end its quotes on MySQL, ClickHouse, BigQuery and Snowflake. Values are no longer written inside a text or a comment either, numbers excepted.',
+        type: 'fix',
+      },
+      {
         title: 'Missing translations',
         description:
           'A few buttons and messages showed an internal name such as common.refresh, and seven languages kept some texts in English. All languages are now complete.',

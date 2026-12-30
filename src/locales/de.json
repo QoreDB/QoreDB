@@ -3096,7 +3096,7 @@
       "dataTitle": "Mit KI geteilte Daten",
       "dataDescription": "Steuern Sie, welcher Datenbankkontext in KI-Anfragen enthalten sein darf.",
       "localDataNotice": "{{provider}} verarbeitet Anfragen lokal. Es werden keine Daten an einen Cloud-KI-Anbieter gesendet.",
-      "cloudDataNotice": "Schemakontext und freigegebene Beispieldaten können an {{provider}} gesendet werden.",
+      "cloudDataNotice": "Schemakontext, Ihre häufigsten Abfragen ohne ihre Werte und freigegebene Beispieldaten können an {{provider}} gesendet werden.",
       "local": "Lokal",
       "configured": "Konfiguriert",
       "notConfigured": "Nicht konfiguriert",

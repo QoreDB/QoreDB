@@ -14,6 +14,7 @@ import {
   type SearchResult,
 } from '@/components/Search/GlobalSearch';
 import { markVersionSeen, useCurrentChangelog, useWhatsNew } from '@/hooks/useWhatsNew';
+import type { Driver } from '@/lib/connection/drivers';
 import { shouldShowNewsletterPrompt } from '@/lib/newsletter';
 import { isOnboardingCompleted } from '@/lib/onboardingState';
 import {
@@ -39,6 +40,7 @@ interface AppOverlaysProps {
   onConnected: (sessionId: string, connection: SavedConnection) => void;
   onConnectionSaved: (connection: SavedConnection) => void;
   onSearchSelect: (result: SearchResult) => void | Promise<void>;
+  driver?: Driver | string;
   onSelectLibraryQuery: (query: string) => void;
   onNavigateToTable: (namespace: Namespace, tableName: string, searchFilter?: SearchFilter) => void;
   branches: Branch[];
@@ -52,6 +54,7 @@ export const AppOverlays = memo(function AppOverlays({
   onConnected,
   onConnectionSaved,
   onSearchSelect,
+  driver,
   onSelectLibraryQuery,
   onNavigateToTable,
   branches,
@@ -125,6 +128,7 @@ export const AppOverlays = memo(function AppOverlays({
       />
       <QueryLibraryModal
         isOpen={libraryModalOpen}
+        driver={driver}
         onClose={() => setLibraryModalOpen(false)}
         onSelectQuery={onSelectLibraryQuery}
       />

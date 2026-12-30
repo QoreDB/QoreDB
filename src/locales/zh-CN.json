@@ -3083,7 +3083,7 @@
       "dataTitle": "与 AI 共享的数据",
       "dataDescription": "控制哪些数据库上下文可以包含在 AI 请求中。",
       "localDataNotice": "{{provider}} 在本地处理请求，不会向云端 AI 提供商发送数据。",
-      "cloudDataNotice": "架构上下文和已启用的示例数据可能会发送给 {{provider}}。",
+      "cloudDataNotice": "架构上下文、您最常用的查询（不含具体值）以及已启用的示例数据可能会发送给 {{provider}}。",
       "local": "本地",
       "configured": "已配置",
       "notConfigured": "未配置",

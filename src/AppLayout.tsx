@@ -1228,6 +1228,7 @@ export function AppLayout() {
         onConnected={handleConnected}
         onConnectionSaved={handleConnectionSaved}
         onSearchSelect={handleSearchSelect}
+        driver={driver}
         onSelectLibraryQuery={query => {
           if (sessionId) openTab(createQueryTab(query));
         }}

@@ -31,7 +31,8 @@ pub fn fingerprint_query(query: &str, driver_id: &str) -> String {
     hex_prefix(&digest, PREFIX_HEX_LEN)
 }
 
-fn normalize(query: &str, driver_id: &str) -> String {
+/// The query with `?` in place of its values.
+pub fn normalize(query: &str, driver_id: &str) -> String {
     let driver = driver_id.to_ascii_lowercase();
     match driver.as_str() {
         "mongodb" | "documentdb" => normalize_mongo(query),

@@ -32,7 +32,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
 
-sqlparser = "0.60"
+sqlparser = { version = "0.60", features = ["visitor"] }
 url = "2"
 jsonwebtoken = "9"
 rsa = "0.10"

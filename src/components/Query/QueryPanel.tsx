@@ -1657,6 +1657,7 @@ export function QueryPanel({
 
       <QueryLibraryModal
         isOpen={libraryOpen}
+        driver={dialect}
         onClose={() => setLibraryOpen(false)}
         onSelectQuery={q => setQuery(q)}
       />

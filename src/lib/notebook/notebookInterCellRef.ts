@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { Driver } from '@/lib/connection/drivers';
+import { replaceValues } from '@/lib/query/queryParameters';
+import { quoteSqlString } from '@/lib/query/sqlStringLiteral';
 import type { CellType, NotebookCell, NotebookVariable, QoreNotebook } from './notebookTypes';
-import { extractVariableReferences, substituteVariables } from './notebookVariables';
+import { extractVariableReferences, variableValue } from './notebookVariables';
 
 function referenceCell(cells: NotebookCell[], label: string, column: string) {
   const matches = cells.filter(c => c.config?.label === label);
@@ -89,45 +92,47 @@ export function invalidateNotebookDependents(prev: QoreNotebook, next: QoreNoteb
   };
 }
 
-/** Resolve only tokens present in the source, never text inserted by another token. */
+/**
+ * Resolves variables and inter-cell references: `$users.id` gives the values of
+ * that column in the last result of the cell, as `(1, 2, 3)`. Only the tokens of
+ * the source are read, never text inserted by another one.
+ */
 export function resolveNotebookReferences(
   source: string,
   variables: Record<string, NotebookVariable>,
-  cells: NotebookCell[]
+  cells: NotebookCell[],
+  driver?: Driver | string
 ): string {
-  return source.replace(/\{\{\w+\}\}|(?<!\$)\$\w+(\.\w+)?/g, (match, column) =>
-    column ? resolveInterCellReferences(match, cells) : substituteVariables(match, variables)
+  return replaceValues(
+    source,
+    /\{\{(\w+)\}\}|(?<!\$)\$(\w+)(?:\.(\w+))?/g,
+    ([, braced, name, column]) =>
+      column
+        ? columnValues(cells, name, column, driver)
+        : variableValue(variables, braced ?? name, driver),
+    driver
   );
 }
 
-/**
- * Resolve inter-cell references in a source string.
- * Pattern: $label.column → values from the referenced cell's lastResult.
- *
- * Example: $users.id → (1, 2, 3)  (formatted for SQL IN clause)
- */
-export function resolveInterCellReferences(source: string, cells: NotebookCell[]): string {
-  return source.replace(/(?<!\$)\$(\w+)\.(\w+)/g, (match, label: string, column: string) => {
-    const cell = referenceCell(cells, label, column);
-    if (!cell?.lastResult || cell.lastResult.type !== 'table') return match;
+function columnValues(
+  cells: NotebookCell[],
+  label: string,
+  column: string,
+  driver?: Driver | string
+): string | null {
+  const result = referenceCell(cells, label, column)?.lastResult;
+  if (result?.type !== 'table' || !result.rows) return null;
+  const colIndex = result.columns?.findIndex(c => c.name === column) ?? -1;
+  if (colIndex < 0) return null;
 
-    const { columns, rows } = cell.lastResult;
-    if (!columns || !rows) return match;
-
-    const colIndex = columns.findIndex(c => c.name === column);
-    if (colIndex < 0) return match;
-
-    const values = rows.map(r => {
-      const val = r.values[colIndex];
-      if (val === null || val === undefined) return 'NULL';
-      if (typeof val === 'string') return `'${val.replace(/'/g, "''")}'`;
-      return String(val);
-    });
-
-    if (values.length === 0) return 'NULL';
-    if (values.length === 1) return values[0];
-    return `(${values.join(', ')})`;
+  const values = result.rows.map(row => {
+    const value = row.values[colIndex];
+    if (value === null || value === undefined) return 'NULL';
+    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+    return quoteSqlString(typeof value === 'string' ? value : JSON.stringify(value), driver);
   });
+  if (values.length === 0) return 'NULL';
+  return values.length === 1 ? values[0] : `(${values.join(', ')})`;
 }
 
 export function findInterCellReferences(source: string): Array<{ label: string; column: string }> {

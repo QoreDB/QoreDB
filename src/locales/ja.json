@@ -3083,7 +3083,7 @@
       "dataTitle": "AI と共有するデータ",
       "dataDescription": "AI リクエストに含めることのできるデータベースコンテキストを管理します。",
       "localDataNotice": "{{provider}} はリクエストをローカルで処理します。クラウド AI プロバイダーには送信されません。",
-      "cloudDataNotice": "スキーマ情報と許可されたサンプルデータが {{provider}} に送信される場合があります。",
+      "cloudDataNotice": "スキーマ情報、値を除いた頻繁に使うクエリ、許可されたサンプルデータが {{provider}} に送信される場合があります。",
       "local": "ローカル",
       "configured": "設定済み",
       "notConfigured": "未設定",

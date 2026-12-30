@@ -16,7 +16,9 @@
     "ssoFailed": "SSO 로그인 실패: {{error}}",
     "submitting": "잠시만 기다려 주세요…",
     "forgotPassword": "비밀번호를 잊으셨나요?",
-    "forgotPasswordHelp": "비밀번호를 재설정하려면 관리자에게 문의하세요."
+    "forgotPasswordHelp": "비밀번호를 재설정하려면 관리자에게 문의하세요.",
+    "serverToken": "서버 토큰",
+    "serverTokenHint": "서버의 QORE_SERVER_TOKEN 값입니다."
   },
   "cache": {
     "title": "쿼리 결과 캐시",
@@ -287,6 +289,7 @@
     "updateSuccess": "연결이 업데이트되었습니다",
     "failedRetrieveCredentials": "자격 증명을 가져오지 못했습니다",
     "failedRetrieveCredentialsEdit": "편집용 자격 증명을 가져오지 못했습니다",
+    "destinationChanged": "비밀번호를 저장한 뒤 이 연결의 서버가 변경되었습니다. 확인한 다음 비밀번호를 다시 입력하세요.",
     "menu": {
       "testConnection": "연결 테스트",
       "edit": "편집",
@@ -1171,7 +1174,7 @@
     "localData": {
       "title": "로컬 데이터 및 디스크 저장소",
       "description": "app_data_dir의 카테고리별 디스크 사용량을 확인하고 개별적으로 정리합니다.",
-      "securityNotice": "vault.enc의 자격 증명은 AES-256-GCM으로 암호화되어 저장됩니다. 아래 항목은 비밀 마스킹 및 보존 한도가 적용된 로컬 파일로 저장됩니다.",
+      "securityNotice": "비밀번호는 시스템 키체인에 저장되며 이 파일에는 포함되지 않습니다. 아래 항목은 암호화되지 않은 로컬 파일입니다. 로그는 비밀 정보를 제외하고 저장되며 보존 한도가 적용됩니다.",
       "totalUsage": "총 로컬 저장소: {{size}}",
       "fileCount": "파일 {{count}}개",
       "purge": "정리",
@@ -2158,7 +2161,7 @@
       "title": "로컬 우선 · 기본 안전",
       "subtitle": "프로덕션 데이터는 신중한 도구가 필요합니다. QoreDB의 보호 방식입니다.",
       "vaultTitle": "OS 키체인에 저장된 자격 증명",
-      "vaultDesc": "비밀번호는 Argon2로 암호화되어 시스템 볼트에 저장됩니다 — 디스크에 평문으로 저장되지 않습니다.",
+      "vaultDesc": "비밀번호는 시스템 키체인에 저장됩니다 — 디스크에 평문으로 저장되지 않습니다.",
       "guardsTitle": "프로덕션 안전 규칙",
       "guardsDesc": "위험한 쿼리는 프로덕션에서 두 번 확인을 거쳐 실행됩니다. 토글 하나로 모든 연결을 읽기 전용 모드로 설정하세요.",
       "sandboxTitle": "샌드박스 모드",

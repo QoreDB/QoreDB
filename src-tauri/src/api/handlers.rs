@@ -144,6 +144,13 @@ pub async fn handle_endpoint(
         ))
     })?;
 
+    // Endpoints of an older version were not checked when they were created.
+    extract_placeholders(&endpoint.query_source)
+        .and_then(|names| {
+            let driver = dialect.safety_driver_id();
+            check_placeholder_positions(driver, &endpoint.query_source, &names)
+        })
+        .map_err(ApiError::BadRequest)?;
     let final_sql = substitute_params(&endpoint, &params, dialect)?;
 
     let analysis = sql_safety::analyze_sql(dialect.safety_driver_id(), &final_sql)
@@ -247,6 +254,7 @@ pub(crate) fn validate_endpoint_definition(
     let dialect = ParamDialect::from_driver_id(driver_id)
         .ok_or_else(|| format!("driver {driver_id} is not supported by Instant Data API"))?;
     let placeholders = extract_placeholders(query_source)?;
+    check_placeholder_positions(dialect.safety_driver_id(), query_source, &placeholders)?;
     let mut declared = HashSet::with_capacity(params.len());
     let mut values = HashMap::with_capacity(params.len());
 
@@ -309,6 +317,39 @@ pub(crate) fn validate_endpoint_definition(
         return Err("Instant Data API endpoint queries must return rows".to_string());
     }
     Ok(())
+}
+
+/// A placeholder stands for a whole value. In a string, a quoted name or a
+/// comment, the value of a request would end it and be read as SQL.
+fn check_placeholder_positions(
+    driver_id: &str,
+    query_source: &str,
+    placeholders: &[String],
+) -> Result<(), String> {
+    const MARK: &str = "qoredb_placeholder_";
+    if query_source.contains(MARK) {
+        return Err(format!("a query cannot contain `{MARK}`"));
+    }
+    let marked = placeholders
+        .iter()
+        .enumerate()
+        .fold(query_source.to_string(), |sql, (index, name)| {
+            sql.replace(&format!("{{{{{name}}}}}"), &format!(" {MARK}{index} "))
+        });
+    let expected = marked.matches(MARK).count();
+    let bare = sql_safety::bare_words(driver_id, &marked)
+        .map_err(|error| format!("invalid query: {error}"))?
+        .iter()
+        .filter(|word| word.starts_with(MARK))
+        .count();
+    match bare == expected {
+        true => Ok(()),
+        false => Err(
+            "a parameter stands for a whole value: write it outside of quotes and comments, for \
+             example `LIKE '%' || {{name}} || '%'`"
+                .to_string(),
+        ),
+    }
 }
 
 fn valid_param_name(name: &str) -> bool {

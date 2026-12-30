@@ -88,6 +88,8 @@ function authHeaders(): Record<string, string> {
 
 export interface AuthStatus {
   setupRequired: boolean;
+  /** Creating the first administrator asks for the token of the server. */
+  setupTokenRequired?: boolean;
   ssoEnabled: boolean;
 }
 
@@ -103,10 +105,17 @@ export async function webAuthStatus(): Promise<AuthStatus> {
   return (await res.json()) as AuthStatus;
 }
 
-export async function webRegister(email: string, password: string): Promise<void> {
+export async function webRegister(
+  email: string,
+  password: string,
+  serverToken?: string
+): Promise<void> {
   const res = await fetch('/api/auth/register', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(serverToken ? { Authorization: `Bearer ${serverToken}` } : {}),
+    },
     body: JSON.stringify({ email, password }),
   });
   if (!res.ok) throw new Error(await errorMessage(res, 'auth/register'));

@@ -52,7 +52,7 @@ export function addToHistory(entry: Omit<HistoryEntry, 'id'>): HistoryEntry {
   const newEntry: HistoryEntry = {
     ...entry,
     id: generateId(),
-    query: shouldStoreHistory() ? redactQuery(entry.query) : entry.query,
+    query: shouldStoreHistory() ? redactQuery(entry.query, entry.driver) : entry.query,
     error: entry.error ? redactText(entry.error) : undefined,
   };
 
@@ -113,7 +113,7 @@ export function toggleFavorite(id: string): boolean {
     if (entry) {
       favorites.unshift({
         ...entry,
-        query: redactQuery(entry.query),
+        query: redactQuery(entry.query, entry.driver),
       });
       localStorage.setItem(getFavoritesStorageKey(), JSON.stringify(favorites));
     }

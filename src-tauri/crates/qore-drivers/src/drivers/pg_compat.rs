@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use futures::StreamExt;
 use sqlx::pool::PoolConnection;
-use sqlx::postgres::{PgPool, PgPoolOptions, PgRow, PgTypeInfo, Postgres};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgRow, PgTypeInfo, Postgres};
 use sqlx::{ConnectOptions, Connection, Executor, PgConnection, Row, SqlSafeStr, Statement};
 use tokio::sync::{Mutex, RwLock};
 
@@ -189,11 +189,12 @@ pub async fn create_pg_pool(
     classify_auth_error: bool,
     run_test_query: bool,
 ) -> EngineResult<PgPool> {
+    let options = connect_options(conn_str, std::env::var_os("PGHOSTADDR").is_some()).await?;
     let pool = PgPoolOptions::new()
         .max_connections(max_connections)
         .min_connections(min_connections)
         .acquire_timeout(std::time::Duration::from_secs(acquire_timeout_secs))
-        .connect(conn_str)
+        .connect_with(options)
         .await
         .map_err(|e| {
             let msg = pg_error_message(&e);
@@ -212,6 +213,23 @@ pub async fn create_pg_pool(
     }
 
     Ok(pool)
+}
+
+/// `PGHOSTADDR` in the environment would win over the host of the connection, and
+/// the client has no way to ignore it but to be given an address.
+async fn connect_options(conn_str: &str, has_hostaddr: bool) -> EngineResult<PgConnectOptions> {
+    let failed = |e: &dyn std::fmt::Display| EngineError::connection_failed(e.to_string());
+    let options: PgConnectOptions = conn_str.parse().map_err(|e: sqlx::Error| failed(&e))?;
+    if !has_hostaddr || conn_str.contains("hostaddr=") {
+        return Ok(options);
+    }
+    let host = options.get_host().trim_matches(['[', ']']).to_string();
+    let address = tokio::net::lookup_host((host.as_str(), options.get_port()))
+        .await
+        .map_err(|e| failed(&e))?
+        .next()
+        .ok_or_else(|| failed(&format!("No address found for {host}")))?;
+    Ok(options.hostaddr(address.ip()))
 }
 
 pub async fn get_session(
@@ -2792,7 +2810,7 @@ mod tests {
         assert_eq!(params["sslrootcert"], "/certs/ca.crt");
         assert_eq!(params["sslcert"], r"C:\Users\me\My Certs\client&1.crt");
         assert_eq!(params["sslkey"], "/certs/client#key.pem");
-        sqlx::postgres::PgConnectOptions::from_str(&conn_str).unwrap();
+        PgConnectOptions::from_str(&conn_str).unwrap();
 
         let disabled = build_pg_connection_string(
             &ConnectionConfig {

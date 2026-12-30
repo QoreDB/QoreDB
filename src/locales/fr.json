@@ -16,7 +16,9 @@
     "ssoFailed": "Échec de la connexion SSO : {{error}}",
     "submitting": "Veuillez patienter…",
     "forgotPassword": "Mot de passe oublié ?",
-    "forgotPasswordHelp": "Contacte ton administrateur pour réinitialiser ton mot de passe."
+    "forgotPasswordHelp": "Contacte ton administrateur pour réinitialiser ton mot de passe.",
+    "serverToken": "Jeton du serveur",
+    "serverTokenHint": "La valeur de QORE_SERVER_TOKEN sur le serveur."
   },
   "cache": {
     "title": "Cache des résultats",
@@ -312,6 +314,7 @@
     "updateSuccess": "Connexion mise à jour",
     "failedRetrieveCredentials": "Échec de la récupération des identifiants",
     "failedRetrieveCredentialsEdit": "Échec de la récupération des identifiants pour modification",
+    "destinationChanged": "Le serveur de cette connexion a changé depuis l’enregistrement du mot de passe. Vérifiez-le, puis saisissez à nouveau le mot de passe.",
     "menu": {
       "testConnection": "Tester la connexion",
       "edit": "Modifier",
@@ -1207,7 +1210,7 @@
     "localData": {
       "title": "Données locales & stockage disque",
       "description": "Consultez l’occupation disque dans app_data_dir par catégorie et purgez granulairement les données locales.",
-      "securityNotice": "Les identifiants (vault.enc) et exports partagés sont chiffrés au repos (AES-256-GCM). Les catégories ci-dessous sont stockées en fichiers locaux avec masquage des secrets et plafonds de rétention.",
+      "securityNotice": "Les mots de passe sont dans le trousseau du système, jamais dans ces fichiers. Les catégories ci-dessous sont des fichiers locaux non chiffrés ; les journaux sont enregistrés sans les secrets, avec une durée de conservation limitée.",
       "totalUsage": "Stockage local total : {{size}}",
       "fileCount": "{{count}} fichiers",
       "purge": "Purger",
@@ -2184,7 +2187,7 @@
       "title": "Local-first, sûr par défaut",
       "subtitle": "Les données de production méritent un outil rigoureux. Voici comment QoreDB les protège.",
       "vaultTitle": "Identifiants dans le keychain OS",
-      "vaultDesc": "Les mots de passe sont chiffrés avec Argon2 et stockés dans le vault système — jamais en clair sur disque.",
+      "vaultDesc": "Les mots de passe sont stockés dans le trousseau du système — jamais en clair sur le disque.",
       "guardsTitle": "Règles de sécurité production",
       "guardsDesc": "Les requêtes dangereuses sont détectées et confirmées deux fois en prod. Mode lecture seule activable pour toute connexion.",
       "sandboxTitle": "Mode Sandbox",

@@ -16,7 +16,9 @@
     "ssoFailed": "SSO ログインに失敗しました：{{error}}",
     "submitting": "お待ちください…",
     "forgotPassword": "パスワードをお忘れですか？",
-    "forgotPasswordHelp": "パスワードを再設定するには管理者に連絡してください。"
+    "forgotPasswordHelp": "パスワードを再設定するには管理者に連絡してください。",
+    "serverToken": "サーバートークン",
+    "serverTokenHint": "サーバー上の QORE_SERVER_TOKEN の値です。"
   },
   "cache": {
     "title": "クエリ結果キャッシュ",
@@ -287,6 +289,7 @@
     "updateSuccess": "接続を更新しました",
     "failedRetrieveCredentials": "認証情報の取得に失敗しました",
     "failedRetrieveCredentialsEdit": "編集用の認証情報の取得に失敗しました",
+    "destinationChanged": "パスワードの保存後に、この接続のサーバーが変更されました。確認してから、パスワードを再入力してください。",
     "menu": {
       "testConnection": "接続テスト",
       "edit": "編集",
@@ -1171,7 +1174,7 @@
     "localData": {
       "title": "ローカルデータとディスク使用量",
       "description": "app_data_dir 内のカテゴリ別ディスク使用量を確認し、個別にパージします。",
-      "securityNotice": "vault.enc 内の認証情報は AES-256-GCM で暗号化されています。以下のカテゴリは機密マスクと保持制限付きのローカルファイルとして保存されます。",
+      "securityNotice": "パスワードはシステムのキーチェーンに保存され、これらのファイルには含まれません。以下のカテゴリは暗号化されていないローカルファイルです。ログは機密情報を除いて保存され、保持制限があります。",
       "totalUsage": "ローカルストレージ合計: {{size}}",
       "fileCount": "{{count}} ファイル",
       "purge": "パージ",
@@ -2158,7 +2161,7 @@
       "title": "ローカルファーストで安全がデフォルト",
       "subtitle": "本番データには慎重なツールが必要です。QoreDB の保護方法をご紹介します。",
       "vaultTitle": "OS キーチェーンに保存する認証情報",
-      "vaultDesc": "パスワードは Argon2 で暗号化され、システムの Vault に保存されます — ディスクに平文で保存されることはありません。",
+      "vaultDesc": "パスワードはシステムのキーチェーンに保存されます — ディスクに平文で保存されることはありません。",
       "guardsTitle": "本番環境の安全ルール",
       "guardsDesc": "危険なクエリは本番環境で二重に確認されます。ワントグルでどの接続も読み取り専用モードに切り替え可能。",
       "sandboxTitle": "サンドボックスモード",

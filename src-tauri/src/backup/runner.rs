@@ -357,6 +357,8 @@ async fn spawn_and_stream(
     let job_id = Uuid::new_v4().to_string();
 
     let mut command = Command::new(&binary);
+    // It would win over the host of the connection.
+    command.env_remove("PGHOSTADDR");
     command.args(&args);
     command.kill_on_drop(true);
 

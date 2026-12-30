@@ -16,7 +16,9 @@
     "ssoFailed": "SSO-Anmeldung fehlgeschlagen: {{error}}",
     "submitting": "Bitte warten…",
     "forgotPassword": "Passwort vergessen?",
-    "forgotPasswordHelp": "Wende dich an deinen Administrator, um dein Passwort zurückzusetzen."
+    "forgotPasswordHelp": "Wende dich an deinen Administrator, um dein Passwort zurückzusetzen.",
+    "serverToken": "Server-Token",
+    "serverTokenHint": "Der Wert von QORE_SERVER_TOKEN auf dem Server."
   },
   "cache": {
     "title": "Abfrage-Ergebniscache",
@@ -287,6 +289,7 @@
     "updateSuccess": "Verbindung aktualisiert",
     "failedRetrieveCredentials": "Zugangsdaten konnten nicht abgerufen werden",
     "failedRetrieveCredentialsEdit": "Zugangsdaten zum Bearbeiten konnten nicht abgerufen werden",
+    "destinationChanged": "Der Server dieser Verbindung hat sich geändert, seit das Passwort gespeichert wurde. Prüfen Sie ihn und geben Sie das Passwort erneut ein.",
     "menu": {
       "testConnection": "Verbindung testen",
       "edit": "Bearbeiten",
@@ -1182,7 +1185,7 @@
     "localData": {
       "title": "Lokale Daten & Speicherplatz",
       "description": "Speicherbelegung in app_data_dir nach Kategorie prüfen und gezielt bereinigen.",
-      "securityNotice": "Zugangsdaten in vault.enc sind im Ruhezustand verschlüsselt (AES-256-GCM). Die folgenden Kategorien werden lokal mit Geheimnis-Schwärzung und Aufbewahrungslimits gespeichert.",
+      "securityNotice": "Passwörter liegen im Schlüsselbund Ihres Systems, nie in diesen Dateien. Die folgenden Kategorien sind lokale, unverschlüsselte Dateien; Protokolle werden ohne Geheimnisse gespeichert und unterliegen Aufbewahrungslimits.",
       "totalUsage": "Lokaler Gesamtspeicher: {{size}}",
       "fileCount": "{{count}} Dateien",
       "purge": "Bereinigen",
@@ -2171,7 +2174,7 @@
       "title": "Local-first und standardmäßig sicher",
       "subtitle": "Produktionsdaten verdienen ein sorgfältiges Tool. So schützt QoreDB sie.",
       "vaultTitle": "Zugangsdaten in Ihrem OS-Schlüsselbund",
-      "vaultDesc": "Passwörter werden mit Argon2 verschlüsselt und im System-Vault gespeichert — nie als Klartext auf der Festplatte.",
+      "vaultDesc": "Passwörter werden im Schlüsselbund Ihres Systems gespeichert — nie als Klartext auf der Festplatte.",
       "guardsTitle": "Produktionssicherheitsregeln",
       "guardsDesc": "Gefährliche Abfragen werden erkannt und in der Produktion zweifach bestätigt. Schreibgeschützter Modus für jede Verbindung mit einem Umschalter.",
       "sandboxTitle": "Sandbox-Modus",

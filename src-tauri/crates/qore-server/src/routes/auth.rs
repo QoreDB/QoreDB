@@ -2,9 +2,11 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::{HeaderMap, header::AUTHORIZATION};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::auth::parse_bearer;
 use crate::controlplane::auth::{issue_jwt, verify_password};
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -42,10 +44,11 @@ pub async fn login(
 }
 
 /// Bootstrap registration: allowed only while the instance has no users, where
-/// it creates the first admin. Once any user exists it is closed (403) and
+/// it creates the first admin, and only to who holds the server token. Once any user exists it is closed (403) and
 /// further accounts are created through the admin API.
 pub async fn register(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let count = state
@@ -56,6 +59,14 @@ pub async fn register(
     if count > 0 {
         return Err(ApiError::forbidden("registration is closed"));
     }
+    let bearer = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(parse_bearer);
+    state
+        .config
+        .may_register(bearer)
+        .map_err(ApiError::forbidden)?;
     let user = state
         .control
         .create_user(&req.email, &req.password, true)
@@ -76,6 +87,7 @@ pub async fn status(State(state): State<AppState>) -> Result<Json<Value>, ApiErr
         .map_err(ApiError::internal)?;
     Ok(Json(json!({
         "setupRequired": count == 0,
+        "setupTokenRequired": !state.config.token_generated,
         "ssoEnabled": state.oidc.is_some(),
     })))
 }

@@ -40,6 +40,13 @@ pub struct ControlStore {
     pool: SqlitePool,
 }
 
+fn check_length(password: &str) -> Result<(), String> {
+    match password.chars().count() < 8 {
+        true => Err("password must be at least 8 characters".to_string()),
+        false => Ok(()),
+    }
+}
+
 impl ControlStore {
     pub async fn open(path: &Path) -> Result<Self, String> {
         if let Some(parent) = path.parent() {
@@ -68,6 +75,7 @@ impl ControlStore {
         is_admin: bool,
     ) -> Result<User, String> {
         let id = Uuid::new_v4().to_string();
+        check_length(password)?;
         let hash = hash_password(password)?;
         sqlx::query("INSERT INTO users (id, email, pw_hash, is_admin) VALUES (?, ?, ?, ?)")
             .bind(&id)
@@ -86,6 +94,7 @@ impl ControlStore {
 
     /// Replace a user's password hash. Errors if no user matches the email.
     pub async fn set_password(&self, email: &str, new_password: &str) -> Result<(), String> {
+        check_length(new_password)?;
         let hash = hash_password(new_password)?;
         let result = sqlx::query("UPDATE users SET pw_hash = ? WHERE email = ?")
             .bind(&hash)
@@ -231,10 +240,14 @@ mod tests {
     async fn user_and_grant_resolution() {
         let (_dir, store) = store().await;
 
-        let user = store.create_user("a@b.c", "pw", false).await.unwrap();
+        assert!(store.create_user("a@b.c", "short", false).await.is_err());
+        let user = store
+            .create_user("a@b.c", "long-enough", false)
+            .await
+            .unwrap();
         let (found, hash) = store.find_user_by_email("a@b.c").await.unwrap().unwrap();
         assert_eq!(found.id, user.id);
-        assert!(verify_password("pw", &hash));
+        assert!(verify_password("long-enough", &hash));
         assert!(!verify_password("nope", &hash));
 
         let role = store.create_role("analysts").await.unwrap();
@@ -252,7 +265,10 @@ mod tests {
     #[tokio::test]
     async fn write_supersedes_read_across_roles() {
         let (_dir, store) = store().await;
-        let user = store.create_user("a@b.c", "pw", false).await.unwrap();
+        let user = store
+            .create_user("a@b.c", "long-enough", false)
+            .await
+            .unwrap();
         let r1 = store.create_role("r1").await.unwrap();
         let r2 = store.create_role("r2").await.unwrap();
         store.assign_role(&user.id, &r1.id).await.unwrap();
@@ -274,7 +290,10 @@ mod tests {
     async fn count_users_tracks_inserts() {
         let (_dir, store) = store().await;
         assert_eq!(store.count_users().await.unwrap(), 0);
-        store.create_user("a@b.c", "pw", true).await.unwrap();
+        store
+            .create_user("a@b.c", "long-enough", true)
+            .await
+            .unwrap();
         assert_eq!(store.count_users().await.unwrap(), 1);
     }
 }

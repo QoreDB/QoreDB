@@ -16,7 +16,9 @@
     "ssoFailed": "Falha ao entrar com SSO: {{error}}",
     "submitting": "Aguarde…",
     "forgotPassword": "Esqueceu a senha?",
-    "forgotPasswordHelp": "Entre em contato com seu administrador para redefinir sua senha."
+    "forgotPasswordHelp": "Entre em contato com seu administrador para redefinir sua senha.",
+    "serverToken": "Token do servidor",
+    "serverTokenHint": "O valor de QORE_SERVER_TOKEN no servidor."
   },
   "cache": {
     "title": "Cache de resultados",
@@ -287,6 +289,7 @@
     "updateSuccess": "Conexão atualizada",
     "failedRetrieveCredentials": "Falha ao recuperar credenciais",
     "failedRetrieveCredentialsEdit": "Falha ao recuperar credenciais para edição",
+    "destinationChanged": "O servidor desta conexão mudou desde que a senha foi salva. Confira-o e digite a senha novamente.",
     "menu": {
       "testConnection": "Testar Conexão",
       "edit": "Editar",
@@ -1182,7 +1185,7 @@
     "localData": {
       "title": "Dados Locais e Armazenamento",
       "description": "Inspecione o uso de disco em app_data_dir por categoria e limpe dados locais.",
-      "securityNotice": "As credenciais em vault.enc são criptografadas em repouso (AES-256-GCM). As categorias abaixo são armazenadas localmente com redação de segredos e limites de retenção.",
+      "securityNotice": "As senhas ficam no chaveiro do sistema, nunca nestes arquivos. As categorias abaixo são arquivos locais não criptografados; os registros são salvos sem segredos e com limites de retenção.",
       "totalUsage": "Armazenamento local total: {{size}}",
       "fileCount": "{{count}} arquivos",
       "purge": "Limpar",
@@ -2172,7 +2175,7 @@
       "title": "Local primeiro e seguro por padrão",
       "subtitle": "Dados de produção merecem uma ferramenta cuidadosa. Veja como o QoreDB os protege.",
       "vaultTitle": "Credenciais no cofre do SO",
-      "vaultDesc": "As senhas são criptografadas com Argon2 e armazenadas no cofre do sistema — nunca em texto simples no disco.",
+      "vaultDesc": "As senhas são armazenadas no chaveiro do sistema — nunca em texto simples no disco.",
       "guardsTitle": "Regras de segurança em produção",
       "guardsDesc": "Consultas perigosas são detectadas e confirmadas duas vezes em produção. Modo somente leitura para qualquer conexão com um único clique.",
       "sandboxTitle": "Modo Sandbox",

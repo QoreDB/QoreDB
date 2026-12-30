@@ -71,7 +71,13 @@ QoreDB is a desktop application (Tauri/Rust) that connects to user databases. Th
   - CSP restricts network origins for the webview itself.
   - **Current limitation**: Custom share providers currently accept both `http` and `https`; deployments should prefer HTTPS-only endpoints.
 
-### 7. Agent Surfaces (MCP Server and CLI)
+### 7. Shared Workspaces
+
+- **Threat**: The connection files of a `.qoredb` workspace are versioned with the project. Whoever can edit them could point a connection at their own server, and receive the password a teammate saved for it.
+- **Mitigation**: The keyring entry records where its secrets may be sent (driver, host, port, TLS, tunnel, proxy and driver options). When the file no longer matches, every surface refuses to use them until the user enters the password again. Entries of older versions are recorded at their first use.
+- **Current limitation**: The other fields (read-only, environment, masking, agent exposure) are followed as they stand in the file: review them like any other change.
+
+### 8. Agent Surfaces (MCP Server and CLI)
 
 - **Threat**: An AI agent, or any local process able to launch `qore-mcp` or `qore`, reads data it should not, or is steered by hostile data into damaging queries.
 - **Mitigation**:
@@ -101,8 +107,8 @@ All persistent application files live under `paths::app_data_dir()` (`com.qoredb
 
 | Subpath | Purpose | Encrypted at rest | Redaction & Retention Guarantees |
 | --- | --- | --- | --- |
-| `vault.enc` | Connection metadata & encrypted credentials when master password is set | Yes (`AES-256-GCM` + `Argon2id`) | Secrets stored in OS Keychain or encrypted vault |
-| `share/` | Temporary prepared encrypted exports | Yes (`AES-256-GCM`) | Cleaned up after upload or cancellation |
+| `vault.enc` | Credentials, only when `QORE_VAULT_KEY` replaces the OS keychain (server, headless) | Yes (`XChaCha20-Poly1305` + `Argon2id`) | Otherwise secrets are stored in the OS keychain |
+| `share/` | Temporary prepared exports | No | Cleaned up after upload or cancellation |
 | `time-travel/` | Local before/after mutation changelog (`*.jsonl`) | No | Sensitive & masked columns redacted prior to capture; bounded by retention days, max entries, and max file size; purgeable from Settings |
 | `replays/` | Query Replay Lab captures and run reports | No | Scoped per workspace (`project_id`); configurable secret redaction policy (`redact` / `strip` / `raw`); purgeable from Settings |
 | `snapshots/` | Manually saved result-set snapshots (`*.json`) | No | Explicit user-initiated saves; purgeable individually or in bulk from Settings |

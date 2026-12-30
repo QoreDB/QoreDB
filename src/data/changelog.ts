@@ -175,6 +175,36 @@ export const CHANGELOG: ChangelogEntry[] = [
         type: 'fix',
       },
       {
+        title: 'A saved password stays with its server',
+        description:
+          'In a shared workspace, the connection file can be edited by others. When its server, encryption or tunnel changed since the password was saved, QoreDB no longer sends the password: it asks you to check the connection and to enter it again. The PGHOSTADDR variable of the system no longer redirects PostgreSQL connections either.',
+        type: 'fix',
+      },
+      {
+        title: 'Plugins ask again when they want more',
+        description:
+          'An update that asks for other hosts, folders or secrets loses the consent given before, and a plugin installed from the marketplace now shows what it asks for. A plugin can no longer reach a host you did not approve through a redirect.',
+        type: 'fix',
+      },
+      {
+        title: 'Fewer secrets in the history and the logs',
+        description:
+          'Passwords written between double quotes or dollar signs, after an escaped quote, in a search request or in a Redis HELLO are now removed from what QoreDB stores.',
+        type: 'fix',
+      },
+      {
+        title: 'Parameters of the local API',
+        description:
+          'An endpoint with a parameter inside quotes or a comment is refused: the value of a request could change the query.',
+        type: 'fix',
+      },
+      {
+        title: 'First administrator of QoreDB Server',
+        description:
+          'Creating the first account now asks for the token of the server, so nobody else can take a new instance. Without a token, it is only possible from the machine itself.',
+        type: 'fix',
+      },
+      {
         title: 'Missing translations',
         description:
           'A few buttons and messages showed an internal name such as common.refresh, and seven languages kept some texts in English. All languages are now complete.',

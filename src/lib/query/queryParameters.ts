@@ -91,7 +91,7 @@ export function formatQueryParameter(
  * The end of the literal, quoted identifier or comment that starts at `i`, or
  * `i` when none does.
  */
-function skipLiteral(sql: string, i: number, backslashEscapes: boolean): number {
+export function skipLiteral(sql: string, i: number, backslashEscapes: boolean): number {
   const len = sql.length;
   const ch = sql[i];
   const prev = i > 0 ? sql[i - 1] : undefined;

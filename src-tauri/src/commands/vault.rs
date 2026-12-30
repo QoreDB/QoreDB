@@ -14,7 +14,7 @@ use crate::vault::credentials::{
     Environment, ProxyInfo, SavedConnection, SshTunnelInfo, StoredCredentials,
 };
 use crate::vault::storage::VaultStorage;
-use crate::workspace::connection_store::WorkspaceConnectionStore;
+use crate::workspace::connection_store::{WorkspaceConnectionStore, destination_changed};
 use crate::workspace::types::WorkspaceSource;
 use qore_core::masking::ConnectionMasking;
 
@@ -825,6 +825,12 @@ pub async fn get_connection_credentials(
             success: true,
             password: Some(creds.db_password.expose().clone()),
             error: None,
+        }),
+        // The form still has to open, for the password to be entered again.
+        Err(e) if destination_changed(&e) => Ok(CredentialsResponse {
+            success: true,
+            password: Some(String::new()),
+            error: Some(e.sanitized_message()),
         }),
         Err(e) => Ok(CredentialsResponse {
             success: false,

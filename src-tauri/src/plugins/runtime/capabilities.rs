@@ -138,6 +138,34 @@ pub fn write_grants(
     write_index(dir, &index)
 }
 
+/// Before `next` replaces `previous`: a consent names hosts, folders or secrets,
+/// so it ends for each kind of access that no longer asks for the same.
+pub fn keep_unchanged(
+    dir: &Path,
+    previous: Option<&PluginManifest>,
+    next: &PluginManifest,
+) -> Result<(), String> {
+    let details = |manifest: Option<&PluginManifest>| {
+        let runtime = manifest.and_then(|m| m.runtime.as_ref());
+        serde_json::to_value(runtime.map(|r| &r.capabilities)).unwrap_or_default()
+    };
+    let (before, after) = (details(previous), details(Some(next)));
+    let grants = read_grants(dir, &next.id);
+    let kept: BTreeSet<CapabilityKind> = grants
+        .iter()
+        .copied()
+        .filter(|kind| {
+            let key = serde_json::to_value(kind).unwrap_or_default();
+            let key = key.as_str().unwrap_or_default();
+            previous.is_some() && before.get(key) == after.get(key)
+        })
+        .collect();
+    match kept == grants {
+        true => Ok(()),
+        false => write_grants(dir, &next.id, kept),
+    }
+}
+
 /// Drops a plugin's consent record entirely (called when the plugin is
 /// removed). Silent no-op if no record exists.
 pub fn forget(dir: &Path, plugin_id: &str) -> Result<(), String> {

@@ -16,7 +16,9 @@
     "ssoFailed": "SSO 登录失败：{{error}}",
     "submitting": "请稍候…",
     "forgotPassword": "忘记密码？",
-    "forgotPasswordHelp": "请联系管理员重置您的密码。"
+    "forgotPasswordHelp": "请联系管理员重置您的密码。",
+    "serverToken": "服务器令牌",
+    "serverTokenHint": "服务器上 QORE_SERVER_TOKEN 的值。"
   },
   "cache": {
     "title": "查询结果缓存",
@@ -287,6 +289,7 @@
     "updateSuccess": "连接已更新",
     "failedRetrieveCredentials": "获取凭据失败",
     "failedRetrieveCredentialsEdit": "获取编辑凭据失败",
+    "destinationChanged": "自保存密码以来，此连接的服务器已更改。请核对后重新输入密码。",
     "menu": {
       "testConnection": "测试连接",
       "edit": "编辑",
@@ -1171,7 +1174,7 @@
     "localData": {
       "title": "本地数据与磁盘空间",
       "description": "按类别查看 app_data_dir 的磁盘占用情况并按需清理本地数据。",
-      "securityNotice": "vault.enc 中的凭据与共享导出均使用 AES-256-GCM 静态加密。以下类别以本地文件存储，具有密钥脱敏与保留上限控制。",
+      "securityNotice": "密码保存在系统钥匙串中，绝不会写入这些文件。以下类别为未加密的本地文件；日志在保存时已去除密钥，并设有保留上限。",
       "totalUsage": "本地总占用：{{size}}",
       "fileCount": "{{count}} 个文件",
       "purge": "清理",
@@ -2158,7 +2161,7 @@
       "title": "本地优先，默认安全",
       "subtitle": "生产数据需要谨慎的工具。以下是 QoreDB 的保护方式。",
       "vaultTitle": "凭据存储于系统密钥链",
-      "vaultDesc": "密码通过 Argon2 加密后存储在系统保管库中，从不以明文形式写入磁盘。",
+      "vaultDesc": "密码存储在系统钥匙串中，从不以明文形式写入磁盘。",
       "guardsTitle": "生产安全规则",
       "guardsDesc": "危险查询在生产环境中会被检测并需要二次确认。任意连接均可一键切换为只读模式。",
       "sandboxTitle": "沙盒模式",

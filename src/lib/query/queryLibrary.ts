@@ -441,7 +441,9 @@ export function exportLibrary(options?: { redact?: boolean }): QueryLibraryExpor
     version: 1,
     exportedAt: now(),
     folders: state.folders,
-    items: state.items.map(item => (redact ? { ...item, query: redactQuery(item.query) } : item)),
+    items: state.items.map(item =>
+      redact ? { ...item, query: redactQuery(item.query, item.driver) } : item
+    ),
   };
 }
 

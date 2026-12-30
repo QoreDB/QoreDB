@@ -16,7 +16,9 @@
     "ssoFailed": "Error al iniciar sesión con SSO: {{error}}",
     "submitting": "Espera por favor…",
     "forgotPassword": "¿Olvidaste tu contraseña?",
-    "forgotPasswordHelp": "Contacta con tu administrador para restablecer tu contraseña."
+    "forgotPasswordHelp": "Contacta con tu administrador para restablecer tu contraseña.",
+    "serverToken": "Token del servidor",
+    "serverTokenHint": "El valor de QORE_SERVER_TOKEN en el servidor."
   },
   "cache": {
     "title": "Caché de resultados",
@@ -287,6 +289,7 @@
     "updateSuccess": "Conexión actualizada",
     "failedRetrieveCredentials": "Error al obtener las credenciales",
     "failedRetrieveCredentialsEdit": "Error al obtener las credenciales para edición",
+    "destinationChanged": "El servidor de esta conexión ha cambiado desde que se guardó su contraseña. Compruébalo y vuelve a introducir la contraseña.",
     "menu": {
       "testConnection": "Probar conexión",
       "edit": "Editar",
@@ -1182,7 +1185,7 @@
     "localData": {
       "title": "Datos locales y almacenamiento en disco",
       "description": "Inspeccione el uso de disco en app_data_dir por categoría y purgue datos locales.",
-      "securityNotice": "Las credenciales en vault.enc están cifradas en reposo (AES-256-GCM). Las categorías siguientes se guardan como archivos locales con redacción de secretos y límites de retención.",
+      "securityNotice": "Las contraseñas se guardan en el llavero del sistema, nunca en estos archivos. Las categorías siguientes son archivos locales sin cifrar; los registros se guardan sin secretos y con límites de retención.",
       "totalUsage": "Almacenamiento local total: {{size}}",
       "fileCount": "{{count}} archivos",
       "purge": "Purgar",
@@ -2172,7 +2175,7 @@
       "title": "Local-first y seguro por defecto",
       "subtitle": "Los datos de producción merecen una herramienta cuidadosa. Así es como QoreDB los protege.",
       "vaultTitle": "Credenciales en el llavero del SO",
-      "vaultDesc": "Las contraseñas se cifran con Argon2 y se almacenan en el vault del sistema — nunca en texto plano en disco.",
+      "vaultDesc": "Las contraseñas se guardan en el llavero del sistema — nunca en texto plano en disco.",
       "guardsTitle": "Reglas de seguridad en producción",
       "guardsDesc": "Las consultas peligrosas se detectan y se confirman dos veces en producción. Modo de solo lectura para cualquier conexión con un solo toggle.",
       "sandboxTitle": "Modo Sandbox",

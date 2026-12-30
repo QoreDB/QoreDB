@@ -477,6 +477,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_renamed_sensitive_column_leaves_only_the_numbers() {
+        let column = |name: &str| ColumnInfo {
+            name: name.into(),
+            data_type: "text".into(),
+            nullable: false,
+            masked: false,
+        };
+        let result = QueryResult {
+            columns: vec![column("x"), column("total")],
+            rows: vec![Row {
+                values: vec![
+                    qore_core::Value::Text("a@b.c".into()),
+                    qore_core::Value::Int(3),
+                ],
+            }],
+            affected_rows: None,
+            execution_time_ms: 1.0,
+        };
+        let sent = |redaction| query_result_payload(&result, redaction)["rows"].clone();
+        assert_eq!(sent(Redaction::AllText), json!([["<redacted>", 3]]));
+        assert_eq!(sent(Redaction::None), json!([["a@b.c", 3]]));
+    }
+
+    #[test]
     fn query_result_masks_sensitive_columns_and_caps_rows() {
         let result = QueryResult {
             columns: vec![

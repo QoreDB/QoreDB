@@ -95,6 +95,7 @@ export function useConnectionActions({
         return;
       }
 
+      if (credsResult.error) toast.warning(t('connection.destinationChanged'));
       onEdit(connection, credsResult.password);
       onAfterAction?.();
     } catch {

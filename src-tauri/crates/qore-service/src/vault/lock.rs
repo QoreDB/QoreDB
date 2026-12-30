@@ -98,6 +98,11 @@ impl VaultLock {
     /// computed with the OWASP-2024 Argon2id profile (B5-H1).
     pub fn setup_master_password(&mut self, password: &str) -> EngineResult<()> {
         validate_password_strength(password)?;
+        if self.is_locked() && self.has_master_password()? {
+            return Err(EngineError::validation(
+                "Unlock the vault to change its master password",
+            ));
+        }
 
         let salt = SaltString::generate(&mut OsRng);
         let argon2 = hardened_argon2();
@@ -165,18 +170,19 @@ impl VaultLock {
         self.last_unlocked_at = None;
     }
 
-    /// Checks if the vault is currently unlocked
+    /// Without a master password there is nothing to unlock with: the vault is
+    /// then open, even if the keyring did not answer yet when the app started.
     pub fn is_locked(&self) -> bool {
-        !self.is_unlocked
+        !self.is_unlocked && !matches!(self.has_master_password(), Ok(false))
     }
 
     /// Checks if the vault is currently unlocked
     pub fn is_unlocked(&self) -> bool {
-        self.is_unlocked
+        !self.is_locked()
     }
 
     pub fn is_fresh_authentication(&self) -> bool {
-        if !self.is_unlocked {
+        if self.is_locked() {
             return false;
         }
         if !self.has_master_password().unwrap_or(false) {
@@ -294,6 +300,7 @@ mod tests {
 
         lock.lock();
         assert!(lock.is_locked());
+        assert!(lock.setup_master_password("Another-master1!").is_err());
         assert!(!lock.unlock("wrong-but-long-1!").await?);
         assert!(lock.is_locked());
         assert!(lock.unlock(STRONG_PASSWORD).await?);
@@ -303,6 +310,7 @@ mod tests {
         assert!(!lock.has_master_password()?);
 
         lock.lock();
+        assert!(lock.is_unlocked());
         lock.auto_unlock_if_no_password()?;
         assert!(lock.is_unlocked());
 

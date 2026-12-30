@@ -16,7 +16,9 @@
     "ssoFailed": "SSO sign-in failed: {{error}}",
     "submitting": "Please wait…",
     "forgotPassword": "Forgot password?",
-    "forgotPasswordHelp": "Contact your administrator to reset your password."
+    "forgotPasswordHelp": "Contact your administrator to reset your password.",
+    "serverToken": "Server token",
+    "serverTokenHint": "The value of QORE_SERVER_TOKEN on the server."
   },
   "cache": {
     "title": "Query result cache",
@@ -312,6 +314,7 @@
     "updateSuccess": "Connection updated",
     "failedRetrieveCredentials": "Failed to retrieve credentials",
     "failedRetrieveCredentialsEdit": "Failed to retrieve credentials for editing",
+    "destinationChanged": "The server of this connection changed since its password was saved. Check it, then enter the password again.",
     "menu": {
       "testConnection": "Test Connection",
       "edit": "Edit",
@@ -1207,7 +1210,7 @@
     "localData": {
       "title": "Local Data & Disk Storage",
       "description": "Inspect disk usage in app_data_dir by category and purge local data granularly.",
-      "securityNotice": "Credentials in vault.enc and shared exports are encrypted at rest (AES-256-GCM). Categories below are stored as local files with secret redaction on logs/replays and configurable retention caps.",
+      "securityNotice": "Passwords are kept in your system's keychain, never in these files. The categories below are local, unencrypted files; logs are stored without secrets and have retention limits.",
       "totalUsage": "Total local storage: {{size}}",
       "fileCount": "{{count}} files",
       "purge": "Purge",
@@ -2196,7 +2199,7 @@
       "title": "Local-first and safe by default",
       "subtitle": "Production data deserves a careful tool. Here's how QoreDB protects it.",
       "vaultTitle": "Credentials in your OS keychain",
-      "vaultDesc": "Passwords are encrypted with Argon2 and stored in the system vault — never in plaintext on disk.",
+      "vaultDesc": "Passwords are stored in your system's keychain — never in plaintext on disk.",
       "guardsTitle": "Production safety rules",
       "guardsDesc": "Dangerous queries are detected and confirmed twice on prod. Read-only mode for any connection in one toggle.",
       "sandboxTitle": "Sandbox mode",

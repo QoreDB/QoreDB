@@ -454,6 +454,22 @@ pub fn touches_transaction(driver_id: &str, sql: &str) -> bool {
     })
 }
 
+/// The words of `sql` that are neither quoted nor in a comment.
+pub fn bare_words(driver_id: &str, sql: &str) -> Result<Vec<String>, String> {
+    use sqlparser::tokenizer::{Token, Tokenizer};
+    let dialect = dialect_for_driver(driver_id);
+    let tokens = Tokenizer::new(dialect.as_ref(), sql)
+        .tokenize()
+        .map_err(|error| error.to_string())?;
+    Ok(tokens
+        .into_iter()
+        .filter_map(|token| match token {
+            Token::Word(word) if word.quote_style.is_none() => Some(word.value),
+            _ => None,
+        })
+        .collect())
+}
+
 /// Whether the server ends the open transaction to run `sql`: MySQL does before
 /// a change of schema or of rights.
 pub fn commits_implicitly(driver_id: &str, sql: &str) -> bool {

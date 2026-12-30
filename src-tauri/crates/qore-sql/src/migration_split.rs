@@ -665,6 +665,8 @@ fn reject_unsupported(stmt: &str, d: SplitDialect, offset: usize) -> Result<(), 
     if d.hash_comment || d.backtick_ident {
         let is_routine = head
             .iter()
+            // What follows is a name.
+            .take_while(|word| !matches!(word.as_str(), "TABLE" | "VIEW" | "INDEX"))
             .any(|word| matches!(word.as_str(), "PROCEDURE" | "FUNCTION" | "TRIGGER"));
         if starts_with("CREATE") && is_routine {
             return Err(SplitError::new(
@@ -1030,6 +1032,14 @@ mod tests {
         );
         assert_eq!(e.code, SplitErrorCode::UnsupportedDelimiter);
         assert!(e.message.contains("DELIMITER"));
+    }
+
+    #[test]
+    fn a_table_named_after_a_routine_is_no_routine() {
+        for driver in ["mysql", "sqlite", "duckdb"] {
+            let sql = "CREATE TABLE function (id int);\nCREATE INDEX by_id ON trigger (id);";
+            assert_eq!(split_migration_statements(driver, sql).unwrap().len(), 2);
+        }
     }
 
     #[test]

@@ -21,6 +21,7 @@ import { Driver } from '@/lib/connection/drivers';
 import {
   buildAliasMap,
   buildAliasSet,
+  cancelFederationQuery,
   executeFederationQuery,
   type FederationMeta,
   type FederationSource,
@@ -28,7 +29,6 @@ import {
   listFederationSources,
 } from '@/lib/connection/federation';
 import type { Namespace, SavedConnection } from '@/lib/tauri';
-import { cancelQuery } from '@/lib/tauri';
 import { cn } from '@/lib/utils';
 import { getModifierKey } from '@/utils/platform';
 import { ConnectionModal } from '../Connection/ConnectionModal';
@@ -258,7 +258,7 @@ export function FederationViewer({ initialQuery = '' }: FederationViewerProps) {
     if (!activeQueryId || cancelling) return;
     setCancelling(true);
     try {
-      await cancelQuery(activeQueryId);
+      await cancelFederationQuery(activeQueryId);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Failed to cancel query');
       setCancelling(false);

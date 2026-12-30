@@ -6,18 +6,20 @@
 //! parse → plan → fetch from sources → load into DuckDB → execute → return results.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use tokio::sync::Notify;
 use tokio::time::{Duration, timeout};
 use tracing::instrument;
 
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{StreamEvent, StreamSender};
-use qore_core::types::{ColumnInfo, QueryId, QueryResult, Row, SessionId, Value};
+use qore_core::types::{ColumnInfo, Namespace, QueryId, QueryResult, Row, SessionId, Value};
 use qore_drivers::session_manager::SessionManager;
 
-use super::duckdb_engine::DuckDbEngine;
+use super::duckdb_engine::{DuckDbEngine, StopSignal};
 use super::planner::{build_plan, build_source_query, strip_masked_predicates};
 use super::types::{
     ConnectionAliasMap, FederationMetadata, FederationPlan, FederationQueryOptions,
@@ -207,6 +209,84 @@ fn estimate_value_bytes(val: &Value) -> usize {
     }
 }
 
+/// What a running query must end when it is cancelled or runs out of time.
+#[derive(Default)]
+struct RunningQuery {
+    cancelled: Notify,
+    is_stopped: AtomicBool,
+    sources: Mutex<Vec<(SessionId, QueryId)>>,
+    engine: Mutex<Option<Arc<StopSignal>>>,
+}
+
+impl RunningQuery {
+    async fn stop(&self, session_manager: &SessionManager) {
+        self.is_stopped.store(true, Ordering::SeqCst);
+        let engine = lock(&self.engine).take();
+        if let Some(engine) = engine {
+            engine.stop();
+        }
+        let sources = std::mem::take(&mut *lock(&self.sources));
+        for (session, query_id) in sources {
+            if let Ok(driver) = session_manager.get_driver(session).await {
+                let _ = driver.cancel(session, Some(query_id)).await;
+            }
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn running_queries() -> &'static Mutex<HashMap<String, Arc<RunningQuery>>> {
+    static RUNNING: OnceLock<Mutex<HashMap<String, Arc<RunningQuery>>>> = OnceLock::new();
+    RUNNING.get_or_init(Default::default)
+}
+
+/// Whether a query of this id was running.
+pub fn cancel_federation(query_id: &str) -> bool {
+    let running = lock(running_queries()).get(query_id).cloned();
+    if let Some(running) = &running {
+        running.cancelled.notify_one();
+    }
+    running.is_some()
+}
+
+/// Keeps a query within its time, and within reach of `cancel_federation`.
+async fn run_within<T>(
+    session_manager: &Arc<SessionManager>,
+    options: &FederationQueryOptions,
+    run: impl AsyncFnOnce(Arc<RunningQuery>) -> EngineResult<T>,
+) -> EngineResult<T> {
+    struct Registered<'a>(Option<&'a String>);
+    impl Drop for Registered<'_> {
+        fn drop(&mut self) {
+            if let Some(id) = self.0 {
+                lock(running_queries()).remove(id);
+            }
+        }
+    }
+
+    let timeout_ms = options.timeout_ms.unwrap_or(DEFAULT_GLOBAL_TIMEOUT_MS);
+    let running = Arc::new(RunningQuery::default());
+    if let Some(id) = &options.query_id {
+        lock(running_queries()).insert(id.clone(), Arc::clone(&running));
+    }
+    let _registered = Registered(options.query_id.as_ref());
+
+    let error = tokio::select! {
+        result = run(Arc::clone(&running)) => return result,
+        () = tokio::time::sleep(Duration::from_millis(timeout_ms)) => {
+            EngineError::Timeout { timeout_ms }
+        }
+        () = running.cancelled.notified() => EngineError::Cancelled,
+    };
+    running.stop(session_manager).await;
+    Err(error)
+}
+
 /// Executes a federation query end-to-end.
 ///
 /// Returns `(QueryResult, FederationMetadata)` for batch mode.
@@ -218,24 +298,12 @@ pub async fn execute_federation(
     options: &FederationQueryOptions,
 ) -> EngineResult<(QueryResult, FederationMetadata)> {
     let total_start = Instant::now();
-    let global_timeout = options.timeout_ms.unwrap_or(DEFAULT_GLOBAL_TIMEOUT_MS);
-
-    let result = timeout(
-        Duration::from_millis(global_timeout),
-        execute_federation_inner(sql, alias_map, session_manager, options),
-    )
-    .await;
-
-    match result {
-        Ok(inner_result) => {
-            let mut result = inner_result?;
-            result.1.total_time_ms = total_start.elapsed().as_secs_f64() * 1000.0;
-            Ok(result)
-        }
-        Err(_) => Err(EngineError::Timeout {
-            timeout_ms: global_timeout,
-        }),
-    }
+    let mut result = run_within(session_manager, options, async |running| {
+        execute_federation_inner(sql, alias_map, session_manager, options, &running).await
+    })
+    .await?;
+    result.1.total_time_ms = total_start.elapsed().as_secs_f64() * 1000.0;
+    Ok(result)
 }
 
 /// Executes a federation query with streaming results.
@@ -248,91 +316,60 @@ pub async fn execute_federation_stream(
     sender: StreamSender,
 ) -> EngineResult<FederationMetadata> {
     let total_start = Instant::now();
-    let global_timeout = options.timeout_ms.unwrap_or(DEFAULT_GLOBAL_TIMEOUT_MS);
-
-    let result = timeout(
-        Duration::from_millis(global_timeout),
-        execute_federation_stream_inner(sql, alias_map, session_manager, options, sender),
-    )
-    .await;
-
-    match result {
-        Ok(inner_result) => {
-            let mut meta = inner_result?;
-            meta.total_time_ms = total_start.elapsed().as_secs_f64() * 1000.0;
-            Ok(meta)
+    let mut meta = run_within(session_manager, options, async |running| {
+        let (result, meta) =
+            execute_federation_inner(sql, alias_map, session_manager, options, &running).await?;
+        let row_count = result.rows.len() as u64;
+        let _ = sender.send(StreamEvent::Columns(result.columns)).await;
+        for row in result.rows {
+            if sender.send(StreamEvent::Row(row)).await.is_err() {
+                break; // receiver dropped (cancelled)
+            }
         }
-        Err(_) => Err(EngineError::Timeout {
-            timeout_ms: global_timeout,
-        }),
-    }
+        let _ = sender.send(StreamEvent::Done(row_count)).await;
+        Ok(meta)
+    })
+    .await?;
+    meta.total_time_ms = total_start.elapsed().as_secs_f64() * 1000.0;
+    Ok(meta)
 }
 
-/// Inner implementation for batch federation execution.
+/// Runs the plan. DuckDB works on a thread of its own: it would otherwise keep
+/// the timeout and the cancellation from being heard.
 async fn execute_federation_inner(
     sql: &str,
     alias_map: &ConnectionAliasMap,
     session_manager: &Arc<SessionManager>,
     options: &FederationQueryOptions,
+    running: &Arc<RunningQuery>,
 ) -> EngineResult<(QueryResult, FederationMetadata)> {
-    let row_limit = options.row_limit_per_source;
     let refresh_sources = options.refresh_sources.unwrap_or(false);
+    let mut plan = build_plan(sql, alias_map, options.row_limit_per_source, false)?;
+    let (source_results, fetch_results) =
+        fetch_plan(&mut plan, session_manager, refresh_sources, running).await?;
 
-    let mut plan = build_plan(sql, alias_map, row_limit, false)?;
-    let (engine, fetch_results, duckdb_start) =
-        prepare_duckdb(&mut plan, session_manager, refresh_sources).await?;
-
-    let query_result = engine.execute_query(&plan.duckdb_query)?;
-    let duckdb_time_ms = duckdb_start.elapsed().as_secs_f64() * 1000.0;
-
-    let warnings = build_row_limit_warnings(&fetch_results);
+    let duckdb_start = Instant::now();
+    let engine = DuckDbEngine::new()?;
+    *lock(&running.engine) = Some(engine.stop_signal());
+    let query_result = tokio::task::spawn_blocking(move || {
+        for (source, result) in plan.sources.iter().zip(source_results.iter()) {
+            let table = &source.table_ref.local_alias;
+            engine.create_temp_table(table, &result.columns, &result.rows)?;
+            engine.insert_batch(table, &result.rows, &result.columns)?;
+        }
+        engine.disable_external_access()?;
+        engine.execute_query(&plan.duckdb_query)
+    })
+    .await
+    .map_err(|e| EngineError::internal(format!("Federation query stopped: {e}")))??;
 
     let metadata = FederationMetadata {
+        warnings: build_row_limit_warnings(&fetch_results),
         source_results: fetch_results,
-        duckdb_time_ms,
+        duckdb_time_ms: duckdb_start.elapsed().as_secs_f64() * 1000.0,
         total_time_ms: 0.0, // set by caller
-        warnings,
     };
-
     Ok((query_result, metadata))
-}
-
-/// Inner implementation for streaming federation execution.
-async fn execute_federation_stream_inner(
-    sql: &str,
-    alias_map: &ConnectionAliasMap,
-    session_manager: &Arc<SessionManager>,
-    options: &FederationQueryOptions,
-    sender: StreamSender,
-) -> EngineResult<FederationMetadata> {
-    let row_limit = options.row_limit_per_source;
-    let refresh_sources = options.refresh_sources.unwrap_or(false);
-
-    let mut plan = build_plan(sql, alias_map, row_limit, true)?;
-    let (engine, fetch_results, duckdb_start) =
-        prepare_duckdb(&mut plan, session_manager, refresh_sources).await?;
-
-    // DuckDB statement/row handles are not Send: execute sync, then stream out.
-    let (columns, rows) = engine.execute_query_for_stream(&plan.duckdb_query)?;
-    let duckdb_time_ms = duckdb_start.elapsed().as_secs_f64() * 1000.0;
-
-    let _ = sender.send(StreamEvent::Columns(columns)).await;
-    let row_count = rows.len() as u64;
-    for row in rows {
-        if sender.send(StreamEvent::Row(row)).await.is_err() {
-            break; // receiver dropped (cancelled)
-        }
-    }
-    let _ = sender.send(StreamEvent::Done(row_count)).await;
-
-    let warnings = build_row_limit_warnings(&fetch_results);
-
-    Ok(FederationMetadata {
-        source_results: fetch_results,
-        duckdb_time_ms,
-        total_time_ms: 0.0,
-        warnings,
-    })
 }
 
 /// Row-limit warnings for any sources that hit their per-source cap. Shared by
@@ -350,16 +387,15 @@ fn build_row_limit_warnings(fetch_results: &[SourceFetchResult]) -> Vec<String> 
         .collect()
 }
 
-/// Fetches every source, flattens MongoDB documents to per-key columns, and
-/// loads the results into a fresh in-memory DuckDB engine. Shared setup for the
-/// batch and streaming execution paths (cf. dédup D28). The returned `Instant`
-/// is captured after the source fetch (mirroring the original timing) so the
-/// caller's `duckdb_time_ms` still covers load + query only.
-async fn prepare_duckdb(
+/// Fetches every source, and flattens MongoDB documents to per-key columns.
+async fn fetch_plan(
     plan: &mut FederationPlan,
     session_manager: &Arc<SessionManager>,
     refresh_sources: bool,
-) -> EngineResult<(DuckDbEngine, Vec<SourceFetchResult>, Instant)> {
+    running: &Arc<RunningQuery>,
+) -> EngineResult<(Vec<QueryResult>, Vec<SourceFetchResult>)> {
+    resolve_schemas(plan, session_manager).await?;
+
     // Strip any pushdown predicates that reference masked columns on the source session.
     for source in &mut plan.sources {
         if let Some(masking) = session_manager.masking(source.session_id).await {
@@ -371,30 +407,72 @@ async fn prepare_duckdb(
     }
 
     let (source_results, fetch_results) =
-        fetch_all_sources(plan, session_manager, refresh_sources).await?;
+        fetch_all_sources(plan, session_manager, refresh_sources, running).await?;
 
     let source_results: Vec<QueryResult> = source_results
         .into_iter()
         .zip(plan.sources.iter())
         .map(|(result, source)| {
             if matches!(source.driver_id.as_str(), "mongodb" | "documentdb") {
-                flatten_mongo_documents(result)
+                flatten_mongo_documents(result, &source.named_columns)
             } else {
                 result
             }
         })
         .collect();
 
-    let duckdb_start = Instant::now();
-    let engine = DuckDbEngine::new()?;
+    Ok((source_results, fetch_results))
+}
 
-    for (source, result) in plan.sources.iter().zip(source_results.iter()) {
-        engine.create_temp_table(&source.table_ref.local_alias, &result.columns, &result.rows)?;
-        engine.insert_batch(&source.table_ref.local_alias, &result.rows, &result.columns)?;
+/// `alias.x.table` names a database where the engine has no schemas, and a
+/// schema where it has some. A name that is no schema stays a database.
+async fn resolve_schemas(
+    plan: &mut FederationPlan,
+    session_manager: &Arc<SessionManager>,
+) -> EngineResult<()> {
+    let mut known: HashMap<SessionId, Vec<Namespace>> = HashMap::new();
+    for source in &mut plan.sources {
+        let written = &source.table_ref.namespace;
+        if written.schema.is_some() {
+            continue;
+        }
+        if let std::collections::hash_map::Entry::Vacant(entry) = known.entry(source.session_id) {
+            let namespaces = match session_manager.get_driver(source.session_id).await {
+                Ok(driver) => driver.list_namespaces(source.session_id).await,
+                Err(error) => Err(error),
+            };
+            entry.insert(namespaces.unwrap_or_default());
+        }
+        let find = |matches: fn(&str, &str) -> bool| {
+            let mut found = known[&source.session_id].iter().filter(|namespace| {
+                namespace
+                    .schema
+                    .as_deref()
+                    .is_some_and(|schema| matches(schema, &written.database))
+            });
+            // The same schema in several databases says nothing.
+            found.next().filter(|_| found.next().is_none()).cloned()
+        };
+        if let Some(namespace) = find(|a, b| a == b).or_else(|| find(str::eq_ignore_ascii_case)) {
+            source.table_ref.namespace = namespace;
+            continue;
+        }
+        let namespaces = &known[&source.session_id];
+        // The driver would read its default schema instead.
+        if namespaces
+            .iter()
+            .any(|namespace| namespace.schema.is_some())
+            && !namespaces
+                .iter()
+                .any(|namespace| namespace.database.eq_ignore_ascii_case(&written.database))
+        {
+            return Err(EngineError::validation(format!(
+                "'{}' is neither a schema nor a database of the connection '{}'",
+                written.database, source.table_ref.connection_alias
+            )));
+        }
     }
-    engine.disable_external_access()?;
-
-    Ok((engine, fetch_results, duckdb_start))
+    Ok(())
 }
 
 /// Fetches data from all sources in parallel using tokio::spawn.
@@ -404,15 +482,17 @@ async fn fetch_all_sources(
     plan: &FederationPlan,
     session_manager: &Arc<SessionManager>,
     refresh_sources: bool,
+    running: &Arc<RunningQuery>,
 ) -> EngineResult<(Vec<QueryResult>, Vec<SourceFetchResult>)> {
     let mut handles = Vec::with_capacity(plan.sources.len());
 
     for source in &plan.sources {
         let sm = Arc::clone(session_manager);
         let source = source.clone();
+        let running = Arc::clone(running);
 
         handles.push(tokio::spawn(async move {
-            fetch_single_source(&source, &sm, refresh_sources).await
+            fetch_single_source(&source, &sm, refresh_sources, &running).await
         }));
     }
 
@@ -443,6 +523,7 @@ async fn fetch_single_source(
     source: &SourceFetchPlan,
     session_manager: &Arc<SessionManager>,
     refresh_sources: bool,
+    running: &RunningQuery,
 ) -> EngineResult<(QueryResult, SourceFetchResult)> {
     let start = Instant::now();
 
@@ -495,14 +576,45 @@ async fn fetch_single_source(
 
     let namespace = Some(source.table_ref.namespace.clone());
 
-    let mut result = timeout(
+    lock(&running.sources).push((source.session_id, query_id));
+    if running.is_stopped.load(Ordering::SeqCst) {
+        return Err(EngineError::Cancelled);
+    }
+    let fetched = timeout(
         Duration::from_millis(SOURCE_FETCH_TIMEOUT_MS),
         driver.execute_in_namespace(source.session_id, namespace, &query, query_id),
     )
-    .await
-    .map_err(|_| EngineError::Timeout {
-        timeout_ms: SOURCE_FETCH_TIMEOUT_MS,
-    })??;
+    .await;
+    lock(&running.sources).retain(|(_, id)| *id != query_id);
+    let mut result = match fetched {
+        Ok(result) => result?,
+        Err(_) => {
+            let _ = driver.cancel(source.session_id, Some(query_id)).await;
+            return Err(EngineError::Timeout {
+                timeout_ms: SOURCE_FETCH_TIMEOUT_MS,
+            });
+        }
+    };
+
+    // Some drivers read the columns from the first row.
+    if result.columns.is_empty() {
+        let table_ref = &source.table_ref;
+        let table = driver
+            .describe_table(source.session_id, &table_ref.namespace, &table_ref.table)
+            .await;
+        if let Ok(table) = table {
+            result.columns = table
+                .columns
+                .into_iter()
+                .map(|column| ColumnInfo {
+                    name: column.name.into(),
+                    data_type: column.data_type.into(),
+                    nullable: true,
+                    masked: false,
+                })
+                .collect();
+        }
+    }
 
     // Masked before DuckDB sees them, so the federated query cannot filter or
     // join on the raw values; masked values are text whatever the source type.
@@ -540,12 +652,11 @@ async fn fetch_single_source(
 ///
 /// This allows DuckDB to reference MongoDB fields directly (e.g. `l.profileId`)
 /// instead of requiring JSON extraction on a single `document` column.
-fn flatten_mongo_documents(result: QueryResult) -> QueryResult {
-    if result.columns.len() != 1 || result.columns[0].name != "document" {
-        return result;
-    }
-
-    if result.rows.is_empty() {
+///
+/// `named` are the fields the query names: a document may lack them all.
+fn flatten_mongo_documents(result: QueryResult, named: &[String]) -> QueryResult {
+    let is_documents = result.columns.len() == 1 && result.columns[0].name == "document";
+    if !is_documents && !result.columns.is_empty() {
         return result;
     }
 
@@ -563,8 +674,13 @@ fn flatten_mongo_documents(result: QueryResult) -> QueryResult {
         }
     }
 
+    for name in named {
+        if !column_names.iter().any(|c| c.eq_ignore_ascii_case(name)) {
+            column_names.push(name.clone());
+        }
+    }
     if column_names.is_empty() {
-        return result;
+        column_names.push("_id".to_string());
     }
 
     // MongoDB fields are dynamically typed, so every flattened column is VARCHAR.

@@ -35,6 +35,8 @@ pub fn describe_gap(gap: &SchemaGap) -> String {
         SchemaGapKind::Inheritance => "INHERITS",
         SchemaGapKind::Constraint | SchemaGapKind::ConstraintOption => "CONSTRAINT",
         SchemaGapKind::StorageOption => "WITH",
+        SchemaGapKind::Type => "TYPE",
+        SchemaGapKind::IdentityOption => "IDENTITY",
         SchemaGapKind::Unavailable => "",
     };
     format!("{kind} {}", gap.name).trim().to_string()

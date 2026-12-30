@@ -3556,6 +3556,7 @@
     "generate": "生成",
     "generateHint": "根据自基线以来的架构变更生成迁移。",
     "baselineCaptured": "已捕获基线",
+    "baselineUnreadable": "基线文件无法读取，因此未被替换。请在 .qoredb/baselines 中修复或删除它。",
     "baselineInfo": "基线：{{count}} 个表 · {{time}}",
     "noChanges": "自基线以来没有架构变更",
     "generated": "已生成迁移",
@@ -3645,7 +3646,8 @@
     "checkLabel": "CHECK",
     "commentLabel": "注释",
     "expressionLabel": "表达式",
-    "notCompared": "未比较，因为 QoreDB 不读取其定义：",
+    "notCompared": "未比较，或存在差异但迁移脚本不会写出：",
+    "onlyTables": "不比较视图、例程和序列。",
     "legacyBaseline": "此基线来自旧版 QoreDB：无法检测长度、CHECK 和注释的变更。请重新捕获以进行完整比较。"
   },
   "snapshots": {

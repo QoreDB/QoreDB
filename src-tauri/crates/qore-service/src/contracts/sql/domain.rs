@@ -135,7 +135,7 @@ pub fn build_allowed_values(
 }
 
 fn violation_query(
-    _dialect: Dialect,
+    dialect: Dialect,
     table_sql: &str,
     predicate: &str,
     sample_limit: u32,
@@ -144,8 +144,10 @@ fn violation_query(
         "SELECT (SELECT count(*) FROM {table_sql} WHERE {predicate}) AS violations, \
          (SELECT count(*) FROM {table_sql}) AS total"
     );
-    let samples_query = Some(format!(
-        "SELECT * FROM {table_sql} WHERE {predicate} LIMIT {sample_limit}"
+    let samples_query = Some(dialect.first_rows(
+        "*",
+        &format!("FROM {table_sql} WHERE {predicate}"),
+        sample_limit,
     ));
     RuleSql {
         kind: RuleSqlKind::ViolationsCount,

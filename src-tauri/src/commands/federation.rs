@@ -34,6 +34,19 @@ pub async fn list_federation_sources(
     Err(PRO_REQUIRED.to_string())
 }
 
+#[cfg(not(feature = "pro"))]
+#[tauri::command]
+pub async fn cancel_federation_query(_query_id: String) -> Result<bool, String> {
+    Err(PRO_REQUIRED.to_string())
+}
+
+/// Whether the query was still running.
+#[cfg(feature = "pro")]
+#[tauri::command]
+pub async fn cancel_federation_query(query_id: String) -> Result<bool, String> {
+    Ok(manager::cancel_federation(&query_id))
+}
+
 /// Response for federation queries. Extends QueryResponse with federation metadata.
 #[derive(Debug, Serialize)]
 pub struct FederationQueryResponse {
@@ -105,12 +118,13 @@ pub async fn execute_federation_query(
     options: Option<FederationQueryOptions>,
     on_stream: Channel<InvokeResponseBody>,
 ) -> Result<FederationQueryResponse, String> {
-    let options = options.unwrap_or_default();
+    let mut options = options.unwrap_or_default();
 
     let query_id = options
         .query_id
         .clone()
         .unwrap_or_else(|| Uuid::new_v4().to_string());
+    options.query_id = Some(query_id.clone());
 
     let streaming = options.stream.unwrap_or(false);
 

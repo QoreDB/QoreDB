@@ -3556,6 +3556,7 @@
     "generate": "生成",
     "generateHint": "ベースライン以降のスキーマ変更からマイグレーションを生成します。",
     "baselineCaptured": "ベースラインを取得しました",
+    "baselineUnreadable": "ベースラインファイルを読み取れないため、置き換えていません。.qoredb/baselines で修復または削除してください。",
     "baselineInfo": "ベースライン: {{count}} テーブル · {{time}}",
     "noChanges": "ベースライン以降のスキーマ変更はありません",
     "generated": "マイグレーションを生成しました",
@@ -3645,7 +3646,8 @@
     "checkLabel": "CHECK",
     "commentLabel": "コメント",
     "expressionLabel": "式",
-    "notCompared": "QoreDB が定義を読み取らないため、比較していないもの:",
+    "notCompared": "比較していないもの、または差異があってもマイグレーションに書かれないもの:",
+    "onlyTables": "ビュー、ルーチン、シーケンスは比較されません。",
     "legacyBaseline": "このベースラインは以前のバージョンの QoreDB で作成されたため、長さ、CHECK、コメントの変更は検出されません。完全に比較するには再取得してください。"
   },
   "snapshots": {

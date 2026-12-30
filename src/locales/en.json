@@ -3596,6 +3596,7 @@
     "generate": "Generate",
     "generateHint": "Generate a migration from schema changes since the baseline.",
     "baselineCaptured": "Baseline captured",
+    "baselineUnreadable": "The baseline file cannot be read, so it was not replaced. Repair or remove it in .qoredb/baselines.",
     "baselineInfo": "Baseline: {{count}} tables · {{time}}",
     "noChanges": "No schema changes since the baseline",
     "generated": "Migration generated",
@@ -3687,7 +3688,8 @@
     "checkLabel": "CHECK",
     "commentLabel": "comment",
     "expressionLabel": "expression",
-    "notCompared": "Not compared, because QoreDB does not read their definition:",
+    "notCompared": "Not compared, or different in a way that no migration writes:",
+    "onlyTables": "Views, routines and sequences are not compared.",
     "legacyBaseline": "This baseline comes from an older version of QoreDB: changes to lengths, checks and comments are not detected. Recapture it for a full comparison."
   },
   "snapshots": {

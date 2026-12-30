@@ -74,6 +74,11 @@ async fn run_check(
         .await
         .map_err(|e| e.sanitized_message())?;
 
+    // What it wrote is not final, and a failing rule could abort it.
+    if driver.has_open_transaction(session_id).await == Some(true) {
+        return Ok(());
+    }
+
     for (name, contract) in candidates {
         let previous = storage::read_history(&workspace_root, &name, Some(1))
             .ok()

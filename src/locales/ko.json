@@ -3556,6 +3556,7 @@
     "generate": "생성",
     "generateHint": "베이스라인 이후의 스키마 변경으로 마이그레이션을 생성합니다.",
     "baselineCaptured": "베이스라인을 캡처했습니다",
+    "baselineUnreadable": "기준 파일을 읽을 수 없어 교체하지 않았습니다. .qoredb/baselines에서 복구하거나 삭제하세요.",
     "baselineInfo": "베이스라인: 테이블 {{count}}개 · {{time}}",
     "noChanges": "베이스라인 이후 스키마 변경이 없습니다",
     "generated": "마이그레이션을 생성했습니다",
@@ -3645,7 +3646,8 @@
     "checkLabel": "CHECK",
     "commentLabel": "주석",
     "expressionLabel": "표현식",
-    "notCompared": "QoreDB가 정의를 읽지 않아 비교하지 않은 항목:",
+    "notCompared": "비교하지 않았거나, 다르지만 마이그레이션에 기록되지 않는 항목:",
+    "onlyTables": "뷰, 루틴, 시퀀스는 비교하지 않습니다.",
     "legacyBaseline": "이 베이스라인은 이전 버전의 QoreDB에서 만들어져 길이, CHECK, 주석 변경을 감지하지 못합니다. 전체 비교를 하려면 다시 캡처하세요."
   },
   "snapshots": {

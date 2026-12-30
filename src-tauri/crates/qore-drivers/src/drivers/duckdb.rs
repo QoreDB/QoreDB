@@ -1180,6 +1180,7 @@ impl DataEngine for DuckDbDriver {
                 gaps.push(SchemaGap {
                     kind: SchemaGapKind::Unavailable,
                     name: table.clone(),
+                    detail: None,
                 });
             }
             let parsed = parsed.unwrap_or_default();
@@ -1208,11 +1209,9 @@ impl DataEngine for DuckDbDriver {
             for row in col_rows {
                 let (name, data_type, nullable, default_value, comment) =
                     row.map_err(|e| EngineError::execution_error(e.to_string()))?;
-                let generated = parsed
-                    .columns
-                    .iter()
-                    .find(|column| column.name == name)
-                    .and_then(|column| column.generated.clone());
+                let written = parsed.columns.iter().find(|column| column.name == name);
+                let generated = written.and_then(|column| column.generated.clone());
+                let collation = written.and_then(|column| column.collation.clone());
                 let default_value = default_value.filter(|_| generated.is_none());
                 columns.push(TableColumn {
                     name,
@@ -1223,6 +1222,7 @@ impl DataEngine for DuckDbDriver {
                         .is_some_and(|value| value.to_ascii_lowercase().contains("nextval(")),
                     default_value,
                     generated,
+                    collation,
                     comment,
                     ..Default::default()
                 });

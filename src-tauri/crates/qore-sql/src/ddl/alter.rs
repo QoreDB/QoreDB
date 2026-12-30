@@ -244,6 +244,11 @@ impl Writer<'_> {
         if dialect.is_mysql() && self.is_inline_key(columns) {
             return;
         }
+        if self.replaces_key(op) {
+            let columns = dialect.quote_list(columns);
+            self.alter(format!("DROP PRIMARY KEY, ADD PRIMARY KEY ({columns})"));
+            return;
+        }
         let constraint = match dialect {
             // T-SQL wants a name here.
             DdlDialect::SqlServer => Some(
@@ -274,6 +279,7 @@ impl Writer<'_> {
             {
                 self.refuse(op, "pk.alterUnsupported", &[("driver", dialect.label())]);
             }
+            _ if self.replaces_key(op) => {}
             _ if dialect.is_mysql() => self.alter("DROP PRIMARY KEY"),
             Some(name) => self.alter(format!("DROP CONSTRAINT {}", dialect.quote(name))),
             None => self.refuse(
@@ -282,6 +288,21 @@ impl Writer<'_> {
                 &[("table", &self.table.table_name)],
             ),
         }
+    }
+
+    /// Whether `op` is one of the two halves of a key that MySQL replaces at
+    /// once: the column it counts on is never without one.
+    fn replaces_key(&self, op: &AlterOp) -> bool {
+        self.dialect.is_mysql()
+            && self.ops.windows(2).any(|pair| {
+                matches!(
+                    pair,
+                    [
+                        AlterOp::DropPrimaryKey { .. },
+                        AlterOp::AddPrimaryKey { .. }
+                    ]
+                ) && pair.contains(op)
+            })
     }
 
     /// Whether the key is on a column of its own that these changes add, and

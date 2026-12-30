@@ -17,11 +17,11 @@ pub fn escape_string_literal(dialect: Dialect, s: &str) -> String {
     for ch in s.chars() {
         match ch {
             '\'' => out.push_str("''"),
-            // MySQL, ClickHouse, Snowflake and BigQuery honor backslash escapes by
-            // default; double them to keep the literal verbatim.
+            // These take a backslash for an escape. MySQL does not: every session
+            // is opened with `NO_BACKSLASH_ESCAPES`.
             '\\' if matches!(
                 dialect,
-                Dialect::MySql | Dialect::ClickHouse | Dialect::Snowflake | Dialect::BigQuery
+                Dialect::ClickHouse | Dialect::Snowflake | Dialect::BigQuery
             ) =>
             {
                 out.push_str("\\\\");
@@ -75,8 +75,12 @@ mod tests {
     }
 
     #[test]
-    fn mysql_doubles_backslashes() {
-        assert_eq!(escape_string_literal(Dialect::MySql, "a\\b"), "'a\\\\b'");
+    fn backslashes_are_doubled_where_they_escape() {
+        assert_eq!(escape_string_literal(Dialect::MySql, "a\\b"), "'a\\b'");
+        assert_eq!(
+            escape_string_literal(Dialect::ClickHouse, "a\\b"),
+            "'a\\\\b'"
+        );
     }
 
     #[test]

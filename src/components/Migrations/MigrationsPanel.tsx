@@ -118,6 +118,11 @@ interface MigrationsPanelProps {
   readOnly?: boolean;
 }
 
+function baselineError(err: unknown, t: (key: string) => string): string {
+  const isUnreadable = err instanceof Error && err.message === 'baseline_unreadable';
+  return t(isUnreadable ? 'migrations.baselineUnreadable' : 'common.unknownError');
+}
+
 export function MigrationsPanel({
   sessionId,
   connectionId,
@@ -425,7 +430,7 @@ export function MigrationsPanel({
       await saveBaseline(connectionId, targetDatabase || undefined, snapshot);
       notify.success(t('migrations.baselineCaptured'));
     } catch (err) {
-      notify.error(t('common.unknownError'), err);
+      notify.error(baselineError(err, t), err);
     } finally {
       setCapturing(false);
     }
@@ -482,7 +487,7 @@ export function MigrationsPanel({
         notify.success(t('migrations.generated'));
       }
     } catch (err) {
-      notify.error(t('common.unknownError'), err);
+      notify.error(baselineError(err, t), err);
     } finally {
       setGenerating(false);
     }

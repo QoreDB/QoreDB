@@ -25,14 +25,13 @@ pub fn build_unique(
          ) sub",
         not_null_predicate(column_sqls)
     );
-    let samples_query = Some(format!(
-        "SELECT {group_by}, count(*) AS dup_count FROM {table_sql} \
-         WHERE {pred} \
-         GROUP BY {group_by} \
-         HAVING count(*) > 1 \
-         {limit}",
-        pred = not_null_predicate(column_sqls),
-        limit = limit_clause(dialect, sample_limit)
+    let samples_query = Some(dialect.first_rows(
+        &format!("{group_by}, count(*) AS dup_count"),
+        &format!(
+            "FROM {table_sql} WHERE {} GROUP BY {group_by} HAVING count(*) > 1",
+            not_null_predicate(column_sqls)
+        ),
+        sample_limit,
     ));
     Ok(RuleSql {
         kind: RuleSqlKind::ViolationsCount,
@@ -60,13 +59,6 @@ fn not_null_predicate(cols: &[String]) -> String {
         .map(|c| format!("{c} IS NOT NULL"))
         .collect::<Vec<_>>()
         .join(" AND ")
-}
-
-fn limit_clause(dialect: Dialect, n: u32) -> String {
-    match dialect {
-        Dialect::SqlServer => String::new(), // TOP must be in SELECT, handled by caller
-        _ => format!("LIMIT {n}"),
-    }
 }
 
 #[cfg(test)]

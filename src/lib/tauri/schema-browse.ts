@@ -116,12 +116,16 @@ export type SchemaGapKind =
   | 'constraint'
   | 'constraint_option'
   | 'storage_option'
+  | 'type'
+  | 'identity_option'
   | 'unavailable';
 
 /** Something a table has that its description leaves out. */
 export interface SchemaGap {
   kind: SchemaGapKind;
   name: string;
+  /** What it says, when it is read all the same. */
+  detail?: string;
 }
 
 export interface TableSchema {

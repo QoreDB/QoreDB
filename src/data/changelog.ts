@@ -205,6 +205,48 @@ export const CHANGELOG: ChangelogEntry[] = [
         type: 'fix',
       },
       {
+        title: 'Federated queries read the right data',
+        description:
+          'Two tables of the same name in different schemas or databases are told apart, decimals and dates keep their exact value, and a name that fits several sources is refused instead of read from one of them. Cancel stops the query.',
+        type: 'fix',
+      },
+      {
+        title: 'Schema comparison says what it leaves out',
+        description:
+          'Changes that a migration cannot write, such as an enum type, a storage engine or a hidden index, are now listed instead of ignored. Views, routines and sequences are still not compared, and the screen says so.',
+        type: 'fix',
+      },
+      {
+        title: 'Generated migrations run in the right order',
+        description:
+          'Computed columns are dropped before the columns they read and added after them, a MySQL key under an auto-increment column is replaced in one step, and a computed column whose source would come back empty is left for you to review.',
+        type: 'fix',
+      },
+      {
+        title: 'Undo scripts of Time Travel',
+        description:
+          'The generated SQL leaves out the columns the database computes, and writes identity columns, arrays and JSON in a form that PostgreSQL and SQL Server accept.',
+        type: 'fix',
+      },
+      {
+        title: 'Replays count written rows',
+        description:
+          'Comparing two recordings now takes into account how many rows a write changed. Record sessions with writes again to benefit from it.',
+        type: 'fix',
+      },
+      {
+        title: 'Unreadable project files are kept',
+        description:
+          'A damaged or conflicted file of the .qoredb folder is no longer replaced by an empty one when you save.',
+        type: 'fix',
+      },
+      {
+        title: 'Data contracts',
+        description:
+          'Patterns such as \\d+ work on MySQL, SQL Server shows samples of the rows that break a rule, and checks wait while a PostgreSQL transaction is open instead of putting it at risk.',
+        type: 'fix',
+      },
+      {
         title: 'Missing translations',
         description:
           'A few buttons and messages showed an internal name such as common.refresh, and seven languages kept some texts in English. All languages are now complete.',

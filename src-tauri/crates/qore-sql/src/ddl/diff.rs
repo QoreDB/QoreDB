@@ -218,12 +218,31 @@ pub fn diff_tables(
             ));
         }
         if differences.any() {
-            changed.push(AlterOp::AlterColumn {
+            // MySQL only counts on a column that already has its key.
+            let needs_key =
+                dialect.is_mysql() && column.is_auto_increment && !previous.is_auto_increment;
+            let op = AlterOp::AlterColumn {
                 before: previous,
                 after: column.clone(),
-            });
+            };
+            match needs_key {
+                true => adds.push((2, op)),
+                false => changed.push(op),
+            }
         }
     }
+    // A computed column goes before those it reads, and comes after them. It
+    // may read the computed ones that precede it.
+    let is_computed = |op: &AlterOp| {
+        matches!(op, AlterOp::DropColumn { column } | AlterOp::AddColumn { column }
+            if column.generated.is_some())
+    };
+    let position = |op: &AlterOp| match op {
+        AlterOp::DropColumn { column } => before.columns.iter().position(|c| c.name == column.name),
+        _ => None,
+    };
+    dropped.sort_by_key(|op| (!is_computed(op), std::cmp::Reverse(position(op))));
+    changed.sort_by_key(is_computed);
 
     // Objects follow a renamed column by themselves: both sides are compared
     // under the new names, whichever they use.
@@ -293,11 +312,25 @@ pub fn diff_tables(
     };
     let new_key = owned(renamed_after.key_columns());
     if current(&old_key) != current(&new_key) || is_replaced(&old_key) {
+        // MySQL counts on a column as long as it has a key, so the old one stays
+        // until the new one, or another index, is there.
+        let is_counting = dialect.is_mysql()
+            && before.columns.iter().any(|column| {
+                column.is_auto_increment
+                    && old_key.contains(&column.name)
+                    && (new_names.contains_key(column.name.as_str())
+                        || find(after, &column.name).is_some())
+            });
         if !old_key.is_empty() {
-            drops.push(AlterOp::DropPrimaryKey {
+            let op = AlterOp::DropPrimaryKey {
                 name: before.primary_key_name.clone(),
                 columns: old_key,
-            });
+            };
+            match (is_counting, new_key.is_empty()) {
+                (false, _) => drops.push(op),
+                (true, false) => adds.push((0, op)),
+                (true, true) => adds.push((2, op)),
+            }
         }
         if !new_key.is_empty() {
             adds.push((

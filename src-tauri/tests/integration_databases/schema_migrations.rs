@@ -123,6 +123,29 @@ impl Place {
     }
 }
 
+impl Place {
+    /// Every change of `changes` shows, one by one, and a table without any has
+    /// nothing to show.
+    async fn tells_apart(&self, setup: &[&str], changes: &[&str], drops: &[&str]) {
+        self.run_all(setup).await;
+        let mut before = self.capture().await;
+        let same = compare_schemas(&before, &before, &CompareOptions::default()).unwrap();
+        assert!(!same.has_changes && same.uncompared.is_empty(), "{same:#?}");
+        for change in changes {
+            self.run(change).await;
+            let after = self.capture().await;
+            let delta = compare_schemas(&before, &after, &CompareOptions::default()).unwrap();
+            assert!(
+                delta.has_changes || !delta.uncompared.is_empty(),
+                "{}: {change}",
+                self.driver.driver_id()
+            );
+            before = after;
+        }
+        self.run_all(drops).await;
+    }
+}
+
 const SETUP: &[&str] = &[
     "CREATE TABLE {p}customers (id int NOT NULL PRIMARY KEY, name varchar(20) DEFAULT 'it''s', city varchar(30))",
     "CREATE TABLE {p}notes (id int NOT NULL PRIMARY KEY, customer_id int, CONSTRAINT {p}notes_fk FOREIGN KEY (customer_id) REFERENCES {p}customers (id))",
@@ -208,6 +231,43 @@ async fn postgres_schemas_follow_their_migration() -> EngineResult<()> {
 }
 
 #[tokio::test]
+async fn postgres_changes_that_no_migration_writes_are_told() -> EngineResult<()> {
+    let Some((driver, session, config)) = connect_or_skip(
+        connect_postgres().await,
+        Service::Postgres,
+        "postgres_changes_that_no_migration_writes_are_told",
+    )?
+    else {
+        return Ok(());
+    };
+    let schema = unique_name("told");
+    let place = Place {
+        driver,
+        session,
+        namespace: Namespace::with_schema(config.database.unwrap(), &schema),
+        prefix: format!("{schema}."),
+    };
+    place
+        .tells_apart(
+            &[
+                &format!("CREATE SCHEMA {schema}"),
+                "CREATE TYPE {p}mood AS ENUM ('sad', 'it''s ok')",
+                "CREATE DOMAIN {p}price AS numeric(10,2) CHECK (VALUE > 0)",
+                "CREATE TABLE {p}t (id int GENERATED ALWAYS AS IDENTITY, m {p}mood[], p {p}price)",
+            ],
+            &[
+                "ALTER TYPE {p}mood ADD VALUE 'happy'",
+                "ALTER DOMAIN {p}price ADD CONSTRAINT most CHECK (VALUE < 10)",
+                "ALTER TABLE {p}t ALTER id SET INCREMENT BY 10",
+                "ALTER TABLE {p}t ADD CONSTRAINT own CHECK (id > 0) NO INHERIT",
+            ],
+            &[&format!("DROP SCHEMA {schema} CASCADE")],
+        )
+        .await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn cockroachdb_schemas_follow_their_migration() -> EngineResult<()> {
     let Some((driver, session, config)) = connect_or_skip(
         connect_cockroachdb().await,
@@ -250,6 +310,48 @@ async fn mysql_family_follows(driver: Arc<dyn DataEngine>, session: SessionId, d
         LAST_DROPS,
     );
     place.migrates(SETUP, &changes, &drops).await;
+
+    let is_mariadb = place.driver.driver_id() == "mariadb";
+    let mut told = vec![
+        "ALTER TABLE {p}t ENGINE = MyISAM",
+        "ALTER TABLE {p}t CONVERT TO CHARACTER SET latin2",
+        "ALTER TABLE {p}t ADD COLUMN h int INVISIBLE",
+    ];
+    told.push(match is_mariadb {
+        true => "ALTER TABLE {p}t ALTER INDEX by_a IGNORED",
+        false => "ALTER TABLE {p}t ALTER INDEX by_a INVISIBLE",
+    });
+    place
+        .tells_apart(
+            &["CREATE TABLE {p}t (id int PRIMARY KEY, a varchar(20), KEY by_a (a))"],
+            &told,
+            &["DROP TABLE {p}t"],
+        )
+        .await;
+
+    // What each needs of the other: a computed column of the ones it reads, a
+    // counter of its key.
+    let setup = [
+        "CREATE TABLE {p}keys (id int NOT NULL AUTO_INCREMENT, tenant int NOT NULL, \
+         base int, twice int GENERATED ALWAYS AS (base * 2) VIRTUAL, \
+         more int GENERATED ALWAYS AS (twice + 1) VIRTUAL, tag binary(3) DEFAULT 'abc', \
+         PRIMARY KEY (id))",
+        "CREATE TABLE {p}late (id int NOT NULL)",
+        "CREATE TABLE {p}notes (id int PRIMARY KEY, body varchar(20))",
+    ];
+    let changes = [
+        "ALTER TABLE {p}keys DROP PRIMARY KEY, ADD PRIMARY KEY (id, tenant)",
+        "ALTER TABLE {p}keys DROP COLUMN more, DROP COLUMN twice, DROP COLUMN base",
+        "ALTER TABLE {p}keys ADD COLUMN code varbinary(20) DEFAULT 'abc'",
+        "ALTER TABLE {p}late MODIFY id int NOT NULL AUTO_INCREMENT PRIMARY KEY",
+        "DROP TABLE {p}notes",
+    ];
+    let drops = [
+        "DROP TABLE {p}keys",
+        "DROP TABLE {p}late",
+        "DROP TABLE IF EXISTS {p}notes",
+    ];
+    place.migrates(&setup, &changes, &drops).await;
 }
 
 #[tokio::test]
@@ -310,6 +412,19 @@ async fn sqlserver_schemas_follow_their_migration() -> EngineResult<()> {
         LAST_DROPS,
     );
     place.migrates(SETUP, &changes, &drops).await;
+    place
+        .tells_apart(
+            &[
+                "CREATE TABLE {p}t (id int NOT NULL, a int)",
+                "CREATE INDEX by_a ON {p}t (a)",
+            ],
+            &[
+                "ALTER INDEX by_a ON {p}t DISABLE",
+                "CREATE UNIQUE INDEX by_id ON {p}t (id) WITH (IGNORE_DUP_KEY = ON)",
+            ],
+            &["DROP TABLE {p}t"],
+        )
+        .await;
     Ok(())
 }
 
@@ -365,12 +480,13 @@ async fn duckdb_schemas_follow_their_migration() -> EngineResult<()> {
     };
     let setup = [
         "CREATE TABLE {p}notes (id int PRIMARY KEY, body varchar)",
-        "CREATE TABLE {p}orders (id int PRIMARY KEY, total decimal(10,2), note varchar DEFAULT 'it''s')",
+        "CREATE TABLE {p}orders (id int PRIMARY KEY, total decimal(10,2), code varchar, note varchar DEFAULT 'it''s')",
     ];
     let changes = [
         "DROP TABLE {p}notes",
         "ALTER TABLE {p}orders ADD status varchar DEFAULT 'new'",
         "ALTER TABLE {p}orders ALTER total TYPE decimal(12,4)",
+        "ALTER TABLE {p}orders ALTER code TYPE varchar COLLATE nocase",
         "ALTER TABLE {p}orders DROP note",
         "COMMENT ON TABLE {p}orders IS 'it''s taxed'",
         "CREATE TABLE {p}teams (id int PRIMARY KEY)",

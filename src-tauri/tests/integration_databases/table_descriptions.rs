@@ -171,6 +171,7 @@ async fn postgres_describes_what_a_table_declares() -> EngineResult<()> {
             r#"comment Some("things")"#,
             "gap RowSecurity t",
             "gap Constraint t_pa_excl",
+            "gap Type NAME.mood",
         ]
     );
     Ok(())

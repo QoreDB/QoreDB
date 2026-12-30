@@ -19,8 +19,10 @@ pub fn build_regex_match(
         "SELECT (SELECT count(*) FROM {table_sql} WHERE {predicate}) AS violations, \
          (SELECT count(*) FROM {table_sql}) AS total"
     );
-    let samples_query = Some(format!(
-        "SELECT * FROM {table_sql} WHERE {predicate} LIMIT {sample_limit}"
+    let samples_query = Some(dialect.first_rows(
+        "*",
+        &format!("FROM {table_sql} WHERE {predicate}"),
+        sample_limit,
     ));
     Ok(RuleSql {
         kind: RuleSqlKind::ViolationsCount,
@@ -57,8 +59,10 @@ pub fn build_length_range(
         "SELECT (SELECT count(*) FROM {table_sql} WHERE {predicate}) AS violations, \
          (SELECT count(*) FROM {table_sql}) AS total"
     );
-    let samples_query = Some(format!(
-        "SELECT * FROM {table_sql} WHERE {predicate} LIMIT {sample_limit}"
+    let samples_query = Some(dialect.first_rows(
+        "*",
+        &format!("FROM {table_sql} WHERE {predicate}"),
+        sample_limit,
     ));
     Ok(RuleSql {
         kind: RuleSqlKind::ViolationsCount,

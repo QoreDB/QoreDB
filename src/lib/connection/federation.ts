@@ -70,6 +70,11 @@ export async function executeFederationQuery(
   return response;
 }
 
+/** Answers whether the query was still running. */
+export async function cancelFederationQuery(queryId: string): Promise<boolean> {
+  return invoke('cancel_federation_query', { queryId });
+}
+
 export async function listFederationSources(): Promise<FederationSource[]> {
   return invoke('list_federation_sources');
 }

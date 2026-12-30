@@ -26,6 +26,15 @@ pub struct WorkspaceManager {
     active: WorkspaceInfo,
 }
 
+/// Creates the file, and leaves the one that is already there.
+fn write_missing(path: &Path, content: &str) -> EngineResult<()> {
+    if path.exists() {
+        return Ok(());
+    }
+    fs::write(path, content)
+        .map_err(|e| EngineError::internal(format!("Failed to write {}: {e}", path.display())))
+}
+
 impl WorkspaceManager {
     /// Creates a new manager, initializing with the default workspace.
     pub fn new(app_config_dir: PathBuf) -> Self {
@@ -96,7 +105,7 @@ impl WorkspaceManager {
         let content = serde_json::to_string_pretty(&self.active.manifest)
             .map_err(|e| EngineError::internal(format!("Serialization error: {}", e)))?;
 
-        fs::write(&manifest_path, content)
+        crate::atomic_write::write_atomic(&manifest_path, content.as_bytes())
             .map_err(|e| EngineError::internal(format!("Failed to write manifest: {}", e)))?;
 
         let _ = self.add_to_recent(&self.active.clone());
@@ -149,17 +158,18 @@ impl WorkspaceManager {
         let manifest_json = serde_json::to_string_pretty(&manifest)
             .map_err(|e| EngineError::internal(format!("Failed to serialize manifest: {}", e)))?;
 
-        fs::write(qoredb_dir.join(WORKSPACE_MANIFEST_FILE), manifest_json)
-            .map_err(|e| EngineError::internal(format!("Failed to write workspace.json: {}", e)))?;
-
-        fs::write(qoredb_dir.join(".gitignore"), GITIGNORE_CONTENT)
-            .map_err(|e| EngineError::internal(format!("Failed to write .gitignore: {}", e)))?;
-
-        fs::write(
-            qoredb_dir.join("queries").join("library.json"),
-            r#"{"version":1,"folders":[],"items":[]}"#,
+        crate::atomic_write::write_atomic(
+            &qoredb_dir.join(WORKSPACE_MANIFEST_FILE),
+            manifest_json.as_bytes(),
         )
-        .map_err(|e| EngineError::internal(format!("Failed to write library.json: {}", e)))?;
+        .map_err(|e| EngineError::internal(format!("Failed to write workspace.json: {}", e)))?;
+
+        // The folder may be that of a workspace that lost its manifest.
+        write_missing(&qoredb_dir.join(".gitignore"), GITIGNORE_CONTENT)?;
+        write_missing(
+            &qoredb_dir.join("queries").join("library.json"),
+            r#"{"version":1,"folders":[],"items":[]}"#,
+        )?;
 
         let info = WorkspaceInfo {
             path: qoredb_dir,
@@ -257,7 +267,7 @@ impl WorkspaceManager {
         let content = serde_json::to_string_pretty(&recents)
             .map_err(|e| EngineError::internal(format!("Failed to serialize recents: {}", e)))?;
 
-        fs::write(&path, content)
+        crate::atomic_write::write_atomic(&path, content.as_bytes())
             .map_err(|e| EngineError::internal(format!("Failed to write recents: {}", e)))?;
 
         Ok(())
@@ -275,6 +285,20 @@ mod tests {
         let mgr = WorkspaceManager::new(tmp.path().to_path_buf());
         assert_eq!(mgr.project_id(), "default");
         assert_eq!(mgr.active().source, WorkspaceSource::Default);
+    }
+
+    #[test]
+    fn a_new_manifest_leaves_the_files_that_are_there() {
+        let project = TempDir::new().unwrap();
+        let app_config = TempDir::new().unwrap();
+        let queries = project.path().join(WORKSPACE_DIR).join("queries");
+        fs::create_dir_all(&queries).unwrap();
+        fs::write(queries.join("library.json"), "mine").unwrap();
+        WorkspaceManager::new(app_config.path().to_path_buf())
+            .create_workspace(project.path(), "Again")
+            .unwrap();
+        let library = fs::read_to_string(queries.join("library.json")).unwrap();
+        assert_eq!(library, "mine");
     }
 
     #[test]

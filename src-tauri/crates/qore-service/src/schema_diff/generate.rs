@@ -291,22 +291,21 @@ impl<'a> Changes<'a> {
     }
 }
 
-/// The columns that changes bring back empty.
+/// The columns that changes bring back empty, and those computed from them.
 struct LossyColumns<'a>(HashSet<&'a str>);
 
 impl<'a> LossyColumns<'a> {
     fn of(ops: &'a [AlterOp]) -> Self {
-        Self(
-            ops.iter()
-                .filter_map(|op| match op {
-                    // The server computes the values of the others again.
-                    AlterOp::AddColumn { column } if column.generated.is_none() => {
-                        Some(column.name.as_str())
-                    }
-                    _ => None,
-                })
-                .collect(),
-        )
+        let mut lossy = Self(HashSet::new());
+        // A computed column comes after those it reads.
+        for op in ops {
+            if let AlterOp::AddColumn { column } = op
+                && (column.generated.is_none() || lossy.reach(op))
+            {
+                lossy.0.insert(column.name.as_str());
+            }
+        }
+        lossy
     }
 
     /// Whether the change is one of them, or needs one of them.

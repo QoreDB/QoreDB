@@ -13,6 +13,7 @@ use crate::engine::types::{Namespace, QueryResult};
 use crate::interceptor::{QueryContext, QueryExecutionResult, fingerprint_query};
 
 use super::capture::CaptureStore;
+use super::compare::row_count;
 use super::digest::compute_digest;
 use super::secrets::{SecretPolicy, looks_like_secret};
 use super::types::{
@@ -269,9 +270,7 @@ impl Recorder {
         let digest = result
             .map(|r| compute_digest(r, &session.ignored_columns, session.max_captured_rows).digest);
 
-        // Row count from the result when there is one: `affected_rows` is None
-        // for a plain SELECT on most drivers.
-        let row_count = result.map(|r| r.rows.len() as i64).or(exec.row_count);
+        let row_count = result.map(row_count).or(exec.row_count);
 
         if session.capture_mode == CaptureMode::Full {
             let budget_left = session

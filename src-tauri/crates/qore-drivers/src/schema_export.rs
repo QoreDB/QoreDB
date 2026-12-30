@@ -233,6 +233,7 @@ mod tests {
         events.1.gaps = Some(vec![SchemaGap {
             kind: SchemaGapKind::Trigger,
             name: "audit\nDROP TABLE x;".to_string(),
+            detail: None,
         }]);
         let script = generate_tables_ddl(&[events], &namespace, "postgres").unwrap();
         assert!(script.contains("-- WARNING: not exported: TRIGGER audit DROP TABLE x;\n"));

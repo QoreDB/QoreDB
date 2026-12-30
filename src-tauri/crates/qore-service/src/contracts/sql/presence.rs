@@ -6,7 +6,7 @@ use super::{RuleSql, RuleSqlKind, SqlBuildError, dialect::Dialect};
 
 /// `metric_value` is the percentage of non-NULL rows.
 pub fn build_not_null_pct(
-    _dialect: Dialect,
+    dialect: Dialect,
     table_sql: &str,
     column_sql: &str,
     sample_limit: u32,
@@ -17,8 +17,10 @@ pub fn build_not_null_pct(
          ELSE count({column_sql}) * 100.0 / count(*) END AS metric_value \
          FROM {table_sql}"
     );
-    let samples_query = Some(format!(
-        "SELECT * FROM {table_sql} WHERE {column_sql} IS NULL LIMIT {sample_limit}"
+    let samples_query = Some(dialect.first_rows(
+        "*",
+        &format!("FROM {table_sql} WHERE {column_sql} IS NULL"),
+        sample_limit,
     ));
     Ok(RuleSql {
         kind: RuleSqlKind::SingleMetric,
@@ -40,8 +42,10 @@ pub fn build_not_empty(
         "SELECT (SELECT count(*) FROM {table_sql} WHERE {predicate}) AS violations, \
          (SELECT count(*) FROM {table_sql}) AS total"
     );
-    let samples_query = Some(format!(
-        "SELECT * FROM {table_sql} WHERE {predicate} LIMIT {sample_limit}"
+    let samples_query = Some(dialect.first_rows(
+        "*",
+        &format!("FROM {table_sql} WHERE {predicate}"),
+        sample_limit,
     ));
     Ok(RuleSql {
         kind: RuleSqlKind::ViolationsCount,

@@ -120,6 +120,26 @@ fn what_is_not_described_is_reported_as_not_compared() {
 }
 
 #[test]
+fn a_type_that_was_read_is_only_listed_when_it_differs() {
+    let typed = |labels: &str| {
+        with(
+            table("users", &[id()]),
+            json!({ "gaps": [{ "kind": "type", "name": "mood", "detail": labels }] }),
+        )
+    };
+    let before = snapshot("postgres", &[typed("'sad'")]);
+    assert_eq!(compared(&before, &before)["uncompared"], json!([]));
+    let after = snapshot("postgres", &[typed("'sad', 'ok'")]);
+    assert_eq!(
+        compared(&before, &after)["uncompared"][0]["gaps"],
+        json!([
+            { "kind": "type", "name": "mood", "detail": "'sad'" },
+            { "kind": "type", "name": "mood", "detail": "'sad', 'ok'" },
+        ])
+    );
+}
+
+#[test]
 fn two_drivers_cannot_be_compared() {
     let left = snapshot("postgres", &[]);
     let right = snapshot("mysql", &[]);

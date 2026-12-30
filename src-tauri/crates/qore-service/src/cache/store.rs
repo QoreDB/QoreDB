@@ -149,6 +149,8 @@ impl QueryCache {
     /// Drops every entry produced by `connection_id` — called after a mutation
     /// so all sessions of that connection see fresh data.
     pub fn invalidate_connection(&self, connection_id: &str) {
+        #[cfg(feature = "federation")]
+        crate::federation::manager::clear_federation_source_cache();
         let mut inner = self.inner.lock().unwrap();
         inner
             .entries

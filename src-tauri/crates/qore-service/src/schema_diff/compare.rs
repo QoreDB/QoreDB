@@ -72,7 +72,7 @@ pub struct TableChange {
     pub is_comment_changed: bool,
 }
 
-/// What a table has that neither side describes: a difference there is not seen.
+/// What the comparison leaves out, unless it is known to be the same.
 #[derive(Debug, Clone, Serialize)]
 pub struct Uncompared {
     pub key: String,
@@ -188,9 +188,12 @@ pub fn compare_schemas(
         let Some(table) = new.or(old) else { continue };
         let (status, ops) = match (old, new) {
             (Some(old), Some(new)) => {
-                let mut gaps = old.gaps.clone();
-                for gap in &new.gaps {
-                    if !gaps.contains(gap) {
+                let is_same = |gap: &SchemaGap| {
+                    gap.detail.is_some() && old.gaps.contains(gap) && new.gaps.contains(gap)
+                };
+                let mut gaps: Vec<SchemaGap> = Vec::new();
+                for gap in old.gaps.iter().chain(&new.gaps) {
+                    if !is_same(gap) && !gaps.contains(gap) {
                         gaps.push(gap.clone());
                     }
                 }

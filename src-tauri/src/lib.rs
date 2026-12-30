@@ -421,6 +421,7 @@ pub fn run() {
             commands::license::dev_set_license_tier,
             // Federation commands
             commands::federation::execute_federation_query,
+            commands::federation::cancel_federation_query,
             commands::federation::list_federation_sources,
             // AI commands
             commands::ai::ai_generate_query,

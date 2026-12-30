@@ -3598,6 +3598,7 @@
     "generate": "Générer",
     "generateHint": "Génère une migration à partir des changements de schéma depuis la baseline.",
     "baselineCaptured": "Baseline capturée",
+    "baselineUnreadable": "Le fichier de référence est illisible : il n’a pas été remplacé. Réparez-le ou supprimez-le dans .qoredb/baselines.",
     "baselineInfo": "Baseline : {{count}} tables · {{time}}",
     "noChanges": "Aucun changement de schéma depuis la baseline",
     "generated": "Migration générée",
@@ -3690,7 +3691,8 @@
     "checkLabel": "CHECK",
     "commentLabel": "commentaire",
     "expressionLabel": "expression",
-    "notCompared": "Non comparés, car QoreDB ne lit pas leur définition :",
+    "notCompared": "Non comparés, ou différents sans migration possible :",
+    "onlyTables": "Les vues, routines et séquences ne sont pas comparées.",
     "legacyBaseline": "Cette baseline vient d'une version antérieure de QoreDB : les changements de longueur, de CHECK et de commentaire ne sont pas détectés. Recapturez-la pour une comparaison complète."
   },
   "snapshots": {

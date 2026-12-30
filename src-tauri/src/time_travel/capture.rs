@@ -304,6 +304,7 @@ mod batch_tests {
                 .get_entries(&scope, &ChangelogFilter::default())
                 .unwrap(),
             "sqlite",
+            None,
         );
         assert_eq!(rollback.statements_count, 1);
         assert!(!rollback.sql.contains("api_key"));

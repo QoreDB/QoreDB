@@ -1098,6 +1098,10 @@ pub struct SchemaGap {
     pub kind: SchemaGapKind,
     /// Name of the object, or of the column that carries it.
     pub name: String,
+    /// What it says, when it is read all the same: enough to tell whether two
+    /// tables differ there, though no statement is written for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -1112,6 +1116,10 @@ pub enum SchemaGapKind {
     /// Deferrable, not validated, `MATCH FULL`: read without its options.
     ConstraintOption,
     StorageOption,
+    /// An enumeration or a domain, defined outside of the table.
+    Type,
+    /// The options of the sequence behind an identity column.
+    IdentityOption,
     /// The engine does not report this part of the schema at all.
     Unavailable,
 }

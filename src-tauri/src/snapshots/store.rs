@@ -76,7 +76,8 @@ impl SnapshotStore {
             .map_err(|e| format!("Failed to serialize snapshot: {}", e))?;
 
         let path = self.file_path(&id)?;
-        std::fs::write(&path, &content).map_err(|e| format!("Failed to write snapshot: {}", e))?;
+        crate::atomic_write::write_atomic(&path, content.as_bytes())
+            .map_err(|e| format!("Failed to write snapshot: {}", e))?;
 
         let mut meta = meta;
         meta.file_size = content.len() as u64;
@@ -155,7 +156,8 @@ impl SnapshotStore {
         let updated = serde_json::to_string(&snapshot)
             .map_err(|e| format!("Failed to serialize snapshot: {}", e))?;
 
-        std::fs::write(&path, &updated).map_err(|e| format!("Failed to write snapshot: {}", e))?;
+        crate::atomic_write::write_atomic(&path, updated.as_bytes())
+            .map_err(|e| format!("Failed to write snapshot: {}", e))?;
 
         snapshot.meta.file_size = updated.len() as u64;
         Ok(snapshot.meta)
@@ -182,7 +184,8 @@ impl SnapshotStore {
         let updated = serde_json::to_string(&snapshot)
             .map_err(|e| format!("Failed to serialize snapshot: {}", e))?;
 
-        std::fs::write(&path, &updated).map_err(|e| format!("Failed to write snapshot: {}", e))?;
+        crate::atomic_write::write_atomic(&path, updated.as_bytes())
+            .map_err(|e| format!("Failed to write snapshot: {}", e))?;
 
         snapshot.meta.file_size = updated.len() as u64;
         Ok(snapshot.meta)

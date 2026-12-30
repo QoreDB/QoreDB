@@ -61,12 +61,11 @@ pub fn build_custom_sql(
     }
 
     let metric_query = format!("SELECT count(*) AS violations FROM ({trimmed}) AS contract_sub");
-    let samples_query = Some(match dialect {
-        Dialect::SqlServer => {
-            format!("SELECT TOP {sample_limit} * FROM ({trimmed}) AS contract_sub")
-        }
-        _ => format!("SELECT * FROM ({trimmed}) AS contract_sub LIMIT {sample_limit}"),
-    });
+    let samples_query = Some(dialect.first_rows(
+        "*",
+        &format!("FROM ({trimmed}) AS contract_sub"),
+        sample_limit,
+    ));
     Ok(RuleSql {
         kind: RuleSqlKind::CustomViolations,
         metric_query,
@@ -128,7 +127,7 @@ mod tests {
     #[test]
     fn mssql_uses_top() {
         let r = build_custom_sql(Dialect::SqlServer, "SELECT 1", 5).unwrap();
-        assert!(r.samples_query.unwrap().contains("TOP 5"));
+        assert!(r.samples_query.unwrap().contains("TOP (5)"));
     }
 
     #[test]

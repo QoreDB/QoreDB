@@ -2,6 +2,8 @@
 
 //! Classification of a replayed entry against its recorded expectation.
 
+use qore_core::QueryResult;
+
 use super::types::{ExpectedOutcome, ReplaySummary, ReplayVerdict};
 
 pub struct Observed {
@@ -32,6 +34,12 @@ fn is_slower(expected_ms: f64, observed_ms: f64, thresholds: &SlowerThresholds) 
 fn is_comparable(expected: &ExpectedOutcome, observed: &Observed) -> bool {
     (expected.row_count.is_some() && observed.row_count.is_some())
         || (expected.result_digest.is_some() && observed.digest.is_some())
+}
+
+/// The rows a statement returned, or those it wrote when it returns none.
+pub fn row_count(result: &QueryResult) -> i64 {
+    let written = result.affected_rows.filter(|_| result.columns.is_empty());
+    written.map_or(result.rows.len() as i64, |count| count as i64)
 }
 
 pub fn classify(
@@ -242,6 +250,20 @@ mod tests {
             digest: None,
         };
         assert_eq!(classify(&exp, &obs, &thresholds()), ReplayVerdict::Match);
+    }
+
+    #[test]
+    fn a_write_counts_the_rows_it_wrote() {
+        let mut result = QueryResult::empty();
+        result.affected_rows = Some(500);
+        assert_eq!(row_count(&result), 500);
+        result.columns.push(qore_core::types::ColumnInfo {
+            name: "id".into(),
+            data_type: "integer".into(),
+            nullable: true,
+            masked: false,
+        });
+        assert_eq!(row_count(&result), 0);
     }
 
     #[test]

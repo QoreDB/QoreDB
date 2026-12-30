@@ -32,6 +32,8 @@ pub struct SourceFetchPlan {
     pub driver_id: String,
     /// Columns needed (None = SELECT *)
     pub columns: Option<Vec<String>>,
+    /// Columns the query names, when known, even if they are not projected
+    pub named_columns: Vec<String>,
     /// WHERE predicates that can be pushed down to the source
     pub pushdown_predicates: Vec<String>,
     /// Row limit safety cap (default: 100_000)

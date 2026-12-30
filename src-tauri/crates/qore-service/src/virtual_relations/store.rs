@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 
 use qore_core::types::ForeignKey;
 
@@ -12,6 +12,8 @@ use super::types::{VirtualRelation, VirtualRelationsConfig};
 pub struct VirtualRelationStore {
     data_dir: PathBuf,
     cache: RwLock<HashMap<String, VirtualRelationsConfig>>,
+    /// Held from the reading of a file to its writing.
+    writing: Mutex<()>,
 }
 
 impl VirtualRelationStore {
@@ -20,6 +22,7 @@ impl VirtualRelationStore {
         Self {
             data_dir,
             cache: RwLock::new(HashMap::new()),
+            writing: Mutex::new(()),
         }
     }
 
@@ -27,30 +30,49 @@ impl VirtualRelationStore {
         self.data_dir.join(format!("{}.json", connection_id))
     }
 
+    /// What is known of the relations, for the readers.
     fn ensure_loaded(&self, connection_id: &str) -> VirtualRelationsConfig {
+        self.load(connection_id).unwrap_or_else(|error| {
+            tracing::warn!("{error}");
+            VirtualRelationsConfig::default()
+        })
+    }
+
+    /// A file that cannot be read is an error: taken for an empty one, the next
+    /// change would replace it.
+    fn load(&self, connection_id: &str) -> Result<VirtualRelationsConfig, String> {
         {
             let cache = self.cache.read().unwrap();
             if let Some(config) = cache.get(connection_id) {
-                return config.clone();
+                return Ok(config.clone());
             }
         }
         let path = self.file_path(connection_id);
-        let config = if path.exists() {
-            let content = std::fs::read_to_string(&path).unwrap_or_default();
-            serde_json::from_str(&content).unwrap_or_default()
-        } else {
-            VirtualRelationsConfig::default()
+        let unreadable = |reason: String| {
+            format!(
+                "The virtual relations in {} cannot be read: {reason}",
+                path.display()
+            )
+        };
+        let config = match std::fs::read_to_string(&path) {
+            Ok(content) => {
+                serde_json::from_str(&content).map_err(|error| unreadable(error.to_string()))?
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                VirtualRelationsConfig::default()
+            }
+            Err(error) => return Err(unreadable(error.to_string())),
         };
         let mut cache = self.cache.write().unwrap();
         cache.insert(connection_id.to_string(), config.clone());
-        config
+        Ok(config)
     }
 
     fn save(&self, connection_id: &str, config: &VirtualRelationsConfig) -> Result<(), String> {
         let path = self.file_path(connection_id);
         let content = serde_json::to_string_pretty(config)
             .map_err(|e| format!("Failed to serialize virtual relations: {}", e))?;
-        std::fs::write(&path, content)
+        crate::paths::atomic_write(&path, content.as_bytes())
             .map_err(|e| format!("Failed to write virtual relations: {}", e))?;
         let mut cache = self.cache.write().unwrap();
         cache.insert(connection_id.to_string(), config.clone());
@@ -94,13 +116,15 @@ impl VirtualRelationStore {
     }
 
     pub fn add(&self, connection_id: &str, relation: VirtualRelation) -> Result<(), String> {
-        let mut config = self.ensure_loaded(connection_id);
+        let _writing = self.writing.lock().unwrap();
+        let mut config = self.load(connection_id)?;
         config.relations.push(relation);
         self.save(connection_id, &config)
     }
 
     pub fn update(&self, connection_id: &str, relation: VirtualRelation) -> Result<(), String> {
-        let mut config = self.ensure_loaded(connection_id);
+        let _writing = self.writing.lock().unwrap();
+        let mut config = self.load(connection_id)?;
         if let Some(pos) = config.relations.iter().position(|r| r.id == relation.id) {
             config.relations[pos] = relation;
             self.save(connection_id, &config)
@@ -110,12 +134,38 @@ impl VirtualRelationStore {
     }
 
     pub fn delete(&self, connection_id: &str, relation_id: &str) -> Result<(), String> {
-        let mut config = self.ensure_loaded(connection_id);
+        let _writing = self.writing.lock().unwrap();
+        let mut config = self.load(connection_id)?;
         let original_len = config.relations.len();
         config.relations.retain(|r| r.id != relation_id);
         if config.relations.len() == original_len {
             return Err("Virtual relation not found".to_string());
         }
         self.save(connection_id, &config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.json");
+        let relation: VirtualRelation = serde_json::from_value(serde_json::json!({
+            "id": "r", "source_database": "d", "source_table": "a", "source_column": "x",
+            "referenced_table": "b", "referenced_column": "y"
+        }))
+        .unwrap();
+        std::fs::write(&path, "{\"relations\": [").unwrap();
+        let store = VirtualRelationStore::new(dir.path().to_path_buf());
+        assert!(store.list("c").is_empty());
+        assert!(store.add("c", relation.clone()).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"relations\": [");
+
+        std::fs::remove_file(&path).unwrap();
+        store.add("c", relation).unwrap();
+        assert_eq!(store.list("c").len(), 1);
     }
 }

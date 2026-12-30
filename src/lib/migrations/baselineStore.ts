@@ -28,7 +28,10 @@ interface BaselineFile {
   baselines: Record<string, SchemaSnapshot>;
 }
 
-/** Parsed baseline file per connection id. Absent = not yet loaded from disk. */
+/**
+ * Parsed baseline file per connection id. Absent = not yet loaded from disk, or
+ * not readable: taken for empty, it would be replaced by the next capture.
+ */
 const cache = new Map<string, BaselineFile>();
 const listeners = new Set<() => void>();
 
@@ -53,11 +56,12 @@ function isSnapshot(value: unknown): value is SchemaSnapshot {
   );
 }
 
-export function parseBaselineFile(raw: string): BaselineFile {
+/** `null` for a file that this version cannot read. */
+export function parseBaselineFile(raw: string): BaselineFile | null {
   try {
     const parsed = JSON.parse(raw) as Partial<BaselineFile>;
     if (!READABLE_VERSIONS.includes(parsed?.version ?? 0) || typeof parsed.baselines !== 'object') {
-      return emptyFile();
+      return null;
     }
     // Drop malformed entries rather than trusting the whole file blindly.
     const baselines: Record<string, SchemaSnapshot> = {};
@@ -66,7 +70,7 @@ export function parseBaselineFile(raw: string): BaselineFile {
     }
     return { version: FILE_VERSION, baselines };
   } catch {
-    return emptyFile();
+    return null;
   }
 }
 
@@ -76,12 +80,13 @@ function serialize(file: BaselineFile): string {
 
 /** Loads a connection's baseline file from disk into the cache (idempotent). */
 export async function loadBaselineFile(connectionId: string): Promise<void> {
+  cache.delete(connectionId);
   try {
     const raw = await wsReadBaseline(connectionId);
-    cache.set(connectionId, raw ? parseBaselineFile(raw) : emptyFile());
+    const file = raw ? parseBaselineFile(raw) : emptyFile();
+    if (file) cache.set(connectionId, file);
   } catch (err) {
     console.warn('Failed to load baseline file:', err);
-    cache.set(connectionId, emptyFile());
   }
   emit();
 }
@@ -96,7 +101,9 @@ export async function saveBaseline(
   database: string | null | undefined,
   snapshot: SchemaSnapshot
 ): Promise<void> {
-  const current = cache.get(connectionId) ?? emptyFile();
+  if (!cache.has(connectionId)) await loadBaselineFile(connectionId);
+  const current = cache.get(connectionId);
+  if (!current) throw new Error('baseline_unreadable');
   const next: BaselineFile = {
     version: FILE_VERSION,
     baselines: { ...current.baselines, [dbKey(database)]: snapshot },

@@ -1205,6 +1205,7 @@ impl DataEngine for SqliteDriver {
             gaps.push(SchemaGap {
                 kind,
                 name: name.to_string(),
+                detail: None,
             })
         };
         // A virtual table, or text that was not understood: what only the text

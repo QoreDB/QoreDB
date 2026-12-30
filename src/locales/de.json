@@ -3571,6 +3571,7 @@
     "generate": "Generieren",
     "generateHint": "Generiert eine Migration aus den Schemaänderungen seit der Baseline.",
     "baselineCaptured": "Baseline erfasst",
+    "baselineUnreadable": "Die Baseline-Datei ist nicht lesbar und wurde nicht ersetzt. Reparieren oder löschen Sie sie in .qoredb/baselines.",
     "baselineInfo": "Baseline: {{count}} Tabellen · {{time}}",
     "noChanges": "Keine Schemaänderungen seit der Baseline",
     "generated": "Migration generiert",
@@ -3662,7 +3663,8 @@
     "checkLabel": "CHECK",
     "commentLabel": "Kommentar",
     "expressionLabel": "Ausdruck",
-    "notCompared": "Nicht verglichen, da QoreDB ihre Definition nicht liest:",
+    "notCompared": "Nicht verglichen oder abweichend, ohne dass eine Migration es schreibt:",
+    "onlyTables": "Views, Routinen und Sequenzen werden nicht verglichen.",
     "legacyBaseline": "Diese Baseline stammt aus einer älteren QoreDB-Version: Änderungen an Längen, CHECKs und Kommentaren werden nicht erkannt. Für einen vollständigen Vergleich neu erfassen."
   },
   "snapshots": {

@@ -388,7 +388,9 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $appinstallerName = "$safeName.appinstaller"
           $appinstallerPath = Join-Path $outDir $appinstallerName
-          $appinstallerUrl = "https://github.com/$repo/releases/download/$tag/$appinstallerName"
+          # Windows reads this address again to look for a newer version: with a tag
+          # in it, it would only ever find the version already installed.
+          $appinstallerUrl = "https://github.com/$repo/releases/latest/download/$appinstallerName"
           $msixUrl = "https://github.com/$repo/releases/download/$tag/$msixFile"
 
           $appinstaller = @(
@@ -486,6 +488,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - name: Remove .sig files from release
         env:
@@ -517,3 +520,13 @@ jobs:
         run: |
           tag="${{ github.ref_name }}"
           gh release edit "$tag" --repo "${{ github.repository }}" --draft=false
+
+      # A release published with GITHUB_TOKEN starts no other workflow, except
+      # through workflow_dispatch.
+      - name: Publish to AUR
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${{ github.ref_name }}"
+          gh workflow run aur-publish.yml --repo "${{ github.repository }}" -f version="${tag#v}"

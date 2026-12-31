@@ -2,6 +2,7 @@
 
 import { invoke } from '@/lib/transport';
 import { createQueryStream, type QueryResult, type QueryStreamHandlers } from '../tauri';
+import { isSqlServerFamily } from './driverCapabilities';
 
 export interface FederationSource {
   alias: string;
@@ -79,27 +80,42 @@ export async function listFederationSources(): Promise<FederationSource[]> {
   return invoke('list_federation_sources');
 }
 
+/** What follows FROM and JOIN: elsewhere, `a.b.c` is a column. */
+const TABLES =
+  /\b(?:from|join)\s+([^()]*?)(?=[();]|\b(?:from|join|on|using|where|group|order|having|limit|union|select)\b|$)/gi;
+
 /**
- * Quick regex-based detection of whether a query contains cross-database
- * federation syntax (3-part identifiers where the first part is a known alias).
+ * Quick detection of cross-database federation syntax: a table named
+ * `alias.x.y` where the first part is a known alias.
  *
  * This is a fast pre-check; the backend does full AST-based validation.
  */
 export function isFederationQuery(query: string, knownAliases: Set<string>): boolean {
   if (knownAliases.size === 0) return false;
-
-  // Match 3-part identifiers: word.word.word
-  // Excludes common false positives in strings/comments
-  const pattern = /\b(\w+)\.(\w+)\.(\w+)\b/g;
-  let match: RegExpExecArray | null = pattern.exec(query);
-  while (match !== null) {
-    const candidate = match[1].toLowerCase();
-    if (knownAliases.has(candidate)) {
-      return true;
+  for (const [, tables] of query.matchAll(TABLES)) {
+    for (const [, alias] of tables.matchAll(/\b(\w+)\.\w+\.\w+\b/g)) {
+      if (knownAliases.has(alias.toLowerCase())) return true;
     }
-    match = pattern.exec(query);
   }
   return false;
+}
+
+/**
+ * The aliases that make a query of the editor federated. The connection of the
+ * tab can carry the name of its own database: `shop.dbo.orders` is then a table
+ * that the engine reads by itself.
+ */
+export function editorAliases(
+  sources: FederationSource[],
+  sessionId: string | null | undefined,
+  database: string | undefined
+): Set<string> {
+  const aliases = buildAliasSet(sources);
+  const own = sources.find(source => source.session_id === sessionId);
+  if (own && (isSqlServerFamily(own.driver) || own.alias === database?.toLowerCase())) {
+    aliases.delete(own.alias);
+  }
+  return aliases;
 }
 
 export function buildAliasSet(sources: FederationSource[]): Set<string> {

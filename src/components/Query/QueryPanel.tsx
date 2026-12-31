@@ -36,7 +36,7 @@ import { getQueryDialect, isDocumentDatabase } from '../../lib/connection/driver
 import { Driver } from '../../lib/connection/drivers';
 import {
   buildAliasMap,
-  buildAliasSet,
+  editorAliases,
   executeFederationQuery,
   type FederationSource,
   isFederationQuery,
@@ -327,7 +327,11 @@ export function QueryPanel({
 
   // Federation state
   const [federationSources, setFederationSources] = useState<FederationSource[]>([]);
-  const federationAliasSet = useMemo(() => buildAliasSet(federationSources), [federationSources]);
+  const federationAliasSet = useMemo(
+    () =>
+      editorAliases(federationSources, sessionId, activeNamespace?.database ?? connectionDatabase),
+    [federationSources, sessionId, activeNamespace?.database, connectionDatabase]
+  );
 
   // Load federation sources when sessionId changes
   useEffect(() => {
@@ -784,6 +788,7 @@ export function QueryPanel({
       queryDialect,
       federationSources,
       federationAliasSet,
+      isFeatureEnabled,
       tier,
       aiEnabled,
       handleFixWithAi,

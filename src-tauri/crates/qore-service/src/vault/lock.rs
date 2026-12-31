@@ -230,7 +230,7 @@ impl VaultLock {
 
     pub fn auto_unlock_if_no_password(&mut self) -> EngineResult<()> {
         if !self.has_master_password()? {
-            tracing::warn!(
+            tracing::info!(
                 "Vault auto-unlocked because no master password is configured. \
                  Credentials are stored in the OS keyring but the in-memory \
                  vault is open by default — set a master password to require \

@@ -413,6 +413,12 @@ export const CHANGELOG: ChangelogEntry[] = [
         type: 'fix',
       },
       {
+        title: 'Queries on several open connections',
+        description:
+          'A connection named like one of its databases or schemas had its ordinary queries sent to federation, where they failed. They now run on the connection.',
+        type: 'fix',
+      },
+      {
         title: 'Missing translations',
         description:
           'A few buttons and messages showed an internal name such as common.refresh, and seven languages kept some texts in English. All languages are now complete.',

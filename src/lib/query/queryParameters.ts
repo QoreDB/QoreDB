@@ -21,8 +21,6 @@ interface ParameterMatch {
   end: number;
 }
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional — strips control characters that could prematurely terminate a SQL statement
-const SQL_QUOTE_STRIP_RE = /[\u0000\r\n\u2028\u2029]/g;
 const NUMBER_LITERAL_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 /** `007`, `01234`: codes and zip codes, not numbers. */
 const LEADING_ZERO_RE = /^[+-]?0\d/;
@@ -42,10 +40,6 @@ function execAt(re: RegExp, sql: string, index: number): RegExpExecArray | null 
 
 function isIdentChar(ch: string | undefined): boolean {
   return ch !== undefined && /[a-zA-Z0-9_]/.test(ch);
-}
-
-function sqlQuote(value: string, driver?: Driver | string): string {
-  return quoteSqlString(value.replace(SQL_QUOTE_STRIP_RE, ''), driver);
 }
 
 /** T-SQL and MySQL use `@name` for their own variables, never as a placeholder. */
@@ -70,7 +64,7 @@ export function formatQueryParameter(
         if (driver && isSqlServerFamily(driver)) return lower === 'true' ? '1' : '0';
         return lower.toUpperCase();
       }
-      return sqlQuote(param.value, driver);
+      return quoteSqlString(param.value, driver);
     }
     case 'number': {
       const trimmed = param.value.trim();
@@ -78,10 +72,10 @@ export function formatQueryParameter(
     }
     case 'date': {
       const trimmed = param.value.trim();
-      return DATE_LITERAL_RE.test(trimmed) ? sqlQuote(trimmed, driver) : null;
+      return DATE_LITERAL_RE.test(trimmed) ? quoteSqlString(trimmed, driver) : null;
     }
     case 'text':
-      return sqlQuote(param.value, driver);
+      return quoteSqlString(param.value, driver);
     default:
       return null;
   }
@@ -316,6 +310,8 @@ export function substituteQueryParameters(
     // biome-ignore lint/suspicious/noPrototypeBuiltins: the TypeScript target predates ES2022
     const hasParam = Object.prototype.hasOwnProperty.call(params, match.key);
     const formatted = hasParam ? formatQueryParameter(params[match.key], driver) : null;
+    // `5-:n` with -1 would otherwise start a comment.
+    if (formatted?.startsWith('-') && out.endsWith('-')) out += ' ';
     out += formatted ?? sql.slice(match.start, match.end);
     cursor = match.end;
   }

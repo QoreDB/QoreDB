@@ -1395,7 +1395,11 @@
       }
     },
     "success": "查询已执行，用时 {{time}} 毫秒",
-    "explainOneStatement": "执行计划一次只针对一条语句：请选中该语句或将光标置于其中。"
+    "explainOneStatement": "执行计划一次只针对一条语句：请选中该语句或将光标置于其中。",
+    "redactedTitle": "缺少值",
+    "redactedText": "历史记录已将此查询中的值替换为 [REDACTED]。如果直接运行，将使用该文本而不是原来的值。",
+    "redactedRun": "仍然运行",
+    "cancelFailed": "无法取消查询"
   },
   "results": {
     "affectedRows": "{{count}} 行受影响，耗时 {{time}}毫秒",
@@ -1814,7 +1818,7 @@
     }
   },
   "whatsNew": {
-    "title": "新功能",
+    "title": "QoreDB {{version}} 新功能",
     "titleWithVersion": "v{{version}} 的新功能",
     "subtitle": "快速了解上次使用以来的变化。",
     "dismiss": "知道了",
@@ -3806,7 +3810,8 @@
     "revealFolder": "打开文件夹",
     "revealFolderFailed": "无法打开工作区文件夹。",
     "renamePrompt": "新名称：",
-    "leave": "离开"
+    "leave": "离开",
+    "switchCloses": "打开的标签页将被关闭，未保存的文本会丢失。"
   },
   "timeTravel": {
     "rollbackIncompleteCapture": "记录不完整：无法验证行或其主键，已跳过回滚。",
@@ -3823,8 +3828,7 @@
       "insert": "Inserted",
       "update": "Updated",
       "delete": "Deleted",
-      "rows": "{{count}} row",
-      "rows_other": "{{count}} rows",
+      "rows": "{{count}} 行",
       "rawSql": "Raw SQL mutation"
     },
     "filters": {
@@ -3858,10 +3862,8 @@
     "rollback": {
       "title": "Rollback SQL Preview",
       "target": "Target: {{table}} @ {{time}}",
-      "statements": "{{count}} statement",
-      "statements_other": "{{count}} statements",
-      "warnings": "{{count}} warning",
-      "warnings_other": "{{count}} warnings",
+      "statements": "{{count}} 条语句",
+      "warnings": "{{count}} 条警告",
       "reviewWarning": "Review carefully before executing!",
       "copyToClipboard": "Copy to clipboard",
       "openInQueryTab": "Open in Query Tab",

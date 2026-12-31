@@ -66,25 +66,14 @@ function formatVariable(
       // reinterpret.
       const trimmed = raw.trim();
       if (!/^\d{4}-\d{2}-\d{2}([T ][\d:.+\-Z]+)?$/.test(trimmed)) return null;
-      return sqlQuote(trimmed, driver);
+      return quoteSqlString(trimmed, driver);
     }
     case 'text':
     case 'select':
-      return sqlQuote(raw, driver);
+      return quoteSqlString(raw, driver);
     default:
       return null;
   }
-}
-
-// Characters that can prematurely end a SQL statement on at least one
-// supported dialect (NUL byte; LF / CR for some shells; U+2028 / U+2029
-// line/paragraph separators for JavaScript-aware tooling). Regular spaces
-// are preserved so legitimate "Foo Bar" text values still work.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional — strips control characters that could prematurely terminate a SQL statement
-const SQL_QUOTE_STRIP_RE = /[\u0000\r\n\u2028\u2029]/g;
-
-function sqlQuote(value: string, driver?: Driver | string): string {
-  return quoteSqlString(value.replace(SQL_QUOTE_STRIP_RE, ''), driver);
 }
 
 export function extractVariableReferences(source: string): string[] {

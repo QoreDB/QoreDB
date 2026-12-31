@@ -27,10 +27,12 @@ import { shouldSaveQueryDrafts } from '@/lib/diagnostics/crashRecoverySettings';
 import { UI_EVENT_CONNECTIONS_CHANGED, UI_EVENT_WORKSPACE_CHANGED } from '@/lib/events/uiEvents';
 import { notify } from '@/lib/notify';
 import { isOnboardingCompleted } from '@/lib/onboardingState';
+import { isSessionWorking } from '@/lib/sessionActivity';
 import {
   handleCloseConnectionModal as closeConnectionModal,
   setSettingsOpen,
 } from '@/lib/stores/modalStore';
+import { getTransactionState } from '@/lib/stores/transactionStore';
 import { setUpdateAvailable } from '@/lib/stores/updateStore';
 import type { OpenTab } from '@/lib/tabs';
 import {
@@ -391,6 +393,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const scheduleDisconnect = () => {
       window.clearTimeout(timeoutId);
       timeoutId = window.setTimeout(() => {
+        // Disconnecting would interrupt a query or an export, or roll back what
+        // waits for a Commit.
+        if (isSessionWorking(sessionId) || getTransactionState(sessionId).active) {
+          scheduleDisconnect();
+          return;
+        }
         void disconnectActiveConnection().then(disconnected => {
           if (disconnected) notify.info(t('status.disconnectedAfterIdle'));
         });

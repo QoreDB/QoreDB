@@ -63,7 +63,12 @@ export function addToHistory(entry: Omit<HistoryEntry, 'id'>): HistoryEntry {
       history.splice(MAX_ENTRIES);
     }
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+    } catch (error) {
+      // The query itself ran: a full storage must not report it as failed.
+      console.warn('The query was not added to the history', error);
+    }
   } else {
     if (history.length > MAX_IN_MEMORY) {
       history.splice(MAX_IN_MEMORY);

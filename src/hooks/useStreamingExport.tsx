@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ExportProgressToast } from '@/components/Export/ExportProgressToast';
@@ -12,10 +12,12 @@ import {
   exportProgressEvent,
   startExport,
 } from '@/lib/export';
+import { beginSessionWork } from '@/lib/sessionActivity';
 import { listen, type UnlistenFn } from '@/lib/transport';
 
 type ActiveExport = {
   unlisten: UnlistenFn;
+  endWork: () => void;
 };
 
 const ACTIVE_STATES: ExportState[] = ['pending', 'running'];
@@ -31,12 +33,15 @@ function getErrorMessage(error: unknown): string {
 
 export function useStreamingExport(sessionId?: string) {
   const { t } = useTranslation();
+  // An export outlives the tab that started it, and so does its notice: only its
+  // end stops the listening.
   const activeExportsRef = useRef<Map<string, ActiveExport>>(new Map());
 
   const cleanupExport = useCallback((exportId: string) => {
     const active = activeExportsRef.current.get(exportId);
     if (active) {
       active.unlisten();
+      active.endWork();
       activeExportsRef.current.delete(exportId);
     }
   }, []);
@@ -92,7 +97,10 @@ export function useStreamingExport(sessionId?: string) {
           showToast(event.payload);
         });
 
-        activeExportsRef.current.set(exportId, { unlisten });
+        activeExportsRef.current.set(exportId, {
+          unlisten,
+          endWork: beginSessionWork(sessionId),
+        });
         const response = await startExport(sessionId, config, exportId);
 
         if (!sawProgress) {
@@ -115,16 +123,6 @@ export function useStreamingExport(sessionId?: string) {
       }
     },
     [sessionId, showToast, t, cleanupExport]
-  );
-
-  useEffect(
-    () => () => {
-      for (const exportEntry of activeExportsRef.current.values()) {
-        exportEntry.unlisten();
-      }
-      activeExportsRef.current.clear();
-    },
-    []
   );
 
   return {

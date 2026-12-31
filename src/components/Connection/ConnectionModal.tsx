@@ -89,6 +89,8 @@ export function ConnectionModal({
     applyParsedConfig,
     isValid,
   } = useConnectionForm({ isOpen, editConnection, editPassword });
+  // One form saves one connection, however many attempts it takes to connect.
+  const newId = useRef('');
   const [testing, setTesting] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [testResult, setTestResult] = useState<'success' | 'error' | null>(null);
@@ -103,6 +105,7 @@ export function ConnectionModal({
 
   useEffect(() => {
     if (isOpen) {
+      newId.current = `conn_${Date.now()}`;
       setStep(isEditMode ? 'form' : 'driver');
       setTesting(false);
       setConnecting(false);
@@ -197,7 +200,7 @@ export function ConnectionModal({
     setError(null);
 
     try {
-      const connectionId = editConnection?.id || `conn_${Date.now()}`;
+      const connectionId = editConnection?.id || newId.current;
       const savedConnection = buildSavedConnection(formData, connectionId, projectId);
       // Vault and keyring failures come back as `{success:false}`, not a throw.
       const saveResult = await saveConnection(
@@ -256,7 +259,7 @@ export function ConnectionModal({
     setError(null);
 
     try {
-      const connectionId = editConnection?.id || `conn_${Date.now()}`;
+      const connectionId = editConnection?.id || newId.current;
       const savedConnection = buildSavedConnection(formData, connectionId, projectId);
       const saveResult = await saveConnection(
         buildSaveConnectionInput(formData, connectionId, projectId)

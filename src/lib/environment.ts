@@ -48,6 +48,17 @@ const SQL_MUTATION_KEYWORDS = new Set([
   'COPY',
 ]);
 
+const CONFIRMATION_REQUIRED = 'Dangerous query blocked: confirmation required';
+
+/**
+ * Why the backend wants a confirmation, or `null` for any other answer. It reads
+ * the statements; the patterns below only spare a round trip.
+ */
+export function confirmationReason(error: string | null | undefined): string | null {
+  if (!error?.startsWith(CONFIRMATION_REQUIRED)) return null;
+  return error.slice(CONFIRMATION_REQUIRED.length).replace(/^:\s*/, '');
+}
+
 /**
  * Dangerous SQL patterns that require confirmation in production
  */

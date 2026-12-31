@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+/** What stands for a value that was not kept. */
+export const REDACTED = '[REDACTED]';
+
 import { usesBackslashStringEscapes } from './connection/driverCapabilities';
 import { skipLiteral } from './query/queryParameters';
 

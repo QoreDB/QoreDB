@@ -66,13 +66,13 @@ describe('substituteVariables', () => {
     ).toBe("SELECT 'fallback', ''");
   });
 
-  it('quotes text and dates while stripping SQL control characters', () => {
+  it('quotes text and dates, with their line breaks', () => {
     expect(
       substituteVariables('SELECT $text, {{date}}', {
         text: variable('text', "O'\nBrien\0"),
         date: variable('date', '2026-10-06', 'date'),
       })
-    ).toBe("SELECT 'O''Brien', '2026-10-06'");
+    ).toBe("SELECT 'O''\nBrien', '2026-10-06'");
   });
 });
 

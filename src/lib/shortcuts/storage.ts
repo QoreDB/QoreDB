@@ -19,9 +19,9 @@ function readRaw(): ShortcutOverrides {
       cached = {};
       return cached;
     }
-    const parsed = JSON.parse(raw) as ShortcutOverrides;
-    cached = parsed;
-    return parsed;
+    const parsed = JSON.parse(raw) as ShortcutOverrides | null;
+    cached = parsed && typeof parsed === 'object' ? parsed : {};
+    return cached;
   } catch {
     cached = {};
     return cached;

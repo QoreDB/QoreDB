@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { confirmDialog } from '@/lib/stores/confirmStore';
 import type { Driver } from '../lib/connection/drivers';
 import { loadContract, runContract } from '../lib/contracts';
+import { confirmationReason, isMutationQuery } from '../lib/environment';
 import { exportToHtml, exportToMarkdown } from '../lib/notebook/notebookExport';
 import { importFromMarkdown, importFromSql } from '../lib/notebook/notebookImport';
 import {
@@ -504,11 +505,40 @@ export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
           notebookRef.current.cells,
           options.dialect
         );
-        const response = await executeQuery(sessionId, resolvedSource, {
-          namespace: cellNamespace,
-          queryId,
-          recordable: true,
-        });
+        const production = options.environment === 'production';
+        const database = cellNamespace?.database || options.connectionDatabase;
+        const confirmed = async (reason?: string) => {
+          const accepted = await confirmDialog({
+            title: t(production ? 'environment.confirmTitle' : 'environment.dangerousQueryTitle'),
+            description: resolvedSource,
+            confirmationLabel: production ? database || 'PROD' : undefined,
+            warningInfo:
+              [reason, production && t('environment.prodWarning')].filter(Boolean).join(' | ') ||
+              undefined,
+          });
+          if (!isCurrent()) return false;
+          if (accepted) return true;
+          // The cells that follow may count on this one.
+          abortRef.current?.abort();
+          updateCell(cellId, c => ({ ...c, executionState: 'idle' }));
+          return false;
+        };
+        const changesProduction =
+          production && isMutationQuery(resolvedSource, cell.type === 'mongo' ? 'mongodb' : 'sql');
+        if (changesProduction && !(await confirmed())) return;
+        const run = (acknowledgedDangerous: boolean) =>
+          executeQuery(sessionId, resolvedSource, {
+            acknowledgedDangerous,
+            namespace: cellNamespace,
+            queryId,
+            recordable: true,
+          });
+        let response = await run(changesProduction);
+        const reason = confirmationReason(response.error);
+        if (reason !== null && !changesProduction) {
+          if (!isCurrent() || !(await confirmed(reason))) return;
+          response = await run(true);
+        }
 
         if (!isCurrent()) return;
 
@@ -582,7 +612,16 @@ export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
         }
       }
     },
-    [sessionId, namespace, updateCell, t, executeContractCell, options.dialect]
+    [
+      sessionId,
+      namespace,
+      updateCell,
+      t,
+      executeContractCell,
+      options.dialect,
+      options.environment,
+      options.connectionDatabase,
+    ]
   );
 
   const executeCell = useCallback(

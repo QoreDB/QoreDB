@@ -145,30 +145,32 @@ export function NotebookTab({
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
+      // With Shift held, the key is a capital letter.
+      const key = e.key.toLowerCase();
 
       // Ctrl+Z: undo
-      if (mod && !e.shiftKey && e.key === 'z') {
+      if (mod && !e.shiftKey && key === 'z') {
         e.preventDefault();
         nb.undo();
         return;
       }
 
       // Ctrl+Shift+Z / Ctrl+Y: redo
-      if ((mod && e.shiftKey && e.key === 'z') || (mod && e.key === 'y')) {
+      if ((mod && e.shiftKey && key === 'z') || (mod && key === 'y')) {
         e.preventDefault();
         nb.redo();
         return;
       }
 
       // Ctrl+S: save
-      if (mod && e.key === 's') {
+      if (mod && key === 's') {
         e.preventDefault();
         nb.save();
         return;
       }
 
       // Ctrl+Shift+A: execute all
-      if (mod && e.shiftKey && e.key === 'a') {
+      if (mod && e.shiftKey && key === 'a') {
         e.preventDefault();
         nb.executeAll();
         return;
@@ -203,21 +205,21 @@ export function NotebookTab({
       }
 
       // Ctrl+Shift+M: add Markdown cell after focused
-      if (mod && e.shiftKey && e.key === 'm') {
+      if (mod && e.shiftKey && key === 'm') {
         e.preventDefault();
         nb.addCell('markdown', nb.focusedCellId ?? undefined);
         return;
       }
 
       // Ctrl+Shift+D: duplicate cell
-      if (mod && e.shiftKey && e.key === 'd' && nb.focusedCellId) {
+      if (mod && e.shiftKey && key === 'd' && nb.focusedCellId) {
         e.preventDefault();
         nb.duplicateCell(nb.focusedCellId);
         return;
       }
 
       // Ctrl+Shift+T: convert cell type
-      if (mod && e.shiftKey && e.key === 't' && nb.focusedCellId) {
+      if (mod && e.shiftKey && key === 't' && nb.focusedCellId) {
         e.preventDefault();
         nb.convertCellType(nb.focusedCellId);
         return;

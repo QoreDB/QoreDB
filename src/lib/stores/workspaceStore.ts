@@ -48,6 +48,17 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+let changeGuard: (() => Promise<boolean>) | null = null;
+
+/** Asked before another workspace closes the open tabs. */
+export function setWorkspaceChangeGuard(guard: (() => Promise<boolean>) | null): void {
+  changeGuard = guard;
+}
+
+export async function mayChangeWorkspace(): Promise<boolean> {
+  return changeGuard ? changeGuard() : true;
+}
+
 export function getWorkspaceState(): WorkspaceState {
   return state;
 }

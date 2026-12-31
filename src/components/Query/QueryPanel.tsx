@@ -44,6 +44,7 @@ import {
 } from '../../lib/connection/federation';
 import { logError } from '../../lib/diagnostics/errorLog';
 import {
+  confirmationReason,
   ENVIRONMENT_CONFIG,
   getDangerousQueryTarget,
   getDropDatabaseDocumentTarget,
@@ -54,6 +55,8 @@ import {
 } from '../../lib/environment';
 import { addToHistory } from '../../lib/query/history';
 import { formatSql } from '../../lib/query/sqlFormatter';
+import { REDACTED } from '../../lib/redaction';
+import { confirmDialog } from '../../lib/stores/confirmStore';
 import {
   incrementTransactionStatements,
   setTransactionActive,
@@ -214,6 +217,7 @@ export function QueryPanel({
     bypassLimits: boolean;
   } | null>(null);
   const scanRequest = useRef(0);
+  const lastRun = useRef<string | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A context change invalidates pending scan estimates.
   useEffect(() => {
     scanRequest.current += 1;
@@ -389,6 +393,7 @@ export function QueryPanel({
       const queryId =
         crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
       setActiveQueryId(queryId);
+      lastRun.current = queryId;
 
       const startTime = performance.now();
 
@@ -691,6 +696,25 @@ export function QueryPanel({
               }
             }
           }
+        } else if (
+          kind === 'query' &&
+          !acknowledgedDangerous &&
+          confirmationReason(response.error) !== null
+        ) {
+          const production = environment === 'production';
+          setResults(prev => prev.filter(entry => entry.id !== queryId));
+          setPendingQuery(queryToRun);
+          setDangerConfirmLabel(
+            production
+              ? (connectionDatabase || connectionName || 'PROD').trim() || 'PROD'
+              : undefined
+          );
+          setDangerConfirmInfo(
+            [confirmationReason(response.error), production && t('environment.prodWarning')]
+              .filter(Boolean)
+              .join(' | ') || undefined
+          );
+          setDangerConfirmOpen(true);
         } else {
           const errorMsg = response.error || t('query.queryFailed');
           const isTimeout = /operation timed out/i.test(errorMsg);
@@ -770,8 +794,10 @@ export function QueryPanel({
             : undefined,
         });
       } finally {
-        setLoading(false);
-        setActiveQueryId(null);
+        if (lastRun.current === queryId) {
+          setLoading(false);
+          setActiveQueryId(null);
+        }
       }
     },
     [
@@ -789,6 +815,8 @@ export function QueryPanel({
       federationSources,
       federationAliasSet,
       isFeatureEnabled,
+      environment,
+      connectionName,
       tier,
       aiEnabled,
       handleFixWithAi,
@@ -809,6 +837,17 @@ export function QueryPanel({
 
       if (readOnly && isMutation) {
         toast.error(t('environment.blocked'));
+        return;
+      }
+
+      if (
+        queryToRun.includes(REDACTED) &&
+        !(await confirmDialog({
+          title: t('query.redactedTitle'),
+          description: t('query.redactedText'),
+          confirmLabel: t('query.redactedRun'),
+        }))
+      ) {
         return;
       }
 
@@ -884,7 +923,7 @@ export function QueryPanel({
     const queryToRun = pendingQuery;
     setPendingQuery(null);
     setConfirmOpen(false);
-    await runQuery(queryToRun, false, 'query');
+    await runQuery(queryToRun, true, 'query');
   }, [pendingQuery, runQuery]);
 
   const handleOverrideLimits = useCallback(
@@ -932,12 +971,15 @@ export function QueryPanel({
     setCancelling(true);
     scanRequest.current += 1;
     try {
-      await cancelQuery(sessionId, activeQueryId ?? undefined);
+      const response = await cancelQuery(sessionId, activeQueryId ?? undefined);
+      if (response.success) setLoading(false);
+      else toast.error(response.error || t('query.cancelFailed'));
     } catch (err) {
-      console.error('Failed to cancel:', err);
+      toast.error(t('query.cancelFailed'), {
+        description: err instanceof Error ? err.message : String(err),
+      });
     } finally {
       setCancelling(false);
-      setLoading(false);
     }
   }, [sessionId, loading, activeQueryId, canCancel, t]);
 

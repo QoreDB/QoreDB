@@ -1432,7 +1432,11 @@
       }
     },
     "success": "Query executed in {{time}} ms",
-    "explainOneStatement": "Explain covers one statement at a time: select it or place the cursor in it."
+    "explainOneStatement": "Explain covers one statement at a time: select it or place the cursor in it.",
+    "redactedTitle": "Missing values",
+    "redactedText": "The history replaced the values of this query with [REDACTED]. Run as it is, the query uses that text instead of the original values.",
+    "redactedRun": "Run anyway",
+    "cancelFailed": "The query could not be cancelled"
   },
   "results": {
     "affectedRows": "{{count}} row(s) affected in {{time}}ms",
@@ -3848,7 +3852,8 @@
     "revealFolder": "Open folder",
     "revealFolderFailed": "Couldn't open the workspace folder.",
     "renamePrompt": "New workspace name:",
-    "leave": "Leave workspace"
+    "leave": "Leave workspace",
+    "switchCloses": "The open tabs will be closed, and text that is not saved will be lost."
   },
   "timeTravel": {
     "rollbackIncompleteCapture": "Incomplete capture: the row or its primary key could not be verified. Rollback skipped.",

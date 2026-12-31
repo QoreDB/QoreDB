@@ -419,6 +419,30 @@ export const CHANGELOG: ChangelogEntry[] = [
         type: 'fix',
       },
       {
+        title: 'Confirming in production',
+        description:
+          'A confirmed statement such as ALTER TABLE … ADD COLUMN no longer fails with “confirmation required”, and notebooks ask before they change a production database, as the editor does.',
+        type: 'fix',
+      },
+      {
+        title: 'Work kept',
+        description:
+          'Switching workspace asks before closing tabs with unsaved text, the disconnection after 30 minutes waits for a running query, an export or an open transaction, and an export shows its end after its tab is left.',
+        type: 'fix',
+      },
+      {
+        title: 'Values in queries',
+        description:
+          'A text parameter or notebook variable keeps its line breaks, a negative number after a minus sign no longer starts a comment, and running a query from the history whose values were replaced by [REDACTED] asks first.',
+        type: 'fix',
+      },
+      {
+        title: 'Smaller fixes',
+        description:
+          'Unreadable settings no longer stop the application at startup, a full local storage no longer reports a finished query as failed, “Save and connect” saves one connection however many attempts it takes, a cancellation that fails says so, the Ctrl+Shift shortcuts of notebooks work, and missing plurals and translations were added.',
+        type: 'fix',
+      },
+      {
         title: 'Missing translations',
         description:
           'A few buttons and messages showed an internal name such as common.refresh, and seven languages kept some texts in English. All languages are now complete.',

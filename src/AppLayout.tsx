@@ -127,6 +127,7 @@ import {
   toggleZenMode,
   useModalStore,
 } from './lib/stores/modalStore';
+import { setWorkspaceChangeGuard } from './lib/stores/workspaceStore';
 import {
   belongsToAnotherConnection,
   createChatTab,
@@ -303,6 +304,23 @@ export function AppLayout() {
       return true;
     });
   }, [tabs, setBeforeCloseTab, t]);
+
+  useEffect(() => {
+    setWorkspaceChangeGuard(async () => {
+      const unsaved = tabs.some(
+        tab =>
+          (tab.type === 'notebook' && tab.notebookDirty) ||
+          (tab.type === 'query' && queryDrafts[tab.id]?.trim())
+      );
+      if (!unsaved) return true;
+      return confirmDialog({
+        title: t('workspace.switch'),
+        description: t('workspace.switchCloses'),
+        confirmLabel: t('workspace.switch'),
+      });
+    });
+    return () => setWorkspaceChangeGuard(null);
+  }, [tabs, queryDrafts, t]);
 
   const handleCloseTab = useCallback(
     async (tabId: string) => {

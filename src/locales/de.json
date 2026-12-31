@@ -1407,7 +1407,11 @@
       }
     },
     "success": "Abfrage in {{time}} ms ausgeführt",
-    "explainOneStatement": "Der Plan gilt für eine einzelne Anweisung: Wählen Sie sie aus oder setzen Sie den Cursor hinein."
+    "explainOneStatement": "Der Plan gilt für eine einzelne Anweisung: Wählen Sie sie aus oder setzen Sie den Cursor hinein.",
+    "redactedTitle": "Fehlende Werte",
+    "redactedText": "Der Verlauf hat die Werte dieser Abfrage durch [REDACTED] ersetzt. So ausgeführt, verwendet sie diesen Text statt der ursprünglichen Werte.",
+    "redactedRun": "Trotzdem ausführen",
+    "cancelFailed": "Abfrage konnte nicht abgebrochen werden"
   },
   "results": {
     "affectedRows": "{{count}} Zeile(n) betroffen in {{time}}ms",
@@ -1826,7 +1830,7 @@
     }
   },
   "whatsNew": {
-    "title": "Neuigkeiten",
+    "title": "Neu in QoreDB {{version}}",
     "titleWithVersion": "Neuigkeiten in v{{version}}",
     "subtitle": "Ein kurzer Blick auf die Neuerungen seit Ihrer letzten Sitzung.",
     "dismiss": "Verstanden",
@@ -3823,7 +3827,8 @@
     "revealFolder": "Ordner öffnen",
     "revealFolderFailed": "Workspace-Ordner konnte nicht geöffnet werden.",
     "renamePrompt": "Neuer Arbeitsbereichsname:",
-    "leave": "Arbeitsbereich verlassen"
+    "leave": "Arbeitsbereich verlassen",
+    "switchCloses": "Die offenen Tabs werden geschlossen, und Text, der nicht gespeichert ist, geht verloren."
   },
   "timeTravel": {
     "rollbackIncompleteCapture": "Unvollständige Erfassung: Die Zeile oder ihr Primärschlüssel konnte nicht geprüft werden. Rücknahme übersprungen.",
@@ -3841,8 +3846,8 @@
       "insert": "Inserted",
       "update": "Updated",
       "delete": "Deleted",
-      "rows": "{{count}} row",
-      "rows_other": "{{count}} rows",
+      "rows": "{{count}} Zeile",
+      "rows_other": "{{count}} Zeilen",
       "rawSql": "Raw SQL mutation"
     },
     "filters": {
@@ -3876,10 +3881,10 @@
     "rollback": {
       "title": "Rollback SQL Preview",
       "target": "Target: {{table}} @ {{time}}",
-      "statements": "{{count}} statement",
-      "statements_other": "{{count}} statements",
-      "warnings": "{{count}} warning",
-      "warnings_other": "{{count}} warnings",
+      "statements": "{{count}} Anweisung",
+      "statements_other": "{{count}} Anweisungen",
+      "warnings": "{{count}} Warnung",
+      "warnings_other": "{{count}} Warnungen",
       "reviewWarning": "Review carefully before executing!",
       "copyToClipboard": "Copy to clipboard",
       "openInQueryTab": "Open in Query Tab",

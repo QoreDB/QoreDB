@@ -572,7 +572,7 @@
     "ungrouped": "Non groupé"
   },
   "browser": {
-    "searchPlaceholder": "Rechercher connexions, tables...",
+    "searchPlaceholder": "Rechercher {{label}}…",
     "typeToSearch": "Tapez correctement pour rechercher...",
     "navigate": "Naviguer",
     "select": "Sélectionner",
@@ -1433,7 +1433,11 @@
       }
     },
     "success": "Requête exécutée en {{time}} ms",
-    "explainOneStatement": "Le plan porte sur une seule instruction : sélectionnez-la ou placez-y le curseur."
+    "explainOneStatement": "Le plan porte sur une seule instruction : sélectionnez-la ou placez-y le curseur.",
+    "redactedTitle": "Valeurs manquantes",
+    "redactedText": "L’historique a remplacé les valeurs de cette requête par [REDACTED]. Exécutée telle quelle, elle utilisera ce texte à la place des valeurs d’origine.",
+    "redactedRun": "Exécuter quand même",
+    "cancelFailed": "La requête n’a pas pu être annulée"
   },
   "results": {
     "affectedRows": "{{count}} ligne(s) affectée(s) en {{time}}ms",
@@ -3851,7 +3855,8 @@
     "revealFolder": "Ouvrir le dossier",
     "revealFolderFailed": "Impossible d'ouvrir le dossier du workspace.",
     "renamePrompt": "Nouveau nom de l'espace :",
-    "leave": "Quitter l'espace"
+    "leave": "Quitter l'espace",
+    "switchCloses": "Les onglets ouverts seront fermés et le texte non enregistré sera perdu."
   },
   "timeTravel": {
     "rollbackIncompleteCapture": "Capture incomplète : la ligne ou sa clé primaire n’a pas pu être vérifiée. Restauration ignorée.",

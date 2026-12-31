@@ -1395,7 +1395,11 @@
       }
     },
     "success": "クエリを {{time}} ミリ秒で実行しました",
-    "explainOneStatement": "実行計画の対象は 1 つの文だけです。文を選択するか、カーソルを文の中に置いてください。"
+    "explainOneStatement": "実行計画の対象は 1 つの文だけです。文を選択するか、カーソルを文の中に置いてください。",
+    "redactedTitle": "欠けている値",
+    "redactedText": "履歴では、このクエリの値が [REDACTED] に置き換えられています。このまま実行すると、元の値の代わりにこの文字列が使われます。",
+    "redactedRun": "このまま実行",
+    "cancelFailed": "クエリをキャンセルできませんでした"
   },
   "results": {
     "affectedRows": "{{count}} 行が {{time}}ms で影響を受けました",
@@ -1814,7 +1818,7 @@
     }
   },
   "whatsNew": {
-    "title": "新機能",
+    "title": "QoreDB {{version}} の新機能",
     "titleWithVersion": "v{{version}} の新機能",
     "subtitle": "前回のセッションからの変更点をざっと確認できます。",
     "dismiss": "了解",
@@ -3806,7 +3810,8 @@
     "revealFolder": "フォルダを開く",
     "revealFolderFailed": "ワークスペースのフォルダを開けませんでした。",
     "renamePrompt": "新しい名前:",
-    "leave": "離れる"
+    "leave": "離れる",
+    "switchCloses": "開いているタブは閉じられ、保存していないテキストは失われます。"
   },
   "timeTravel": {
     "rollbackIncompleteCapture": "不完全な記録：行または主キーを確認できませんでした。ロールバックをスキップしました。",
@@ -3823,8 +3828,7 @@
       "insert": "Inserted",
       "update": "Updated",
       "delete": "Deleted",
-      "rows": "{{count}} row",
-      "rows_other": "{{count}} rows",
+      "rows": "{{count}} 行",
       "rawSql": "Raw SQL mutation"
     },
     "filters": {
@@ -3858,10 +3862,8 @@
     "rollback": {
       "title": "Rollback SQL Preview",
       "target": "Target: {{table}} @ {{time}}",
-      "statements": "{{count}} statement",
-      "statements_other": "{{count}} statements",
-      "warnings": "{{count}} warning",
-      "warnings_other": "{{count}} warnings",
+      "statements": "{{count}} 件の文",
+      "warnings": "{{count}} 件の警告",
       "reviewWarning": "Review carefully before executing!",
       "copyToClipboard": "Copy to clipboard",
       "openInQueryTab": "Open in Query Tab",

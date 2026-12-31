@@ -1408,7 +1408,11 @@
       }
     },
     "success": "Consulta executada em {{time}} ms",
-    "explainOneStatement": "O plano vale para uma única instrução: selecione-a ou posicione o cursor nela."
+    "explainOneStatement": "O plano vale para uma única instrução: selecione-a ou posicione o cursor nela.",
+    "redactedTitle": "Valores ausentes",
+    "redactedText": "O histórico substituiu os valores desta consulta por [REDACTED]. Executada assim, ela usará esse texto no lugar dos valores originais.",
+    "redactedRun": "Executar mesmo assim",
+    "cancelFailed": "Não foi possível cancelar a consulta"
   },
   "results": {
     "affectedRows": "{{count}} linha(s) afetada(s) em {{time}}ms",
@@ -1827,7 +1831,7 @@
     }
   },
   "whatsNew": {
-    "title": "Novidades",
+    "title": "Novidades do QoreDB {{version}}",
     "titleWithVersion": "Novidades na v{{version}}",
     "subtitle": "Um resumo do que mudou desde a sua última sessão.",
     "dismiss": "Entendi",
@@ -3827,7 +3831,8 @@
     "revealFolder": "Abrir pasta",
     "revealFolderFailed": "Não foi possível abrir a pasta do workspace.",
     "renamePrompt": "Novo nome:",
-    "leave": "Sair"
+    "leave": "Sair",
+    "switchCloses": "As abas abertas serão fechadas e o texto não salvo será perdido."
   },
   "timeTravel": {
     "rollbackIncompleteCapture": "Captura incompleta: não foi possível verificar a linha ou sua chave primária. Reversão ignorada.",
@@ -3845,8 +3850,8 @@
       "insert": "Inserted",
       "update": "Updated",
       "delete": "Deleted",
-      "rows": "{{count}} row",
-      "rows_other": "{{count}} rows",
+      "rows": "{{count}} linha",
+      "rows_other": "{{count}} linhas",
       "rawSql": "Raw SQL mutation"
     },
     "filters": {
@@ -3880,10 +3885,10 @@
     "rollback": {
       "title": "Rollback SQL Preview",
       "target": "Target: {{table}} @ {{time}}",
-      "statements": "{{count}} statement",
-      "statements_other": "{{count}} statements",
-      "warnings": "{{count}} warning",
-      "warnings_other": "{{count}} warnings",
+      "statements": "{{count}} instrução",
+      "statements_other": "{{count}} instruções",
+      "warnings": "{{count}} aviso",
+      "warnings_other": "{{count}} avisos",
       "reviewWarning": "Review carefully before executing!",
       "copyToClipboard": "Copy to clipboard",
       "openInQueryTab": "Open in Query Tab",

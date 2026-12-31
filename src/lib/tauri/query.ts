@@ -3,6 +3,7 @@
 import { decode as msgpackDecode } from '@msgpack/msgpack';
 import { Channel } from '@tauri-apps/api/core';
 import type { Driver } from '@/lib/connection/drivers';
+import { beginSessionWork } from '@/lib/sessionActivity';
 import { invoke, isWeb, webExecuteQuery } from '@/lib/transport';
 import { dangerousConfirmationToken } from './confirmation';
 import type { ForeignKey } from './schema-browse';
@@ -157,21 +158,26 @@ export async function executeQuery(
   // non-streaming calls the arg is required. Create one with the caller's
   // handlers (empty object if none).
   const stream = createQueryStream(options?.streamHandlers ?? {});
-  const response = await invoke<ExecuteQueryResponse>('execute_query', {
-    sessionId,
-    query,
-    namespace: options?.namespace,
-    acknowledgedDangerous: options?.acknowledgedDangerous,
-    confirmationToken,
-    queryId: options?.queryId,
-    timeoutMs: options?.timeoutMs,
-    stream: options?.stream,
-    bypassLimits: options?.bypassLimits,
-    recordable: options?.recordable,
-    onStream: stream.channel,
-  });
-  await stream.received(response.streamed_messages);
-  return response;
+  const endWork = beginSessionWork(sessionId);
+  try {
+    const response = await invoke<ExecuteQueryResponse>('execute_query', {
+      sessionId,
+      query,
+      namespace: options?.namespace,
+      acknowledgedDangerous: options?.acknowledgedDangerous,
+      confirmationToken,
+      queryId: options?.queryId,
+      timeoutMs: options?.timeoutMs,
+      stream: options?.stream,
+      bypassLimits: options?.bypassLimits,
+      recordable: options?.recordable,
+      onStream: stream.channel,
+    });
+    await stream.received(response.streamed_messages);
+    return response;
+  } finally {
+    endWork();
+  }
 }
 
 /** A statement of an editor, as offsets into its text. */

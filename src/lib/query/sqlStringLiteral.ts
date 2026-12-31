@@ -21,6 +21,11 @@ export function quoteSqlString(value: string, driver?: Driver | string): string 
   if (driver && usesBackslashStringEscapes(driver)) {
     escaped = escaped.replace(/\\/g, '\\\\');
   }
+  // Neither a doubled quote nor a line break can stand in its literals.
+  if (driver === 'bigquery') {
+    escaped = escaped.replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+    return `'${escaped}'`;
+  }
   const literal = `'${escaped.replace(/'/g, "''")}'`;
   // Without the prefix, SQL Server reads the text in the code page of the database.
   const needsUnicode = driver && isSqlServerFamily(driver) && /[^\x20-\x7e\s]/.test(escaped);

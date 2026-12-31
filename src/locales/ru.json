@@ -1431,7 +1431,11 @@
       }
     },
     "success": "Запрос выполнен за {{time}} мс",
-    "explainOneStatement": "План строится для одной инструкции: выделите её или поставьте в неё курсор."
+    "explainOneStatement": "План строится для одной инструкции: выделите её или поставьте в неё курсор.",
+    "redactedTitle": "Отсутствующие значения",
+    "redactedText": "В истории значения этого запроса заменены на [REDACTED]. Если выполнить его как есть, вместо исходных значений будет использован этот текст.",
+    "redactedRun": "Всё равно выполнить",
+    "cancelFailed": "Не удалось отменить запрос"
   },
   "results": {
     "affectedRows": "{{count}} строк(а) затронуто за {{time}} мс",
@@ -1850,7 +1854,7 @@
     }
   },
   "whatsNew": {
-    "title": "Что нового",
+    "title": "Что нового в QoreDB {{version}}",
     "titleWithVersion": "Что нового в v{{version}}",
     "subtitle": "Краткий обзор изменений с вашей последней сессии.",
     "dismiss": "Понятно",
@@ -2085,8 +2089,10 @@
     "checkExpressionPlaceholder": "напр. сумма > 0",
     "previewPlaceholder": "Введите имя таблицы и хотя бы один столбец для предпросмотра SQL.",
     "noColumns": "Добавьте хотя бы один столбец.",
-    "warningsCount": "{{count}} предупреждение",
-    "warningsCount_other": "{{count}} предупреждений",
+    "warningsCount_one": "{{count}} предупреждение",
+    "warningsCount_few": "{{count}} предупреждения",
+    "warningsCount_many": "{{count}} предупреждений",
+    "warningsCount_other": "{{count}} предупреждения",
     "indexDefinition": "Определение",
     "generatedAs": "Вычисляется: {{expression}}"
   },
@@ -2144,8 +2150,10 @@
     "clearConfirm": "Очистить всю историю запросов?",
     "noFavorites": "Нет избранных запросов",
     "noHistory": "Нет истории запросов",
-    "entryCount": "{{count}} запись",
-    "entryCount_other": "{{count}} записей",
+    "entryCount_one": "{{count}} запись",
+    "entryCount_few": "{{count}} записи",
+    "entryCount_many": "{{count}} записей",
+    "entryCount_other": "{{count}} записи",
     "matching": "совпадает с \"{{search}}\"",
     "rows": "строк",
     "useQuery": "Использовать этот запрос",
@@ -2239,7 +2247,9 @@
     "title": "Отчёт о сбое",
     "subtitle": "{{kind}} — {{date}}",
     "others_one": "Ещё {{count}} отчёт в ожидании.",
-    "others_other": "Ещё {{count}} отчётов в ожидании.",
+    "others_few": "Ещё {{count}} отчёта в ожидании.",
+    "others_many": "Ещё {{count}} отчётов в ожидании.",
+    "others_other": "Ещё {{count}} отчёта в ожидании.",
     "privacyNote": "Отчёт остаётся на вашем компьютере. Учётные данные и личные пути удалены. Ничего не отправляется без вашего действия.",
     "copy": "Копировать",
     "copied": "Отчёт скопирован",
@@ -3857,7 +3867,8 @@
     "revealFolder": "Открыть папку",
     "revealFolderFailed": "Не удалось открыть папку рабочего пространства.",
     "renamePrompt": "Новое имя:",
-    "leave": "Покинуть"
+    "leave": "Покинуть",
+    "switchCloses": "Открытые вкладки будут закрыты, а несохранённый текст будет потерян."
   },
   "timeTravel": {
     "rollbackIncompleteCapture": "Неполный снимок: не удалось проверить строку или её первичный ключ. Откат пропущен.",
@@ -3878,8 +3889,10 @@
       "insert": "Inserted",
       "update": "Updated",
       "delete": "Deleted",
-      "rows": "{{count}} row",
-      "rows_other": "{{count}} rows",
+      "rows_one": "{{count}} строка",
+      "rows_few": "{{count}} строки",
+      "rows_many": "{{count}} строк",
+      "rows_other": "{{count}} строки",
       "rawSql": "Raw SQL mutation"
     },
     "filters": {
@@ -3913,10 +3926,14 @@
     "rollback": {
       "title": "Rollback SQL Preview",
       "target": "Target: {{table}} @ {{time}}",
-      "statements": "{{count}} statement",
-      "statements_other": "{{count}} statements",
-      "warnings": "{{count}} warning",
-      "warnings_other": "{{count}} warnings",
+      "statements_one": "{{count}} инструкция",
+      "statements_few": "{{count}} инструкции",
+      "statements_many": "{{count}} инструкций",
+      "statements_other": "{{count}} инструкции",
+      "warnings_one": "{{count}} предупреждение",
+      "warnings_few": "{{count}} предупреждения",
+      "warnings_many": "{{count}} предупреждений",
+      "warnings_other": "{{count}} предупреждения",
       "reviewWarning": "Review carefully before executing!",
       "copyToClipboard": "Copy to clipboard",
       "openInQueryTab": "Open in Query Tab",
@@ -4190,7 +4207,9 @@
     "list": {
       "name": "Имя",
       "rulesCount_one": "{{count}} правило",
-      "rulesCount_other": "{{count}} правил",
+      "rulesCount_few": "{{count}} правила",
+      "rulesCount_many": "{{count}} правил",
+      "rulesCount_other": "{{count}} правила",
       "lastRun": "Последний запуск",
       "neverRun": "Не запускался",
       "status": "Статус"
@@ -4296,8 +4315,12 @@
       "url": "URL",
       "serverStopped": "Запустите сервер перед открытием этого URL.",
       "paramsCount_one": "{{count}} параметр",
-      "paramsCount_other": "{{count}} параметров",
+      "paramsCount_few": "{{count}} параметра",
+      "paramsCount_many": "{{count}} параметров",
+      "paramsCount_other": "{{count}} параметра",
       "pageSize_one": "Не более {{count}} строки",
+      "pageSize_few": "Не более {{count}} строк",
+      "pageSize_many": "Не более {{count}} строк",
       "pageSize_other": "Не более {{count}} строк"
     },
     "endpoint": {

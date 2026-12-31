@@ -55,8 +55,13 @@ describe('substituteQueryParameters', () => {
       ':deleted': { value: '', type: 'null' },
     });
     expect(result).toBe(
-      "SELECT * FROM orders WHERE id = 9007199254740993 AND total = 42.50 AND created_at >= '2026-11-19' AND note = 'O''Brien :total $1line2' AND deleted_at IS NULL"
+      "SELECT * FROM orders WHERE id = 9007199254740993 AND total = 42.50 AND created_at >= '2026-11-19' AND note = 'O''Brien :total $1\nline2' AND deleted_at IS NULL"
     );
+  });
+
+  it('does not turn a negative number into a comment', () => {
+    const params = { ':n': { value: '-1', type: 'number' as const } };
+    expect(substituteQueryParameters('SELECT 5-:n', params)).toBe('SELECT 5- -1');
   });
 
   it('leaves unfilled or invalid parameters untouched without injecting', () => {

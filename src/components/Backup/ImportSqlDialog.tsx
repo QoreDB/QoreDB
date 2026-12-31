@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
+import { confirmationReason } from '@/lib/environment';
 import type { ImportSqlTarget } from '@/lib/stores/modalStore';
 import { type ImportSqlResponse, importSql } from '@/lib/tauri/data-io';
 
@@ -25,8 +26,6 @@ interface ImportSqlDialogProps {
   open: boolean;
   onClose: () => void;
 }
-
-const CONFIRMATION_REQUIRED = 'Dangerous query blocked: confirmation required';
 
 type Phase = 'idle' | 'running' | 'done';
 
@@ -75,8 +74,9 @@ export function ImportSqlDialog({ target, open: isOpen, onClose }: ImportSqlDial
           acknowledged
         );
         // The backend reads the script: it knows what needs a confirmation.
-        if (!acknowledged && res.error?.startsWith(CONFIRMATION_REQUIRED)) {
-          setConfirmReason(res.error);
+        const reason = confirmationReason(res.error);
+        if (!acknowledged && reason !== null) {
+          setConfirmReason(reason);
           setPhase('idle');
           return;
         }
@@ -212,7 +212,7 @@ export function ImportSqlDialog({ target, open: isOpen, onClose }: ImportSqlDial
           onOpenChange={o => !o && setConfirmReason(null)}
           title={t('environment.dangerousQueryTitle')}
           description={t('environment.dangerousQuery')}
-          warningInfo={confirmReason?.slice(CONFIRMATION_REQUIRED.length).replace(/^:\s*/, '')}
+          warningInfo={confirmReason || undefined}
           confirmationLabel={target.label}
           confirmLabel={t('common.confirm')}
           onConfirm={() => run(true)}

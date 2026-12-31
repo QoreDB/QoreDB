@@ -292,6 +292,10 @@ async function drive() {
     );
     const originals = await query(session, 'select * from customers order by id');
     const menu = async (item, action) => {
+      // A dialog that fades out still covers the interface, and takes the click.
+      await until('the end of the dialog', () =>
+        page.run(() => !document.querySelector('[data-slot="dialog-overlay"]'))
+      );
       // Disabled while the interface reconnects, without a menu.
       await page.press(`//button[not(@disabled)][.//span[normalize-space()='${item}']]`, RIGHT);
       await page.click(`//*[@role='menuitem'][starts-with(normalize-space(), '${action}')]`);

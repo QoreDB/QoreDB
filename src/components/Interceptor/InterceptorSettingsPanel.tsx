@@ -17,7 +17,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { LicenseGate } from '@/components/License/LicenseGate';
-
+import { errorText } from '@/lib/errorText';
 import {
   addSafetyRule,
   BUILTIN_SAFETY_RULE_I18N,
@@ -130,7 +130,7 @@ export function InterceptorSettingsPanel() {
       setRules(rulesData);
       setGovernance(governanceData);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load configuration');
+      setError(errorText(err, 'Failed to load configuration'));
     } finally {
       setLoading(false);
     }

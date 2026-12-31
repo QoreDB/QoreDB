@@ -10,6 +10,7 @@ import {
   getCrashRecoverySnapshot,
   saveCrashRecoverySnapshot,
 } from '@/lib/diagnostics/crashRecovery';
+import { errorText } from '@/lib/errorText';
 import { loadCopy, loadDraft, readNotebook, saveDraft } from '@/lib/notebook/notebookIO';
 import { dropCopiesExcept, getOpenNotebook, keepNotebook } from '@/lib/notebook/openNotebooks';
 import { notify } from '@/lib/notify';
@@ -205,7 +206,7 @@ export function useRecovery() {
     } catch (err) {
       setState(prev => ({
         ...prev,
-        error: err instanceof Error ? err.message : t('common.unknownError'),
+        error: errorText(err, t('common.unknownError')),
         isLoading: false,
       }));
       return null;

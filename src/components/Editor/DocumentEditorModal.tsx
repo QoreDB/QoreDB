@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { errorText } from '@/lib/errorText';
 import { parseExactJson } from '@/lib/query/exactInt';
 import { knownMutationError } from '../../lib/query/mutationErrors';
 import { insertRow, type RowData, updateRow } from '../../lib/tauri';
@@ -125,7 +126,7 @@ export function DocumentEditorModal({
       await handleSaveConfirmed(rowData, false);
     } catch (err) {
       console.error(err);
-      setError(err instanceof Error ? err.message : t('common.unknownError'));
+      setError(errorText(err, t('common.unknownError')));
     }
   }
 
@@ -178,7 +179,7 @@ export function DocumentEditorModal({
       }
     } catch (err) {
       console.error(err);
-      setError(err instanceof Error ? err.message : t('common.unknownError'));
+      setError(errorText(err, t('common.unknownError')));
     } finally {
       setLoading(false);
     }

@@ -22,7 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-
+import { errorText } from '@/lib/errorText';
 import { extractVariableReferences } from '@/lib/notebook/notebookVariables';
 import {
   addItem,
@@ -31,7 +31,6 @@ import {
   type QueryFolder,
   type QueryVariable,
 } from '@/lib/query/queryLibrary';
-
 import { getWorkspaceState, useWorkspaceStore } from '@/lib/stores/workspaceStore';
 import { useLicense } from '@/providers/LicenseProvider';
 
@@ -141,7 +140,7 @@ export function SaveQueryDialog({
       close();
     } catch (err) {
       toast.error(t('library.saveError'), {
-        description: err instanceof Error ? err.message : t('common.unknownError'),
+        description: errorText(err, t('common.unknownError')),
       });
     }
   }

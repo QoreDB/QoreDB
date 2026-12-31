@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/select';
 import { Tooltip } from '@/components/ui/tooltip';
 import type { Driver } from '@/lib/connection/drivers';
+import { errorText } from '@/lib/errorText';
 import { extractVariableReferences } from '@/lib/notebook/notebookVariables';
 import {
   createFolder,
@@ -178,7 +179,7 @@ function WorkspaceQueryLibraryModal({
       toast.success(t('library.folderCreated', { name: created.name }));
     } catch (err) {
       toast.error(t('library.folderCreateError'), {
-        description: err instanceof Error ? err.message : t('common.unknownError'),
+        description: errorText(err, t('common.unknownError')),
       });
     }
   }
@@ -258,7 +259,7 @@ function WorkspaceQueryLibraryModal({
       reload();
     } catch (err) {
       toast.error(t('library.updateError'), {
-        description: err instanceof Error ? err.message : t('common.unknownError'),
+        description: errorText(err, t('common.unknownError')),
       });
     }
   }

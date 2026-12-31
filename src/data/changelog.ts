@@ -439,7 +439,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       {
         title: 'Smaller fixes',
         description:
-          'Unreadable settings no longer stop the application at startup, a full local storage no longer reports a finished query as failed, “Save and connect” saves one connection however many attempts it takes, a cancellation that fails says so, the Ctrl+Shift shortcuts of notebooks work, and missing plurals and translations were added.',
+          'Unreadable settings no longer stop the application at startup, a full local storage no longer reports a finished query as failed, “Save and connect” saves one connection however many attempts it takes, a federation query can be cancelled from the editor, a cancellation that fails says so, errors of the native side keep their message instead of a bare “Error”, the Ctrl+Shift shortcuts of notebooks work, and missing plurals and translations were added.',
         type: 'fix',
       },
       {

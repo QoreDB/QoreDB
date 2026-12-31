@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { isDocumentDatabase } from '@/lib/connection/driverCapabilities';
+import { errorText } from '@/lib/errorText';
 import type { Driver } from '../../lib/connection/drivers';
 import { notify } from '../../lib/notify';
 import { knownMutationError } from '../../lib/query/mutationErrors';
@@ -244,7 +245,7 @@ export function RowModal({
       await handleSubmitConfirmed(columnsData, false);
     } catch (err) {
       console.error(err);
-      const message = err instanceof Error ? err.message : 'Operation failed';
+      const message = errorText(err, 'Operation failed');
       setPreviewError(message);
       notify.error(message, err);
     }
@@ -325,7 +326,7 @@ export function RowModal({
       }
     } catch (err) {
       console.error(err);
-      const message = err instanceof Error ? err.message : 'Operation failed';
+      const message = errorText(err, 'Operation failed');
       setPreviewError(message);
       notify.error(message, err);
     } finally {

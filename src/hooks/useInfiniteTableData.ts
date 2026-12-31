@@ -9,6 +9,7 @@ import {
   recordPaginationExactCount,
   recordPaginationPage,
 } from '@/lib/diagnostics/paginationMetrics';
+import { errorText } from '@/lib/errorText';
 import { estimatePayloadBytes, TAB_PAYLOAD_BUDGET_BYTES } from '@/lib/query/payloadSize';
 import {
   type RowAnchorReason,
@@ -339,7 +340,7 @@ export function useInfiniteTableData({
     } catch (err) {
       if (generationRef.current !== generation) return;
       recordPaginationError(scope());
-      setError(err instanceof Error ? err.message : 'Failed to load data');
+      setError(errorText(err, 'Failed to load data'));
     } finally {
       if (generationRef.current === generation) {
         fetchingRef.current = false;
@@ -412,7 +413,7 @@ export function useInfiniteTableData({
       if (generationRef.current !== generation) return;
       if (!countCancelledRef.current) {
         toast.error(t('grid.infiniteScroll.countTotalError'), {
-          description: err instanceof Error ? err.message : undefined,
+          description: errorText(err, '') || undefined,
         });
       }
     } finally {

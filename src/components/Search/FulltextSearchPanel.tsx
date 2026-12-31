@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSchemaCache } from '@/hooks/useSchemaCache';
 import { arrangeNamespaces, getNamespacePreferences } from '@/lib/connection/namespacePreferences';
+import { errorText } from '@/lib/errorText';
 import { cn } from '@/lib/utils';
 import {
   type FulltextMatch,
@@ -134,7 +135,7 @@ export function FulltextSearchPanel({
           total_matches: 0,
           tables_searched: 0,
           search_time_ms: 0,
-          error: err instanceof Error ? err.message : 'Unknown error',
+          error: errorText(err, 'Unknown error'),
           truncated: false,
           stats: {
             native_fulltext_count: 0,

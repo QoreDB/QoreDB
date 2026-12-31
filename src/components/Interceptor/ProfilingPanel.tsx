@@ -6,6 +6,7 @@ import { Download, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EnvironmentChip } from '@/components/ui/environment-chip';
+import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
 import { saveTextFile } from '@/lib/saveTextFile';
 import { confirmDialog } from '@/lib/stores/confirmStore';
@@ -111,7 +112,7 @@ export function ProfilingPanel({ view }: ProfilingPanelProps) {
       setMetrics(metricsData);
       setSlowQueries(slowData);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('interceptor.profiling.loadError'));
+      setError(errorText(err, t('interceptor.profiling.loadError')));
     } finally {
       setLoading(false);
     }

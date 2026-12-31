@@ -21,6 +21,7 @@ import {
   savePanelCollapsed,
   savePanelSize,
 } from '@/hooks/useResizableSidebar';
+import { errorText } from '@/lib/errorText';
 import { UI_EVENT_AI_INLINE_EDIT, UI_EVENT_OPEN_HISTORY } from '@/lib/events/uiEvents';
 import { estimateBigQueryScan } from '@/lib/query/bigqueryEstimate';
 import { exactJsonText } from '@/lib/query/exactInt';
@@ -36,6 +37,7 @@ import { getQueryDialect, isDocumentDatabase } from '../../lib/connection/driver
 import { Driver } from '../../lib/connection/drivers';
 import {
   buildAliasMap,
+  cancelFederationQuery,
   editorAliases,
   executeFederationQuery,
   type FederationSource,
@@ -218,6 +220,7 @@ export function QueryPanel({
   } | null>(null);
   const scanRequest = useRef(0);
   const lastRun = useRef<string | null>(null);
+  const federatedRun = useRef<string | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A context change invalidates pending scan estimates.
   useEffect(() => {
     scanRequest.current += 1;
@@ -537,6 +540,7 @@ export function QueryPanel({
           return;
         }
 
+        if (isFederated) federatedRun.current = queryId;
         const response = isFederated
           ? await executeFederationQuery(queryToRun, buildAliasMap(federationSources), {
               queryId,
@@ -762,7 +766,7 @@ export function QueryPanel({
       } catch (err) {
         cancelAnimationFrame(streamRafId);
 
-        const errorMessage = err instanceof Error ? err.message : t('common.error');
+        const errorMessage = errorText(err, t('common.error'));
         const entry: QueryResultEntry = {
           id: queryId,
           kind,
@@ -971,7 +975,11 @@ export function QueryPanel({
     setCancelling(true);
     scanRequest.current += 1;
     try {
-      const response = await cancelQuery(sessionId, activeQueryId ?? undefined);
+      // Federation runs beside the connection, which does not know its queries.
+      const response =
+        activeQueryId && federatedRun.current === activeQueryId
+          ? { success: await cancelFederationQuery(activeQueryId), error: undefined }
+          : await cancelQuery(sessionId, activeQueryId ?? undefined);
       if (response.success) setLoading(false);
       else toast.error(response.error || t('query.cancelFailed'));
     } catch (err) {

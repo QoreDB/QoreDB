@@ -18,6 +18,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
 import { supportsConnectionUrl } from '@/lib/connection/connectionUrls';
 import { DRIVER_ICONS, DRIVER_LABELS } from '@/lib/connection/drivers';
+import { errorText } from '@/lib/errorText';
 import { emitUiEvent, UI_EVENT_CONNECTIONS_CHANGED } from '@/lib/events/uiEvents';
 import { getDriverDocsPath } from '@/lib/externalLinks';
 import { EMPTY_MASKING, normalizeMasking, removesMasking } from '@/lib/masking';
@@ -186,7 +187,7 @@ export function ConnectionModal({
       }
     } catch (err) {
       setTestResult('error');
-      const errorMsg = err instanceof Error ? err.message : t('common.error');
+      const errorMsg = errorText(err, t('common.error'));
       setError(errorMsg);
     } finally {
       setTesting(false);
@@ -244,7 +245,7 @@ export function ConnectionModal({
       }
     } catch (err) {
       if (!isCurrent()) return;
-      const errorMsg = err instanceof Error ? err.message : t('common.error');
+      const errorMsg = errorText(err, t('common.error'));
       setError(errorMsg);
       toast.error(t('common.error'), { description: errorMsg });
     } finally {
@@ -278,7 +279,7 @@ export function ConnectionModal({
       requestClose();
     } catch (err) {
       if (!isCurrent()) return;
-      const errorMsg = err instanceof Error ? err.message : t('common.error');
+      const errorMsg = errorText(err, t('common.error'));
       setError(errorMsg);
       toast.error(t('common.error'), { description: errorMsg });
     } finally {

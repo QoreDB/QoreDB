@@ -13,6 +13,7 @@ import {
   type EditorContext,
   type SafetyInfo,
 } from '@/lib/ai';
+import { errorText } from '@/lib/errorText';
 import type { Namespace } from '@/lib/tauri';
 import { listen, type UnlistenFn } from '@/lib/transport';
 
@@ -159,12 +160,7 @@ export function useAiAssistant({
         }
       } catch (err) {
         finalize({
-          error:
-            typeof err === 'string'
-              ? err
-              : err instanceof Error
-                ? err.message
-                : 'AI request failed',
+          error: typeof err === 'string' ? err : errorText(err, 'AI request failed'),
         });
       }
     },

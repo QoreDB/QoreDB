@@ -32,6 +32,7 @@ import {
 import { useHypertables } from '@/hooks/useHypertables';
 import { useTourManager } from '@/hooks/useTourManager';
 import { buildCreateIndexSQL, buildQualifiedTableName } from '@/lib/ddl';
+import { errorText } from '@/lib/errorText';
 import { onTableChange } from '@/lib/events/tableEvents';
 import { UI_EVENT_REFRESH_TABLE } from '@/lib/events/uiEvents';
 import { exactJsonText } from '@/lib/query/exactInt';
@@ -708,7 +709,7 @@ export function TableBrowser({
         setMigrationError(result.error || 'Failed to generate SQL');
       }
     } catch (err) {
-      setMigrationError(err instanceof Error ? err.message : 'Failed to generate SQL');
+      setMigrationError(errorText(err, 'Failed to generate SQL'));
     } finally {
       setMigrationLoading(false);
     }
@@ -1409,7 +1410,7 @@ function TableInfoPanel({
 
       setStats(newStats);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load stats');
+      setError(errorText(err, 'Failed to load stats'));
     } finally {
       setLoading(false);
     }
@@ -1598,7 +1599,7 @@ function TableInfoPanel({
                   toast.error(res.error ?? t('common.unknownError'));
                 }
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : t('common.unknownError'));
+                toast.error(errorText(e, t('common.unknownError')));
               } finally {
                 setDropLoading(false);
               }

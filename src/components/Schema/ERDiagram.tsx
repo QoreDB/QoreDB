@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { VirtualRelationsPanel } from '@/components/VirtualRelations/VirtualRelationsPanel';
 import { useSchemaCache } from '@/hooks/useSchemaCache';
+import { errorText } from '@/lib/errorText';
 import { onTableChange } from '@/lib/events/tableEvents';
 import type { ForeignKey, Namespace, TableColumn, TableSchema } from '@/lib/tauri';
 import { cn } from '@/lib/utils';
@@ -406,7 +407,7 @@ export function ERDiagram({
         setEdges(diagramEdges);
       } catch (err) {
         if (loadId === loadIdRef.current) {
-          setError(err instanceof Error ? err.message : 'Failed to load schema');
+          setError(errorText(err, 'Failed to load schema'));
         }
       } finally {
         if (loadId === loadIdRef.current) setLoading(false);

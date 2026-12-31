@@ -20,6 +20,7 @@ import { executeQuery } from '@/lib/tauri';
 
 type ExecuteResponse = Awaited<ReturnType<typeof executeQuery>>;
 
+import { errorText } from '@/lib/errorText';
 import {
   buildEvalScript,
   buildEvalSha,
@@ -121,7 +122,7 @@ export function LuaScriptModal({
         setError(res.error ?? t('common.unknownError'));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('common.unknownError'));
+      setError(errorText(err, t('common.unknownError')));
     } finally {
       setLoading(false);
       setConfirmOpen(false);
@@ -140,7 +141,7 @@ export function LuaScriptModal({
       }
       void runCommand(command, false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('common.unknownError'));
+      setError(errorText(err, t('common.unknownError')));
     }
   }
 

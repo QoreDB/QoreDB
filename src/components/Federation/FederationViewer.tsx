@@ -28,6 +28,7 @@ import {
   isFederationQuery,
   listFederationSources,
 } from '@/lib/connection/federation';
+import { errorText } from '@/lib/errorText';
 import type { Namespace, SavedConnection } from '@/lib/tauri';
 import { cn } from '@/lib/utils';
 import { getModifierKey } from '@/utils/platform';
@@ -260,7 +261,7 @@ export function FederationViewer({ initialQuery = '' }: FederationViewerProps) {
     try {
       await cancelFederationQuery(activeQueryId);
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : 'Failed to cancel query');
+      toast.error(errorText(err, 'Failed to cancel query'));
       setCancelling(false);
     }
   }, [activeQueryId, cancelling]);

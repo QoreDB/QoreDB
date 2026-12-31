@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { CreateWorkspaceDialog } from '@/components/Workspace/CreateWorkspaceDialog';
+import { errorText } from '@/lib/errorText';
 import { renameWorkspace } from '@/lib/tauri';
 import { useWorkspace } from '@/providers/WorkspaceProvider';
 
@@ -52,7 +53,7 @@ export function WorkspaceSwitcher() {
     try {
       await openPath(activeWorkspace.path);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('workspace.revealFolderFailed'));
+      toast.error(errorText(err, t('workspace.revealFolderFailed')));
     }
   }
 

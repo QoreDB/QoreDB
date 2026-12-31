@@ -22,6 +22,7 @@ import {
   reconcileFavoriteConnectionIds,
   saveFavoriteConnectionIds,
 } from '@/lib/connection/connectionFavorites';
+import { errorText } from '@/lib/errorText';
 import { UI_EVENT_CONNECTIONS_CHANGED } from '@/lib/events/uiEvents';
 import {
   closeBackupDialog,
@@ -294,7 +295,7 @@ export const Sidebar = forwardRef<HTMLElement, SidebarProps>(function Sidebar(
       }
     } catch (err) {
       toast.error(t('sidebar.connectError'), {
-        description: err instanceof Error ? err.message : t('common.unknownError'),
+        description: errorText(err, t('common.unknownError')),
       });
     } finally {
       setConnecting(null);

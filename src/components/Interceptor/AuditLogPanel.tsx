@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LicenseBadge } from '@/components/License/LicenseBadge';
 import { EnvironmentChip } from '@/components/ui/environment-chip';
+import { errorText } from '@/lib/errorText';
 import { confirmDialog } from '@/lib/stores/confirmStore';
 import { cn } from '@/lib/utils';
 import { useLicense } from '@/providers/LicenseProvider';
@@ -137,7 +138,7 @@ export function AuditLogPanel() {
       setEntries(entriesData);
       setStats(statsData);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load audit log');
+      setError(errorText(err, 'Failed to load audit log'));
     } finally {
       setLoading(false);
     }

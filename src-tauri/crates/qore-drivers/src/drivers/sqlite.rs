@@ -2532,7 +2532,7 @@ mod tests {
             "CREATE TABLE log (what TEXT)",
             "CREATE TRIGGER del /* INSERT */ AFTER DELETE ON t \
              BEGIN INSERT INTO log VALUES ('gone'); UPDATE log SET what = 'x'; END",
-            "CREATE TRIGGER IF NOT EXISTS main.\"on \"\"after\"\" insert\" UPDATE OF id ON t \
+            "CREATE TRIGGER IF NOT EXISTS main.\"an \"\"after\"\" insert\" UPDATE OF id ON t \
              BEGIN DELETE FROM log; END",
         ] {
             driver.execute(session, sql, QueryId::new()).await.unwrap();

@@ -256,6 +256,20 @@ Décidée le 2026-12-28.
 La protection des données de production ne doit pas être payante. Pro vend le retour
 automatisé, Team la garantie que tout le monde applique les mêmes règles.
 
+## Candidats à étudier
+
+Ces fonctions étaient annoncées dans les textes de l'application sans exister. Les textes
+ont été corrigés en v0.1.45 ; aucune n'est engagée.
+
+| Idée | Première question |
+| --- | --- |
+| Export du diagramme ER en PNG ou SVG | Le rendu actuel est-il exportable sans le redessiner ? |
+| Suggestion de relations virtuelles à partir des noms et des valeurs | Combien de propositions fausses sur des schémas réels ? |
+| Historique sur MySQL, MariaDB et SQL Server | Peut-on lire la ligne avant et après sans gêner l'écriture ? |
+| Diff d'une ligne entre deux dates de l'historique | L'historique capturé suffit-il, ou faut-il des images complètes ? |
+| Contrats vérifiés à l'ouverture d'une connexion | Quel coût sur une base distante ? |
+| Compression choisie à l'export Parquet, plusieurs feuilles en Excel | Qui en a besoin ? |
+
 ## Hors périmètre
 
 | Sujet | Raison |

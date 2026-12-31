@@ -26,7 +26,10 @@ use crate::contracts::runner::{RunOptions, RunnerError, run_contract as run_cont
 use crate::contracts::storage;
 use crate::contracts::{ContractMeta, ContractRun};
 
+use super::license::require_pro;
 use super::parse_session_id;
+
+const PRO_REQUIRED: &str = "Data contracts require a Pro license.";
 
 /// Lock the workspace manager and clone the active `.qoredb/` path.
 async fn active_workspace_path(
@@ -59,10 +62,12 @@ pub async fn load_contract(
 /// match `name` (the filename) or the call is rejected.
 #[tauri::command]
 pub async fn save_contract(
+    state: State<'_, crate::SharedState>,
     ws_manager: State<'_, SharedWorkspaceManager>,
     name: String,
     source: String,
 ) -> Result<(), String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     let root = active_workspace_path(&ws_manager).await;
     storage::save_contract_source(&root, &name, &source)
         .map(|_| ())
@@ -91,6 +96,7 @@ pub async fn run_contract(
     source: String,
     connection_id: Option<String>,
 ) -> Result<ContractRun, String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     let contract = parse_contract(&source, Format::Auto).map_err(|e| e.to_string())?;
     let session = parse_session_id(&session_id)?;
 
@@ -223,7 +229,9 @@ mod tests {
             assert!(name.chars().all(is_legal), "{name}");
         }
         let interface = include_str!("../../../src/lib/contracts/api.ts");
-        assert!(interface.contains(&format!("'{CONTRACT_RUN_EVENT}'")));
+        for name in [CONTRACT_RUN_EVENT, CONTRACT_ALERT_EVENT] {
+            assert!(interface.contains(&format!("'{name}'")), "{name}");
+        }
     }
 
     #[test]

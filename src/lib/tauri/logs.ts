@@ -65,6 +65,17 @@ export async function unlockVault(password: string): Promise<VaultResponse> {
   return invoke('unlock_vault', { password });
 }
 
+export async function changeMasterPassword(
+  current: string,
+  password: string
+): Promise<VaultResponse> {
+  return invoke('change_master_password', { current, password });
+}
+
+export async function removeMasterPassword(password: string): Promise<VaultResponse> {
+  return invoke('remove_master_password', { password });
+}
+
 export async function lockVault(): Promise<VaultResponse> {
   return invoke('lock_vault');
 }
@@ -131,6 +142,7 @@ export async function getConnectionCredentials(
   success: boolean;
   password?: string;
   error?: string;
+  reauthentication_required?: boolean;
 }> {
   return invoke('get_connection_credentials', { projectId, connectionId });
 }

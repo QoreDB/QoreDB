@@ -290,7 +290,7 @@ async fn run_within<T>(
 /// Executes a federation query end-to-end.
 ///
 /// Returns `(QueryResult, FederationMetadata)` for batch mode.
-#[instrument(skip(session_manager, alias_map, options), fields(query_len = sql.len()))]
+#[instrument(skip(sql, session_manager, alias_map, options), fields(query_len = sql.len()))]
 pub async fn execute_federation(
     sql: &str,
     alias_map: &ConnectionAliasMap,
@@ -307,7 +307,7 @@ pub async fn execute_federation(
 }
 
 /// Executes a federation query with streaming results.
-#[instrument(skip(session_manager, alias_map, options, sender), fields(query_len = sql.len()))]
+#[instrument(skip(sql, session_manager, alias_map, options, sender), fields(query_len = sql.len()))]
 pub async fn execute_federation_stream(
     sql: &str,
     alias_map: &ConnectionAliasMap,

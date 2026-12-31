@@ -651,10 +651,6 @@
       "name": "Notebooks",
       "description": "Combina consultas SQL y documentación Markdown en un solo documento"
     },
-    "virtualRelations": {
-      "name": "Relaciones virtuales",
-      "description": "Define relaciones de clave foránea personalizadas para tablas sin restricciones"
-    },
     "sandbox": {
       "name": "Modo Sandbox",
       "description": "Previsualiza cambios de datos de forma segura antes de aplicarlos a tu base de datos"
@@ -972,7 +968,6 @@
       "featureNames": {
         "sandbox": "SQL Sandbox",
         "visual_diff": "Comparación visual de datos",
-        "er_diagram": "Diagrama ER",
         "profiling": "Perfilado de consultas",
         "custom_safety_rules": "Reglas de seguridad personalizadas",
         "audit_advanced": "Registro de auditoría avanzado",
@@ -980,7 +975,6 @@
         "export_xlsx": "Exportación XLSX",
         "export_parquet": "Exportación Parquet",
         "query_library_advanced": "Biblioteca de consultas avanzada",
-        "virtual_relations_auto_suggest": "Auto-sugerencia de relaciones virtuales",
         "data_time_travel": "Viaje en el tiempo de datos",
         "bulk_edit_unlimited": "Edición masiva ilimitada",
         "data_contracts": "Contratos de datos",
@@ -990,7 +984,8 @@
         "schema_diff": "Diferencias de esquema",
         "query_replay": "Reproducción de consultas",
         "column_masking": "Enmascaramiento de columnas",
-        "branches": "Ramas locales ilimitadas"
+        "branches": "Ramas locales ilimitadas",
+        "federation": "Federación entre bases de datos"
       },
       "devOverrideTitle": "Anulación de licencia de desarrollo",
       "devOverrideDescription": "Anula el nivel de licencia para pruebas de desarrollo. Se restablece al reiniciar la aplicación.",
@@ -1884,7 +1879,8 @@
     "toggleSandbox": "Alternar Modo Sandbox",
     "pressToClose": "Presiona ? o Esc para cerrar",
     "exitZenMode": "Salir del modo Zen",
-    "aiInlineEdit": "Edición IA en línea"
+    "aiInlineEdit": "Edición IA en línea",
+    "toggleSidebar": "Mostrar u ocultar la barra lateral"
   },
   "toolbar": {
     "moreActions": "Más acciones",
@@ -2156,13 +2152,13 @@
     "welcome": {
       "title": "Bienvenido a QoreDB",
       "subtitle": "El cliente de bases de datos universal para la era moderna.",
-      "tagline": "16 drivers · SQL + NoSQL · Rápido con Rust · Local-first",
+      "tagline": "34 drivers · SQL + NoSQL · Rápido con Rust · Local-first",
       "next": "Iniciar tour"
     },
     "capabilities": {
       "title": "Qué puedes hacer con QoreDB",
       "subtitle": "Una sola app para todo tu flujo de trabajo con bases de datos — sin saltar entre herramientas.",
-      "driversTitle": "16 drivers nativos",
+      "driversTitle": "34 drivers nativos",
       "driversDesc": "PostgreSQL, MySQL, SQL Server, SQLite, DuckDB, CockroachDB, ClickHouse, MongoDB, Redis — y más.",
       "aiTitle": "Asistente de IA",
       "aiDesc": "Genera, corrige y explica SQL/MQL con contexto completo del esquema. Usa tus propias claves de OpenAI, Anthropic u Ollama local.",
@@ -2188,14 +2184,14 @@
       "subtitle": "QoreDB es de código abierto. Pro es para las cargas de trabajo que se pagan solas.",
       "freeLabel": "Free",
       "freeFor": "Proyectos personales y exploración",
-      "freeBullet1": "Los 16 drivers de bases de datos",
+      "freeBullet1": "Los 34 drivers de bases de datos",
       "freeBullet2": "Editor de consultas, notebooks, diagramas ER",
-      "freeBullet3": "Tus propias claves de IA",
+      "freeBullet3": "Migraciones, biblioteca de consultas y búsqueda global",
       "proLabel": "Pro",
       "proFor": "Para tu trabajo profesional",
       "proBullet1": "Modo Sandbox, viaje en el tiempo de datos, diff visual",
       "proBullet2": "Registro de auditoría avanzado, perfilado, reglas de seguridad personalizadas",
-      "proBullet3": "Contratos de datos, Data API instantánea, exportaciones avanzadas",
+      "proBullet3": "IA con tus propias claves, consultas entre bases de datos, Data API instantánea",
       "footnote": "Pro es un pago único con licencia perpetua. Team es una suscripción por puesto."
     },
     "workspace": {
@@ -2610,7 +2606,6 @@
       "file": {
         "label": "Archivo",
         "newConnection": "Nueva conexión",
-        "newWindow": "Nueva ventana",
         "openNotebook": "Abrir Notebook...",
         "settings": "Configuración",
         "quit": "Salir"
@@ -2625,9 +2620,7 @@
       "data": {
         "label": "Datos",
         "refresh": "Actualizar tabla",
-        "import": "Importar...",
-        "export": "Exportar...",
-        "commit": "Confirmar transacción"
+        "export": "Exportar..."
       },
       "tools": {
         "label": "Herramientas",
@@ -2848,26 +2841,19 @@
           "bullet2": "Detecta adiciones, eliminaciones y celdas modificadas",
           "bullet3": "Exporta el diff en CSV, JSON o parche SQL"
         },
-        "er_diagram": {
-          "title": "Diagrama ER",
-          "description": "Visualiza tablas, claves foráneas y relaciones como un diagrama interactivo.",
-          "bullet1": "Disposición automática para cualquier tamaño de esquema",
-          "bullet2": "Haz clic para ir a una tabla",
-          "bullet3": "Exporta como PNG o SVG"
-        },
         "audit_advanced": {
           "title": "Registro de auditoría avanzado",
-          "description": "Registra cada consulta, mutación y conexión en tu espacio de trabajo.",
+          "description": "Todas las consultas y cambios ejecutados desde QoreDB, siempre localizables.",
           "bullet1": "Historial ilimitado (Core tiene un límite de 50 entradas)",
-          "bullet2": "Filtra por usuario, driver o gravedad",
+          "bullet2": "Filtra por entorno, estado y texto",
           "bullet3": "Exporta a CSV o JSON"
         },
         "profiling": {
           "title": "Perfilado de consultas",
-          "description": "Tiempos por consulta, plan de ejecución y sugerencias de recursos.",
-          "bullet1": "EXPLAIN ANALYZE en paralelo",
+          "description": "Tiempos de respuesta, consultas lentas y tendencias de lo que ejecutas.",
+          "bullet1": "Percentiles de latencia y consultas lentas",
           "bullet2": "Detecta índices faltantes",
-          "bullet3": "Compara ejecuciones a lo largo del tiempo"
+          "bullet3": "Señala las consultas que se han vuelto más lentas"
         },
         "ai": {
           "title": "Asistente de IA",
@@ -2879,14 +2865,14 @@
         "export_xlsx": {
           "title": "Exportación a Excel",
           "description": "Exporta resultados directamente a .xlsx nativo con formato.",
-          "bullet1": "Exportaciones de múltiples hojas",
+          "bullet1": "Se abre directamente en Excel y LibreOffice",
           "bullet2": "Columnas con tipos nativos",
           "bullet3": "Transmite conjuntos de resultados grandes"
         },
         "export_parquet": {
           "title": "Exportación a Parquet",
           "description": "Exporta a Parquet columnar para pipelines de análisis.",
-          "bullet1": "Compresión Snappy, gzip, zstd",
+          "bullet1": "Compresión Snappy",
           "bullet2": "Esquema preservado con tipos",
           "bullet3": "Transmisión por fragmentos"
         },
@@ -2899,43 +2885,36 @@
         },
         "query_library_advanced": {
           "title": "Biblioteca de consultas avanzada",
-          "description": "Organiza, busca y parametriza tus consultas guardadas.",
-          "bullet1": "Carpetas, etiquetas, snippets",
-          "bullet2": "Variables y prompts",
-          "bullet3": "Compartible dentro de tu equipo"
-        },
-        "virtual_relations_auto_suggest": {
-          "title": "Auto-sugerencia de relaciones",
-          "description": "Detecta claves foráneas probables cuando el esquema no las declara.",
-          "bullet1": "Coincidencia heurística entre tablas",
-          "bullet2": "Confirma y persiste como virtual",
-          "bullet3": "Mejora los flujos de trabajo de ER y JOIN"
+          "description": "Organiza y parametriza tus consultas guardadas.",
+          "bullet1": "Carpetas y etiquetas",
+          "bullet2": "Variables con tipo y valor por defecto",
+          "bullet3": "Importación y exportación para compartirlas"
         },
         "data_time_travel": {
           "title": "Viaje en el tiempo de datos",
-          "description": "Inspecciona, compara y restaura estados históricos de tus tablas.",
-          "bullet1": "Snapshot bajo demanda",
-          "bullet2": "Navegación en un punto en el tiempo",
-          "bullet3": "Restaura filas o tablas completas"
+          "description": "Historial de las filas que modificas en QoreDB, con sus valores antes y después.",
+          "bullet1": "Cronología por tabla y por fila",
+          "bullet2": "SQL de reversión para revisar antes de ejecutarlo",
+          "bullet3": "Para PostgreSQL, bases compatibles y SQLite"
         },
         "bulk_edit_unlimited": {
           "title": "Edición masiva ilimitada",
           "description": "Edita cientos de filas en un solo lote — Core tiene un límite de 5 filas.",
           "bullet1": "Actualizaciones en lote de forma segura",
           "bullet2": "Vista previa antes de confirmar",
-          "bullet3": "Revertir con un clic"
+          "bullet3": "Un valor para toda la selección"
         },
         "data_contracts": {
           "title": "Contratos de datos",
-          "description": "Define y aplica invariantes de esquema en tus bases de datos.",
-          "bullet1": "Detecta cambios incompatibles a tiempo",
-          "bullet2": "Ejecuta comprobaciones en cada conexión",
-          "bullet3": "Versionados entre versiones"
+          "description": "Define las reglas que deben cumplir tus datos y compruébalas.",
+          "bullet1": "Unicidad, rangos, claves foráneas, SQL propio",
+          "bullet2": "Se comprueban de nuevo tras editar en la tabla",
+          "bullet3": "Archivos YAML compartidos con Git"
         },
         "instant_api": {
           "title": "Data API instantánea",
-          "description": "Expone cualquier tabla como un endpoint REST o GraphQL, localmente.",
-          "bullet1": "Sin configuración",
+          "description": "Expón tus consultas como endpoints REST, localmente.",
+          "bullet1": "Un token por endpoint y un documento OpenAPI",
           "bullet2": "Solo lectura por defecto",
           "bullet3": "Ideal para prototipos y demos"
         },
@@ -2959,13 +2938,19 @@
           "bullet1": "Ramas ilimitadas de bases SQLite y DuckDB",
           "bullet2": "Reglas de enmascaramiento columna por columna",
           "bullet3": "Una migración y un script de datos, sin conflictos ni valores enmascarados"
+        },
+        "federation": {
+          "title": "Consultas entre bases de datos",
+          "description": "Une tablas de varias conexiones en una sola consulta SQL.",
+          "bullet1": "PostgreSQL, MySQL, SQL Server, SQLite, MongoDB y más",
+          "bullet2": "Lee solo las columnas que usa la consulta",
+          "bullet3": "Las columnas enmascaradas siguen enmascaradas"
         }
       }
     },
     "features": {
       "sandbox": "El modo Sandbox requiere una licencia Pro.",
       "visual_diff": "La comparación visual de datos requiere una licencia Pro.",
-      "er_diagram": "El diagrama ER requiere una licencia Pro.",
       "audit_advanced": "El registro de auditoría avanzado requiere una licencia Pro.",
       "profiling": "El perfilado de consultas requiere una licencia Pro.",
       "ai": "El asistente de IA requiere una licencia Pro.",
@@ -2973,7 +2958,6 @@
       "export_parquet": "La exportación Parquet requiere una licencia Pro.",
       "custom_safety_rules": "Las reglas de seguridad personalizadas requieren una licencia Pro.",
       "query_library_advanced": "La biblioteca de consultas avanzada requiere una licencia Pro.",
-      "virtual_relations_auto_suggest": "La auto-sugerencia de relaciones virtuales requiere una licencia Pro.",
       "federation": "La federación entre bases de datos requiere una licencia Pro.",
       "query_replay": "La reproducción de consultas requiere una licencia Pro.",
       "column_masking": "El enmascaramiento de columnas requiere una licencia Pro.",
@@ -4242,7 +4226,8 @@
     "confirm": {
       "deleteTitle": "¿Eliminar el contrato \"{{name}}\"?",
       "deleteBody": "El archivo del contrato y su historial se eliminarán de forma permanente."
-    }
+    },
+    "alert": "Este cambio incumple el contrato «{{name}}»"
   },
   "instantApi": {
     "title": "Instant Data API",
@@ -4419,5 +4404,41 @@
       "installed": "Plugin «{{name}}» instalado"
     },
     "unsigned": "Sin firmar"
+  },
+  "appLock": {
+    "title": "Bloqueo de la aplicación",
+    "description": "Pide una contraseña al iniciar y tras un periodo de inactividad.",
+    "scope": "La contraseña protege la ventana de QoreDB; tus credenciales permanecen en el llavero del sistema. El bloqueo detiene la Instant Data API. QoreDB no puede recuperar una contraseña olvidada.",
+    "delay": "Bloquear tras inactividad",
+    "never": "Nunca",
+    "lockNow": "Bloquear ahora",
+    "set": "Definir una contraseña",
+    "change": "Cambiar la contraseña",
+    "remove": "Quitar la contraseña",
+    "removeDescription": "QoreDB volverá a abrirse sin contraseña.",
+    "rules": "Al menos 12 caracteres, con un dígito y un símbolo. Guárdala bien: no se puede recuperar.",
+    "current": "Contraseña actual",
+    "new": "Nueva contraseña",
+    "confirm": "Confirmar la nueva contraseña",
+    "password": "Contraseña",
+    "tooShort": "La contraseña debe tener al menos 12 caracteres.",
+    "tooSimple": "La contraseña necesita al menos un dígito y un símbolo.",
+    "mismatch": "Las contraseñas no coinciden.",
+    "wrongPassword": "Contraseña incorrecta.",
+    "checking": "Comprobando…",
+    "lockedTitle": "QoreDB está bloqueado",
+    "unlock": "Desbloquear",
+    "confirmTitle": "Confirma tu contraseña",
+    "confirmDescription": "Editar esta conexión lee su contraseña guardada.",
+    "done": {
+      "set": "Bloqueo activado",
+      "change": "Contraseña cambiada",
+      "remove": "Bloqueo desactivado"
+    },
+    "minutes_one": "{{count}} minuto",
+    "minutes_many": "{{count}} minutos",
+    "minutes_other": "{{count}} minutos",
+    "keychainUnavailable": "El llavero del sistema contiene la contraseña y no responde. Desbloquéalo o permite que QoreDB lo use, y vuelve a intentarlo.",
+    "retry": "Reintentar"
   }
 }

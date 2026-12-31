@@ -1062,7 +1062,7 @@ export function DBTree({
                               sessionId={connectionId}
                               environment={connection?.environment || 'development'}
                               readOnly={connection?.read_only || false}
-                              supportsToggle={!isMySqlFamily(driver)}
+                              supportsToggle={!isMySqlFamily(driver) && driver !== 'sqlite'}
                               onViewSource={trig =>
                                 expandedNamespace && onOpenTriggerSource?.(trig, expandedNamespace)
                               }

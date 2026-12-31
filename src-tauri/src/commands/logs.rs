@@ -101,6 +101,17 @@ fn admit_frontend_log() -> bool {
     }
 }
 
+fn truncated(message: String) -> String {
+    if message.len() <= FRONTEND_LOG_MAX_LEN {
+        return message;
+    }
+    let end = (0..=FRONTEND_LOG_MAX_LEN)
+        .rev()
+        .find(|at| message.is_char_boundary(*at))
+        .unwrap_or(0);
+    format!("{}…[truncated]", &message[..end])
+}
+
 #[tauri::command]
 pub async fn log_frontend_message(entry: FrontendLogEntry) -> Result<(), String> {
     if !admit_frontend_log() {
@@ -108,11 +119,7 @@ pub async fn log_frontend_message(entry: FrontendLogEntry) -> Result<(), String>
     }
     // Truncate ridiculously long messages — the frontend should not be
     // piping multi-MB payloads through the log channel.
-    let message = if entry.message.len() > FRONTEND_LOG_MAX_LEN {
-        format!("{}…[truncated]", &entry.message[..FRONTEND_LOG_MAX_LEN])
-    } else {
-        entry.message
-    };
+    let message = truncated(entry.message);
     match entry.level.as_str() {
         "error" => tracing::error!(target: "frontend", stack = ?entry.stack, "{}", message),
         "warn" => tracing::warn!(target: "frontend", stack = ?entry.stack, "{}", message),
@@ -410,6 +417,14 @@ pub async fn purge_local_data_category(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_message_is_cut_between_two_characters() {
+        let cut = truncated(format!("a{}", "é".repeat(FRONTEND_LOG_MAX_LEN)));
+        assert!(cut.starts_with("aé") && cut.ends_with("é…[truncated]"));
+        assert!(cut.len() < FRONTEND_LOG_MAX_LEN + 20);
+        assert_eq!(truncated("short".into()), "short");
+    }
 
     #[test]
     fn collects_and_purges_local_data_categories_safely() {

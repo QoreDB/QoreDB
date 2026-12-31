@@ -342,6 +342,8 @@ pub fn run() {
             commands::vault::get_vault_status,
             commands::vault::setup_master_password,
             commands::vault::unlock_vault,
+            commands::vault::change_master_password,
+            commands::vault::remove_master_password,
             commands::vault::lock_vault,
             commands::vault::save_connection,
             commands::vault::list_saved_connections,

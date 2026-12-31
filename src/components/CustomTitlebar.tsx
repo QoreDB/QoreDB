@@ -3,18 +3,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { relaunch } from '@tauri-apps/plugin-process';
 import type { TFunction } from 'i18next';
-import {
-  ArrowDownToLine,
-  Bell,
-  Copy,
-  Loader2,
-  Minus,
-  RotateCcw,
-  Search,
-  Settings,
-  Square,
-  X,
-} from 'lucide-react';
+import { ArrowDownToLine, Bell, Loader2, RotateCcw, Search, Settings, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -33,7 +22,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { WindowControls } from '@/components/WindowControls';
 import { COMMUNITY_LINKS, getDocsUrl, getSiteUrl } from '@/lib/externalLinks';
+import { lockApp, useAppLock } from '@/lib/stores/appLockStore';
 import { toggleCheatsheet } from '@/lib/stores/modalStore';
 import { useNotificationBadge } from '@/lib/stores/notificationStore';
 import {
@@ -51,7 +42,6 @@ const appWindow = isWeb ? null : getCurrentWindow();
 interface CustomTitlebarProps {
   onOpenSearch?: () => void;
   onNewConnection?: () => void;
-  onNewWindow?: () => void;
   onOpenNotebook?: () => void;
   onOpenSettings?: () => void;
   onOpenAbout?: () => void;
@@ -66,7 +56,6 @@ interface CustomTitlebarProps {
   onOpenMigrations?: () => void;
   onToggleSidebar?: () => void;
   onRefreshData?: () => void;
-  onImportData?: () => void;
   onExportData?: () => void;
   onToggleSandbox?: () => void;
   onOpenErDiagram?: () => void;
@@ -82,7 +71,6 @@ interface CustomTitlebarProps {
 export const CustomTitlebar = ({
   onOpenSearch,
   onNewConnection,
-  onNewWindow,
   onOpenNotebook,
   onOpenSettings,
   onOpenAbout,
@@ -97,7 +85,6 @@ export const CustomTitlebar = ({
   onOpenMigrations,
   onToggleSidebar,
   onRefreshData,
-  onImportData,
   onExportData,
   onToggleSandbox,
   onOpenErDiagram,
@@ -107,34 +94,15 @@ export const CustomTitlebar = ({
   onRunPluginCommand,
 }: CustomTitlebarProps) => {
   const { t } = useTranslation();
-  const [isMaximized, setIsMaximized] = useState(false);
   const isMac = isMacOS();
   const isWindows = isWindowsOS();
+  const canLock = useAppLock().hasPassword;
 
   useEffect(() => {
     if (isWindows) {
       appWindow?.setDecorations(false).catch(() => {});
     }
   }, [isWindows]);
-
-  useEffect(() => {
-    if (!appWindow) return;
-
-    const checkMaximized = async () => {
-      const maximized = await appWindow.isMaximized();
-      setIsMaximized(maximized);
-    };
-
-    checkMaximized();
-
-    const unlisten = appWindow.onResized(() => {
-      checkMaximized();
-    });
-
-    return () => {
-      unlisten.then(fn => fn());
-    };
-  }, []);
 
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
 
@@ -152,8 +120,6 @@ export const CustomTitlebar = ({
     }
   };
 
-  const minimize = () => appWindow?.minimize();
-  const toggleMaximize = () => appWindow?.toggleMaximize();
   const close = () => appWindow?.close();
 
   return (
@@ -182,9 +148,9 @@ export const CustomTitlebar = ({
             onOpenChange={open => handleMenuOpenChange('file', open)}
             onMouseEnter={() => handleMenuHover('file')}
             onNewConnection={onNewConnection}
-            onNewWindow={onNewWindow}
             onOpenNotebook={onOpenNotebook}
             onOpenSettings={onOpenSettings}
+            onLock={canLock ? () => void lockApp() : undefined}
             onQuit={close}
           />
           <MenuView
@@ -203,7 +169,6 @@ export const CustomTitlebar = ({
             onOpenChange={open => handleMenuOpenChange('data', open)}
             onMouseEnter={() => handleMenuHover('data')}
             onRefreshData={onRefreshData}
-            onImportData={onImportData}
             onExportData={onExportData}
           />
           <MenuTools
@@ -305,19 +270,7 @@ export const CustomTitlebar = ({
           <NotificationBell />
         </div>
 
-        {!isMac && !isWeb && (
-          <div className="flex items-center h-10 -mr-2 ml-2 pl-2 border-l border-border/50">
-            <WindowButton onClick={minimize}>
-              <Minus className="w-4 h-4" />
-            </WindowButton>
-            <WindowButton onClick={toggleMaximize}>
-              {isMaximized ? <Copy className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
-            </WindowButton>
-            <WindowButton onClick={close} isClose>
-              <X className="w-4 h-4" />
-            </WindowButton>
-          </div>
-        )}
+        <WindowControls className="-mr-2 ml-2 pl-2 border-l border-border/50" />
       </div>
     </div>
   );
@@ -332,9 +285,9 @@ interface TitlebarMenuProps {
 
 interface MenuFileProps extends TitlebarMenuProps {
   onNewConnection?: () => void;
-  onNewWindow?: () => void;
   onOpenNotebook?: () => void;
   onOpenSettings?: () => void;
+  onLock?: () => void;
   onQuit?: () => void;
 }
 
@@ -344,9 +297,9 @@ const MenuFile = ({
   onOpenChange,
   onMouseEnter,
   onNewConnection,
-  onNewWindow,
   onOpenNotebook,
   onOpenSettings,
+  onLock,
   onQuit,
 }: MenuFileProps) => (
   <DropdownMenu open={isOpen} onOpenChange={onOpenChange} modal={false}>
@@ -369,10 +322,6 @@ const MenuFile = ({
         <span>{t('titlebar.menu.file.newConnection')}</span>
         <DropdownMenuShortcut>{getShortcut('N')}</DropdownMenuShortcut>
       </DropdownMenuItem>
-      <DropdownMenuItem onClick={onNewWindow} disabled={!onNewWindow}>
-        <span>{t('titlebar.menu.file.newWindow')}</span>
-        <DropdownMenuShortcut>{getShortcut('N', { shift: true })}</DropdownMenuShortcut>
-      </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem onClick={onOpenNotebook} disabled={!onOpenNotebook}>
         <span>{t('titlebar.menu.file.openNotebook')}</span>
@@ -382,6 +331,11 @@ const MenuFile = ({
         <span>{t('titlebar.menu.file.settings')}</span>
         <DropdownMenuShortcut>{getShortcut(',')}</DropdownMenuShortcut>
       </DropdownMenuItem>
+      {onLock && (
+        <DropdownMenuItem onClick={onLock}>
+          <span>{t('appLock.lockNow')}</span>
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem
         onClick={onQuit}
         disabled={!onQuit}
@@ -433,12 +387,10 @@ const MenuView = ({
       </DropdownMenuItem>
       <DropdownMenuItem onClick={onOpenLogs} disabled={!onOpenLogs}>
         <span>{t('titlebar.menu.view.logs')}</span>
-        <DropdownMenuShortcut>{getShortcut('J')}</DropdownMenuShortcut>
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem onClick={onToggleZenMode} disabled={!onToggleZenMode}>
         <span>{t('titlebar.menu.view.zenMode')}</span>
-        <DropdownMenuShortcut>{getShortcut('K')} Z</DropdownMenuShortcut>
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem onClick={onShowKeyboardShortcuts}>
@@ -451,7 +403,6 @@ const MenuView = ({
 
 interface MenuDataProps extends TitlebarMenuProps {
   onRefreshData?: () => void;
-  onImportData?: () => void;
   onExportData?: () => void;
 }
 
@@ -461,7 +412,6 @@ const MenuData = ({
   onOpenChange,
   onMouseEnter,
   onRefreshData,
-  onImportData,
   onExportData,
 }: MenuDataProps) => (
   <DropdownMenu open={isOpen} onOpenChange={onOpenChange} modal={false}>
@@ -484,15 +434,8 @@ const MenuData = ({
         <span>{t('titlebar.menu.data.refresh')}</span>
         <DropdownMenuShortcut>{getShortcut('R')}</DropdownMenuShortcut>
       </DropdownMenuItem>
-      <DropdownMenuItem onClick={onImportData} disabled={!onImportData}>
-        <span>{t('titlebar.menu.data.import')}</span>
-      </DropdownMenuItem>
       <DropdownMenuItem onClick={onExportData} disabled={!onExportData}>
         <span>{t('titlebar.menu.data.export')}</span>
-      </DropdownMenuItem>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem disabled>
-        <span>{t('titlebar.menu.data.commit')}</span>
       </DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
@@ -644,27 +587,6 @@ const MenuHelp = ({
       </DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
-);
-
-const WindowButton = ({
-  onClick,
-  children,
-  isClose,
-}: {
-  onClick: () => void;
-  children: React.ReactNode;
-  isClose?: boolean;
-}) => (
-  <button
-    type="button"
-    onClick={onClick}
-    className={cn(
-      'w-12 h-10 flex items-center justify-center transition-colors hover:bg-muted/80',
-      isClose && 'hover:bg-red-600 hover:text-white'
-    )}
-  >
-    {children}
-  </button>
 );
 
 const UpdateButton = () => {

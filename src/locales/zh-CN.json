@@ -649,10 +649,6 @@
       "name": "笔记本",
       "description": "在单个文档中组合 SQL 查询和 Markdown 文档"
     },
-    "virtualRelations": {
-      "name": "虚拟关系",
-      "description": "为没有约束的表定义自定义外键关系"
-    },
     "sandbox": {
       "name": "沙盒模式",
       "description": "在应用到数据库之前安全预览数据更改"
@@ -961,7 +957,6 @@
       "featureNames": {
         "sandbox": "SQL 沙盒",
         "visual_diff": "可视化数据对比",
-        "er_diagram": "ER 图",
         "profiling": "查询性能分析",
         "custom_safety_rules": "自定义安全规则",
         "audit_advanced": "高级审计日志",
@@ -969,7 +964,6 @@
         "export_xlsx": "XLSX 导出",
         "export_parquet": "Parquet 导出",
         "query_library_advanced": "高级查询库",
-        "virtual_relations_auto_suggest": "自动建议虚拟关系",
         "data_time_travel": "数据时间旅行",
         "bulk_edit_unlimited": "无限批量编辑",
         "data_contracts": "数据合约",
@@ -979,7 +973,8 @@
         "schema_diff": "架构差异",
         "query_replay": "查询重放",
         "column_masking": "列脱敏",
-        "branches": "无限本地分支"
+        "branches": "无限本地分支",
+        "federation": "跨数据库联合查询"
       },
       "devOverrideTitle": "开发许可证覆盖",
       "devOverrideDescription": "覆盖许可证等级以进行开发测试。应用重启后重置。",
@@ -1870,7 +1865,8 @@
     "toggleSandbox": "切换沙盒模式",
     "pressToClose": "按 ? 或 Esc 关闭",
     "exitZenMode": "退出专注模式",
-    "aiInlineEdit": "行内 AI 编辑"
+    "aiInlineEdit": "行内 AI 编辑",
+    "toggleSidebar": "显示或隐藏侧边栏"
   },
   "toolbar": {
     "moreActions": "更多操作",
@@ -2142,13 +2138,13 @@
     "welcome": {
       "title": "欢迎使用 QoreDB",
       "subtitle": "面向现代开发者的通用数据库客户端。",
-      "tagline": "16 种驱动 · SQL + NoSQL · Rust 驱动 · 本地优先",
+      "tagline": "34 种驱动 · SQL + NoSQL · Rust 驱动 · 本地优先",
       "next": "开始导览"
     },
     "capabilities": {
       "title": "QoreDB 能做什么",
       "subtitle": "一款应用覆盖完整的数据库工作流 — 无需在多个工具间切换。",
-      "driversTitle": "16 种原生驱动",
+      "driversTitle": "34 种原生驱动",
       "driversDesc": "PostgreSQL、MySQL、SQL Server、SQLite、DuckDB、CockroachDB、ClickHouse、MongoDB、Redis 等。",
       "aiTitle": "AI 助手",
       "aiDesc": "结合完整的 Schema 上下文生成、修复和解释 SQL/MQL。支持自带 OpenAI、Anthropic 或本地 Ollama 密钥。",
@@ -2174,14 +2170,14 @@
       "subtitle": "QoreDB 是开源软件。Pro 专为能带来实际价值的工作负载而设计。",
       "freeLabel": "免费版",
       "freeFor": "个人项目与探索",
-      "freeBullet1": "全部 16 种数据库驱动",
+      "freeBullet1": "全部 34 种数据库驱动",
       "freeBullet2": "查询编辑器、笔记本、ER 图",
-      "freeBullet3": "自带 AI 密钥",
+      "freeBullet3": "迁移、查询库和全局搜索",
       "proLabel": "Pro",
       "proFor": "专业工作使用",
       "proBullet1": "沙盒模式、数据时间旅行、可视化差异对比",
       "proBullet2": "高级审计日志、性能分析、自定义安全规则",
-      "proBullet3": "数据合约、即时数据 API、高级导出",
+      "proBullet3": "使用自带密钥的 AI、跨数据库查询、即时数据 API",
       "footnote": "Pro 为一次性付款，永久授权。Team 为按席位订阅。"
     },
     "workspace": {
@@ -2596,7 +2592,6 @@
       "file": {
         "label": "文件",
         "newConnection": "新建连接",
-        "newWindow": "新建窗口",
         "openNotebook": "打开笔记本…",
         "settings": "设置",
         "quit": "退出"
@@ -2611,9 +2606,7 @@
       "data": {
         "label": "数据",
         "refresh": "刷新表",
-        "import": "导入…",
-        "export": "导出…",
-        "commit": "提交事务"
+        "export": "导出…"
       },
       "tools": {
         "label": "工具",
@@ -2834,26 +2827,19 @@
           "bullet2": "检测新增、删除和修改的单元格",
           "bullet3": "将差异导出为 CSV、JSON 或 SQL 补丁"
         },
-        "er_diagram": {
-          "title": "ER 图",
-          "description": "以交互式图表可视化表、外键和关系。",
-          "bullet1": "任意 Schema 大小的自动布局",
-          "bullet2": "点击跳转到指定表",
-          "bullet3": "导出为 PNG 或 SVG"
-        },
         "audit_advanced": {
           "title": "高级审计日志",
-          "description": "跟踪工作区中的每条查询、数据变更和连接操作。",
+          "description": "保存从 QoreDB 执行的所有查询和更改，并可搜索。",
           "bullet1": "无限历史记录（免费版上限 50 条）",
-          "bullet2": "按用户、驱动、严重级别筛选",
+          "bullet2": "按环境、状态和文本筛选",
           "bullet3": "导出为 CSV 或 JSON"
         },
         "profiling": {
           "title": "查询性能分析",
-          "description": "每条查询的耗时、执行计划和资源建议。",
-          "bullet1": "EXPLAIN ANALYZE 并排显示",
+          "description": "您所运行查询的响应时间、慢查询和趋势。",
+          "bullet1": "延迟百分位数与慢查询",
           "bullet2": "检测缺失索引",
-          "bullet3": "跨时间对比运行结果"
+          "bullet3": "标记变慢的查询"
         },
         "ai": {
           "title": "AI 助手",
@@ -2865,14 +2851,14 @@
         "export_xlsx": {
           "title": "Excel 导出",
           "description": "将结果直接导出为带格式的原生 .xlsx 文件。",
-          "bullet1": "多工作表导出",
+          "bullet1": "可直接在 Excel 和 LibreOffice 中打开",
           "bullet2": "类型感知列",
           "bullet3": "流式处理大型结果集"
         },
         "export_parquet": {
           "title": "Parquet 导出",
           "description": "导出为列式 Parquet 格式，适用于分析流水线。",
-          "bullet1": "支持 Snappy、gzip、zstd 压缩",
+          "bullet1": "Snappy 压缩",
           "bullet2": "保留带类型的 Schema",
           "bullet3": "分块流式传输"
         },
@@ -2885,43 +2871,36 @@
         },
         "query_library_advanced": {
           "title": "高级查询库",
-          "description": "整理、搜索并参数化已保存的查询。",
-          "bullet1": "文件夹、标签、代码片段",
-          "bullet2": "变量与提示词",
-          "bullet3": "可在团队内共享"
-        },
-        "virtual_relations_auto_suggest": {
-          "title": "自动建议关系",
-          "description": "在 Schema 未声明外键时自动检测可能的外键关系。",
-          "bullet1": "跨表启发式匹配",
-          "bullet2": "确认后持久化为虚拟关系",
-          "bullet3": "增强 ER 图和 JOIN 工作流"
+          "description": "整理并参数化已保存的查询。",
+          "bullet1": "文件夹与标签",
+          "bullet2": "带类型和默认值的变量",
+          "bullet3": "导入和导出以便共享"
         },
         "data_time_travel": {
           "title": "数据时间旅行",
-          "description": "检查、对比并还原表的历史状态。",
-          "bullet1": "按需快照",
-          "bullet2": "按时间点浏览",
-          "bullet3": "还原行或整张表"
+          "description": "您在 QoreDB 中更改的行的历史，包含更改前后的值。",
+          "bullet1": "按表和按行的时间线",
+          "bullet2": "执行前可审阅的回滚 SQL",
+          "bullet3": "适用于 PostgreSQL、兼容数据库和 SQLite"
         },
         "bulk_edit_unlimited": {
           "title": "无限批量编辑",
           "description": "一次批量编辑数百行 — 免费版上限为 5 行。",
           "bullet1": "安全批量更新",
           "bullet2": "提交前预览",
-          "bullet3": "一键回滚"
+          "bullet3": "为整个选区设置同一个值"
         },
         "data_contracts": {
           "title": "数据合约",
-          "description": "在数据库间定义并强制执行 Schema 不变量。",
-          "bullet1": "尽早发现破坏性变更",
-          "bullet2": "每次连接时运行检查",
-          "bullet3": "跨版本进行版本管理"
+          "description": "定义数据必须遵守的规则并进行检查。",
+          "bullet1": "唯一性、范围、外键、自定义 SQL",
+          "bullet2": "在表格中编辑后重新检查",
+          "bullet3": "通过 Git 共享的 YAML 文件"
         },
         "instant_api": {
           "title": "即时数据 API",
-          "description": "在本地将任意表暴露为 REST 或 GraphQL 端点。",
-          "bullet1": "零配置",
+          "description": "在本地将查询暴露为 REST 端点。",
+          "bullet1": "每个端点独立令牌，并提供 OpenAPI 文档",
           "bullet2": "默认只读",
           "bullet3": "非常适合原型和演示"
         },
@@ -2945,13 +2924,19 @@
           "bullet1": "SQLite 和 DuckDB 数据库的无限分支",
           "bullet2": "逐列屏蔽规则",
           "bullet3": "不含冲突或屏蔽值的迁移和数据脚本"
+        },
+        "federation": {
+          "title": "跨数据库查询",
+          "description": "用一条 SQL 查询关联多个连接中的表。",
+          "bullet1": "PostgreSQL、MySQL、SQL Server、SQLite、MongoDB 等",
+          "bullet2": "只读取查询用到的列",
+          "bullet3": "已遮蔽的列保持遮蔽"
         }
       }
     },
     "features": {
       "sandbox": "沙盒模式需要 Pro 许可证。",
       "visual_diff": "可视化数据对比需要 Pro 许可证。",
-      "er_diagram": "ER 图需要 Pro 许可证。",
       "audit_advanced": "高级审计日志需要 Pro 许可证。",
       "profiling": "查询性能分析需要 Pro 许可证。",
       "ai": "AI 助手需要 Pro 许可证。",
@@ -2959,7 +2944,6 @@
       "export_parquet": "Parquet 导出需要 Pro 许可证。",
       "custom_safety_rules": "自定义安全规则需要 Pro 许可证。",
       "query_library_advanced": "高级查询库需要 Pro 许可证。",
-      "virtual_relations_auto_suggest": "自动建议虚拟关系需要 Pro 许可证。",
       "federation": "跨数据库联合查询需要 Pro 许可证。",
       "query_replay": "查询重放需要 Pro 许可证。",
       "column_masking": "列脱敏需要 Pro 许可证。",
@@ -4220,7 +4204,8 @@
     "confirm": {
       "deleteTitle": "删除契约 \"{{name}}\"？",
       "deleteBody": "契约文件及其历史将被永久删除。"
-    }
+    },
+    "alert": "此更改违反了合约“{{name}}”"
   },
   "instantApi": {
     "title": "Instant Data API",
@@ -4396,5 +4381,39 @@
       "installed": "已安装插件“{{name}}”"
     },
     "unsigned": "未签名"
+  },
+  "appLock": {
+    "title": "应用锁",
+    "description": "在启动时以及闲置一段时间后要求输入密码。",
+    "scope": "密码用于保护 QoreDB 窗口；凭据仍保存在系统钥匙串中。锁定会停止 Instant Data API。忘记的密码无法找回。",
+    "delay": "闲置后锁定",
+    "never": "从不",
+    "lockNow": "立即锁定",
+    "set": "设置密码",
+    "change": "更改密码",
+    "remove": "移除密码",
+    "removeDescription": "QoreDB 将重新无需密码即可打开。",
+    "rules": "至少 12 个字符，并包含数字和符号。请妥善保管：密码无法找回。",
+    "current": "当前密码",
+    "new": "新密码",
+    "confirm": "确认新密码",
+    "password": "密码",
+    "tooShort": "密码至少需要 12 个字符。",
+    "tooSimple": "密码至少需要包含一个数字和一个符号。",
+    "mismatch": "两次输入的密码不一致。",
+    "wrongPassword": "密码错误。",
+    "checking": "正在验证…",
+    "lockedTitle": "QoreDB 已锁定",
+    "unlock": "解锁",
+    "confirmTitle": "确认密码",
+    "confirmDescription": "编辑此连接会读取其已保存的密码。",
+    "done": {
+      "set": "应用锁已启用",
+      "change": "密码已更改",
+      "remove": "应用锁已停用"
+    },
+    "minutes_other": "{{count}} 分钟",
+    "keychainUnavailable": "保存密码的系统钥匙串没有响应。请解锁钥匙串或允许 QoreDB 使用它，然后重试。",
+    "retry": "重试"
   }
 }

@@ -115,7 +115,9 @@ pub async fn insert_row(
     } = preflight;
 
     let namespace = Namespace { database, schema };
-    let mut prepared = if changelog_store.should_capture(&table, &environment) {
+    let mut prepared = if driver.supports_safe_row_capture()
+        && changelog_store.should_capture(&table, &environment)
+    {
         Some(
             prepare_capture(
                 driver.as_ref(),
@@ -332,7 +334,9 @@ pub async fn update_row(
 
     let namespace = Namespace { database, schema };
 
-    let prepared = if changelog_store.should_capture(&table, &environment) {
+    let prepared = if driver.supports_safe_row_capture()
+        && changelog_store.should_capture(&table, &environment)
+    {
         Some(
             prepare_capture(
                 driver.as_ref(),
@@ -523,7 +527,9 @@ pub async fn delete_row(
 
     let namespace = Namespace { database, schema };
 
-    let prepared = if changelog_store.should_capture(&table, &environment) {
+    let prepared = if driver.supports_safe_row_capture()
+        && changelog_store.should_capture(&table, &environment)
+    {
         Some(
             prepare_capture(
                 driver.as_ref(),

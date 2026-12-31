@@ -18,7 +18,6 @@ const DEFAULT_SITE_LOCALE = 'en';
 const FEATURE_ANCHORS: Record<ProFeature, string> = {
   sandbox: 'sandbox',
   visual_diff: 'diff',
-  er_diagram: 'er-diagram',
   audit_advanced: 'audit',
   profiling: 'profiling',
   ai: 'ai',
@@ -26,8 +25,8 @@ const FEATURE_ANCHORS: Record<ProFeature, string> = {
   export_parquet: 'export',
   custom_safety_rules: 'safety',
   query_library_advanced: 'library',
-  virtual_relations_auto_suggest: 'virtual-relations',
   data_time_travel: 'time-travel',
+  federation: 'federation',
   bulk_edit_unlimited: 'bulk-edit',
   data_contracts: 'contracts',
   instant_api: 'instant-api',

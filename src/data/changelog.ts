@@ -49,6 +49,24 @@ export const CHANGELOG: ChangelogEntry[] = [
         proOnly: true,
       },
       {
+        title: 'App lock',
+        description:
+          'Set a password in Settings > Security: QoreDB asks for it at startup, after a period of inactivity, or when you choose Lock now. Your tabs, drafts and running queries stay as they are; the Instant Data API stops.',
+        type: 'feature',
+      },
+      {
+        title: 'The query library is free',
+        description:
+          'Save, search, open and run your queries without a licence, favorites included. Folders, tags, variables, import and export stay in Pro.',
+        type: 'improvement',
+      },
+      {
+        title: 'Cross-database federation is now part of Pro',
+        description:
+          'A query over several connections needs a Pro licence from this version on. The queries you saved are kept.',
+        type: 'improvement',
+      },
+      {
         title: 'Complete results in the editor',
         description:
           'A query result could show rows twice, and its list stopped at 50 rows with no way to reach the rest. Every row is now shown once and can be scrolled to.',
@@ -332,6 +350,66 @@ export const CHANGELOG: ChangelogEntry[] = [
         title: 'Your text stays in the editor',
         description:
           'Running a MongoDB, Elasticsearch or Lua query no longer puts the first text of the editor back in place of what you typed.',
+        type: 'fix',
+      },
+      {
+        title: 'Crash report under the new version window',
+        description:
+          'After an update, the notice about a crash report could be neither opened nor closed while the window presenting the new version was shown. It now waits for that window to close.',
+        type: 'fix',
+      },
+      {
+        title: 'History on Neon, Supabase and TimescaleDB',
+        description:
+          'The history of a table stayed empty on these databases. It now records your changes with their values before and after. The button is hidden where history is not available, such as MySQL.',
+        type: 'fix',
+      },
+      {
+        title: 'Exports on macOS',
+        description:
+          'The export of a comparison, a migration script, the history of a table, the audit log or the profiling data saved nothing on macOS. QoreDB now asks where to save the file.',
+        type: 'fix',
+      },
+      {
+        title: 'Sandbox on MongoDB',
+        description:
+          'The sandbox button was shown on MongoDB and DocumentDB collections, but edits went straight to the database. It is no longer offered there.',
+        type: 'fix',
+      },
+      {
+        title: 'SQLite triggers',
+        description:
+          'The source of a trigger opens, its event is no longer read from the statements inside it, and actions that SQLite does not have are hidden.',
+        type: 'fix',
+      },
+      {
+        title: 'Menus and command palette',
+        description:
+          'Entries that did nothing are gone or now work: the ER diagram opens from the palette, and the sidebar has a shortcut (Ctrl+B or Cmd+B).',
+        type: 'fix',
+      },
+      {
+        title: 'Contract alerts',
+        description:
+          'When a change made in the grid breaks a data contract, a message now says which one.',
+        type: 'fix',
+      },
+      {
+        title: 'Licence key',
+        description:
+          'A key that the installed version cannot read is kept instead of being erased, and an expired licence ends without a restart.',
+        type: 'fix',
+      },
+      {
+        title: 'Logs attached to a bug report',
+        description:
+          'The log file was nearly empty: errors of the interface, the drivers and the plugins are now written to it. An error message of a database can quote a value: read the file before you share it.',
+        type: 'fix',
+      },
+      {
+        title: 'Descriptions of Pro features',
+        description:
+          'The upgrade screens announced options that do not exist, such as a GraphQL endpoint or the restoration of whole tables. They now describe what the application does.',
         type: 'fix',
       },
       {

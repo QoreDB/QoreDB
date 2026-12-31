@@ -28,7 +28,10 @@ use crate::api::auth::issue_token;
 use crate::api::endpoints::{EndpointStore, StoreError};
 use crate::api::server::{ApiServer, ServerError};
 use crate::api::types::{Endpoint, EndpointMeta, EndpointParam, InstantApiStatus, QueryShape};
+use crate::commands::license::require_pro;
 use crate::commands::workspace::SharedWorkspaceManager;
+
+const PRO_REQUIRED: &str = "The Instant Data API requires a Pro license.";
 
 /// Pro-only shared state: the API server is created lazily on first
 /// `start_instant_api` and dropped on explicit stop, vault lock, or workspace
@@ -70,6 +73,7 @@ pub async fn start_instant_api(
     port: Option<u16>,
     tls: Option<bool>,
 ) -> Result<InstantApiStatus, String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     let (project_id, workspace_connections_dir) = {
         let mgr = ws_manager.lock().await;
         let ws = mgr.active();
@@ -81,15 +85,19 @@ pub async fn start_instant_api(
         (mgr.project_id(), dir)
     };
     let storage_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let session_manager = {
-        let st = state.lock().await;
-        Arc::clone(&st.session_manager)
-    };
-
     let mut guard = api_state.lock().await;
     if guard.server.is_some() {
         return build_status(&guard).await;
     }
+    // Read under the API's own lock: locking the application stops the server
+    // behind the same one, so it cannot be started in between.
+    let session_manager = {
+        let st = state.lock().await;
+        if st.vault_lock.is_locked() {
+            return Err("Vault is locked".to_string());
+        }
+        Arc::clone(&st.session_manager)
+    };
 
     let server = Arc::new(ApiServer::new(
         Arc::clone(&guard.store),
@@ -178,6 +186,7 @@ pub async fn create_endpoint(
     shape: Option<QueryShape>,
     page_size: Option<u32>,
 ) -> Result<CreateEndpointResponse, String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     {
         let app_state = state.lock().await;
         if app_state.vault_lock.is_locked() {
@@ -239,6 +248,7 @@ pub async fn update_endpoint(
     shape: Option<QueryShape>,
     page_size: Option<u32>,
 ) -> Result<EndpointMeta, String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     {
         let app_state = state.lock().await;
         if app_state.vault_lock.is_locked() {

@@ -15,6 +15,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use qore_core::types::SessionId;
 use qore_drivers::session_manager::SessionManager;
 
+use crate::commands::license::require_pro;
+
 use super::events::NoopSink;
 use super::runner::{RunOptions, run_contract};
 use super::storage;
@@ -52,6 +54,10 @@ async fn run_check(
     schema: Option<String>,
     table: String,
 ) -> Result<(), String> {
+    let state = app.state::<crate::SharedState>();
+    if require_pro(&state, "").await.is_err() {
+        return Ok(());
+    }
     let (session_manager, connection_id, connection_name) =
         resolve_session(&app, session_id).await?;
     let Some(workspace_root) = resolve_workspace_root(&app).await else {

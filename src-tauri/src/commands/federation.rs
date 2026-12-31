@@ -10,7 +10,6 @@ use tauri::State;
 
 use crate::SharedState;
 
-#[cfg(not(feature = "pro"))]
 const PRO_REQUIRED: &str = "Cross-database federation requires a Pro license.";
 
 #[cfg(not(feature = "pro"))]
@@ -118,6 +117,7 @@ pub async fn execute_federation_query(
     options: Option<FederationQueryOptions>,
     on_stream: Channel<InvokeResponseBody>,
 ) -> Result<FederationQueryResponse, String> {
+    super::license::require_pro(&state, PRO_REQUIRED).await?;
     let mut options = options.unwrap_or_default();
 
     let query_id = options

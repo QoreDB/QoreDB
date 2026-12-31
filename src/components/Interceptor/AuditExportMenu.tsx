@@ -3,6 +3,8 @@
 import { Check, ChevronDown, Download } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { notify } from '@/lib/notify';
+import { saveTextFile } from '@/lib/saveTextFile';
 import { type AuditExportFormat, exportAuditLog } from '../../lib/tauri/interceptor';
 import { Button } from '../ui/button';
 import {
@@ -40,20 +42,15 @@ export function AuditExportMenu({ disabled }: AuditExportMenuProps) {
       try {
         setBusy(true);
         const content = await exportAuditLog(format, fromDisk);
-        const blob = new Blob([content], { type: FORMAT_MIME[format] });
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.download = `qoredb-audit-log-${new Date().toISOString().split('T')[0]}.${format}`;
-        anchor.click();
-        URL.revokeObjectURL(url);
+        const day = new Date().toISOString().split('T')[0];
+        await saveTextFile(content, `qoredb-audit-log-${day}.${format}`, FORMAT_MIME[format]);
       } catch (err) {
-        console.error('Failed to export audit log:', err);
+        notify.error(t('grid.exportError'), err);
       } finally {
         setBusy(false);
       }
     },
-    [fromDisk]
+    [fromDisk, t]
   );
 
   return (

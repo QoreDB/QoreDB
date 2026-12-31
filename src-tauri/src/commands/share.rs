@@ -127,6 +127,7 @@ pub async fn share_snapshot(
     // upload pipeline. The store re-validates via canonicalization (cf.
     // B6-H8) — single-user desktop, so ownership is implicit.
     uuid::Uuid::parse_str(&request.snapshot_id).map_err(|_| "Invalid snapshot ID".to_string())?;
+    super::export::require_license_for(&state, &request.format).await?;
 
     let share_manager = {
         let state = state.lock().await;

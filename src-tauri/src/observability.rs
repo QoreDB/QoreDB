@@ -28,6 +28,12 @@ const MAX_PENDING_CRASH_REPORTS: usize = 10;
 /// Backtraces can be enormous; cap what we hand to the renderer.
 const MAX_CRASH_REPORT_BYTES: usize = 64 * 1024;
 
+/// The workspace crates and the named targets log under names of their own.
+/// The drivers are kept to problems: their other messages name the databases
+/// and hosts of the user, and this file is attached to bug reports.
+const DEFAULT_LOG_FILTER: &str = "qoredb=info,qore_service=info,qore_drivers=warn,qore_core=warn,\
+     qore_query=warn,qore_sql=warn,frontend=info,panic=warn,plugins=warn,tauri=warn";
+
 fn is_managed_log_name(name: &str) -> bool {
     name.starts_with(LOG_FILE_PREFIX) || name.starts_with(CRASH_FILE_PREFIX)
 }
@@ -42,8 +48,8 @@ pub fn init_tracing() {
 
     let file_appender: RollingFileAppender =
         tracing_appender::rolling::daily(&log_dir, LOG_FILE_PREFIX);
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("qoredb=info,tauri=warn"));
+    let env_filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER));
 
     let _ = tracing_subscriber::fmt()
         .with_env_filter(env_filter)
@@ -413,7 +419,8 @@ fn cleanup_old_logs(log_dir: &Path, retention_days: u64) -> std::io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::{
-        header_value, is_managed_log_name, is_pending_crash_name, scrub_secrets, truncate_chars,
+        DEFAULT_LOG_FILTER, EnvFilter, header_value, is_managed_log_name, is_pending_crash_name,
+        scrub_secrets, truncate_chars,
     };
 
     #[test]
@@ -422,6 +429,51 @@ mod tests {
         assert!(is_managed_log_name("qoredb-crash-20260714-172500.log"));
         assert!(!is_managed_log_name("qoredb.running"));
         assert!(!is_managed_log_name("unrelated.log"));
+    }
+
+    #[test]
+    fn the_log_file_takes_what_every_part_of_the_application_reports() {
+        #[derive(Clone, Default)]
+        struct Output(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Output {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let output = Output::default();
+        let writer = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(EnvFilter::new(DEFAULT_LOG_FILTER))
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: "frontend", "from the interface");
+            tracing::error!(target: "panic", "from a panic");
+            tracing::warn!(target: "plugins", "from a plugin");
+            tracing::info!(target: "qore_service::vault", "from a service");
+            tracing::warn!(target: "qore_drivers::proxy", "from a driver");
+            tracing::info!(target: "qore_drivers::drivers::mysql", "names of databases");
+            tracing::info!(target: "sqlx::query", "text of a query");
+        });
+        let written = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        for part in [
+            "the interface",
+            "a panic",
+            "a plugin",
+            "a service",
+            "a driver",
+        ] {
+            assert!(
+                written.contains(&format!("from {part}")),
+                "{part}: {written}"
+            );
+        }
+        assert!(!written.contains("names of databases"));
+        assert!(!written.contains("text of a query"));
     }
 
     #[test]

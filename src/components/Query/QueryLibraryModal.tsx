@@ -108,6 +108,8 @@ function WorkspaceQueryLibraryModal({
 
   const { t } = useTranslation();
   const { isFeatureEnabled } = useLicense();
+  // Opening, searching and reusing saved queries is free; organising them is not.
+  const isAdvanced = isFeatureEnabled('query_library_advanced');
   const [readError, setReadError] = useState(false);
   const [folders, setFolders] = useState<QueryFolder[]>([]);
   const [items, setItems] = useState<QueryLibraryItem[]>([]);
@@ -127,6 +129,7 @@ function WorkspaceQueryLibraryModal({
   }, [folders]);
 
   const listOptions = useMemo(() => {
+    if (!isAdvanced) return { search, favoritesOnly };
     const folderIdOption =
       folderFilter === '__all__' ? undefined : folderFilter === '__none__' ? null : folderFilter;
 
@@ -136,7 +139,7 @@ function WorkspaceQueryLibraryModal({
       tag: tag.trim() || undefined,
       favoritesOnly,
     };
-  }, [favoritesOnly, folderFilter, search, tag]);
+  }, [favoritesOnly, folderFilter, search, tag, isAdvanced]);
 
   const reload = useCallback(() => {
     try {
@@ -278,7 +281,7 @@ function WorkspaceQueryLibraryModal({
 
   function handleUseItem(item: QueryLibraryItem) {
     if (!isCurrent()) return;
-    if (extractVariableReferences(item.query).length > 0) {
+    if (isAdvanced && extractVariableReferences(item.query).length > 0) {
       setVarPromptItem(item);
       return;
     }
@@ -287,21 +290,6 @@ function WorkspaceQueryLibraryModal({
   }
 
   if (!isOpen) return null;
-
-  if (!isFeatureEnabled('query_library_advanced')) {
-    return (
-      <ModalShell
-        open={isOpen}
-        onClose={onClose}
-        label={t('library.title')}
-        overlayClassName="bg-black/50 backdrop-blur-sm"
-        containerClassName="items-center"
-        contentClassName="w-full max-w-md bg-background border border-border rounded-lg shadow-xl p-6"
-      >
-        <UpgradePrompt feature="query_library_advanced" />
-      </ModalShell>
-    );
-  }
 
   return (
     <>
@@ -335,21 +323,24 @@ function WorkspaceQueryLibraryModal({
         </div>
 
         <div className="flex items-center gap-2 px-4 py-2 border-b border-border bg-muted/20">
-          <Select value={folderFilter} onValueChange={value => setFolderFilter(value)}>
-            <SelectTrigger className="w-48 h-8">
-              <SelectValue placeholder={t('library.folder.all')} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all__">{t('library.folder.all')}</SelectItem>
-              <SelectItem value="__none__">{t('library.folder.none')}</SelectItem>
-              {folders.map(folder => (
-                <SelectItem key={folder.id} value={folder.id}>
-                  {folder.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
+          {isAdvanced && (
+            <>
+              <Select value={folderFilter} onValueChange={value => setFolderFilter(value)}>
+                <SelectTrigger className="w-48 h-8">
+                  <SelectValue placeholder={t('library.folder.all')} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__">{t('library.folder.all')}</SelectItem>
+                  <SelectItem value="__none__">{t('library.folder.none')}</SelectItem>
+                  {folders.map(folder => (
+                    <SelectItem key={folder.id} value={folder.id}>
+                      {folder.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </>
+          )}
           <Input
             value={search}
             onChange={e => setSearch(e.target.value)}
@@ -357,12 +348,14 @@ function WorkspaceQueryLibraryModal({
             className="h-8"
           />
 
-          <Input
-            value={tag}
-            onChange={e => setTag(e.target.value)}
-            placeholder={t('library.tagPlaceholder')}
-            className="h-8 w-40"
-          />
+          {isAdvanced && (
+            <Input
+              value={tag}
+              onChange={e => setTag(e.target.value)}
+              placeholder={t('library.tagPlaceholder')}
+              className="h-8 w-40"
+            />
+          )}
 
           <div className="flex items-center gap-2">
             <Checkbox
@@ -377,16 +370,21 @@ function WorkspaceQueryLibraryModal({
 
           <div className="flex-1" />
 
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="ql-redact-export"
-              checked={redactOnExport}
-              onCheckedChange={checked => setRedactOnExport(Boolean(checked))}
-            />
-            <Label htmlFor="ql-redact-export" className="text-xs text-muted-foreground select-none">
-              {t('library.redactExport')}
-            </Label>
-          </div>
+          {isAdvanced && (
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="ql-redact-export"
+                checked={redactOnExport}
+                onCheckedChange={checked => setRedactOnExport(Boolean(checked))}
+              />
+              <Label
+                htmlFor="ql-redact-export"
+                className="text-xs text-muted-foreground select-none"
+              >
+                {t('library.redactExport')}
+              </Label>
+            </div>
+          )}
 
           <Tooltip content={t('library.refresh')}>
             <Button
@@ -400,67 +398,80 @@ function WorkspaceQueryLibraryModal({
             </Button>
           </Tooltip>
 
-          <Tooltip content={t('library.import')}>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={handleImport}
-              disabled={readError}
-              className="h-8 w-8"
-              aria-label={t('library.import')}
-            >
-              <Upload size={14} />
-            </Button>
-          </Tooltip>
-          <Tooltip content={t('library.export')}>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={handleExport}
-              disabled={readError}
-              className="h-8 w-8"
-              aria-label={t('library.export')}
-            >
-              <Download size={14} />
-            </Button>
-          </Tooltip>
+          {isAdvanced && (
+            <>
+              <Tooltip content={t('library.import')}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={handleImport}
+                  disabled={readError}
+                  className="h-8 w-8"
+                  aria-label={t('library.import')}
+                >
+                  <Upload size={14} />
+                </Button>
+              </Tooltip>
+              <Tooltip content={t('library.export')}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={handleExport}
+                  disabled={readError}
+                  className="h-8 w-8"
+                  aria-label={t('library.export')}
+                >
+                  <Download size={14} />
+                </Button>
+              </Tooltip>
+            </>
+          )}
         </div>
 
-        <div className="flex items-center gap-2 px-4 py-2 border-b border-border">
-          <Input
-            value={newFolderName}
-            onChange={e => setNewFolderName(e.target.value)}
-            placeholder={t('library.newFolderPlaceholder')}
-            className="h-8 w-64"
+        {isAdvanced ? (
+          <div className="flex items-center gap-2 px-4 py-2 border-b border-border">
+            <Input
+              value={newFolderName}
+              onChange={e => setNewFolderName(e.target.value)}
+              placeholder={t('library.newFolderPlaceholder')}
+              className="h-8 w-64"
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleCreateFolder}
+              disabled={readError || !newFolderName.trim()}
+              className="h-8"
+            >
+              <FolderPlus size={14} className="mr-1" />
+              {t('library.createFolder')}
+            </Button>
+
+            <div className="flex-1" />
+
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleDeleteFolder}
+              disabled={folderFilter === '__all__' || folderFilter === '__none__'}
+              className={cn(
+                'h-8 text-xs text-muted-foreground hover:text-error',
+                (folderFilter === '__all__' || folderFilter === '__none__') && 'opacity-50'
+              )}
+              title={t('library.deleteFolder')}
+            >
+              <Trash2 size={14} className="mr-1" />
+              {t('library.deleteFolder')}
+            </Button>
+          </div>
+        ) : (
+          <UpgradePrompt
+            feature="query_library_advanced"
+            variant="compact"
+            hideIfDismissed
+            className="mx-4 mt-2"
           />
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleCreateFolder}
-            disabled={readError || !newFolderName.trim()}
-            className="h-8"
-          >
-            <FolderPlus size={14} className="mr-1" />
-            {t('library.createFolder')}
-          </Button>
-
-          <div className="flex-1" />
-
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleDeleteFolder}
-            disabled={folderFilter === '__all__' || folderFilter === '__none__'}
-            className={cn(
-              'h-8 text-xs text-muted-foreground hover:text-error',
-              (folderFilter === '__all__' || folderFilter === '__none__') && 'opacity-50'
-            )}
-            title={t('library.deleteFolder')}
-          >
-            <Trash2 size={14} className="mr-1" />
-            {t('library.deleteFolder')}
-          </Button>
-        </div>
+        )}
 
         <div className="flex-1 overflow-auto">
           {readError ? (
@@ -515,6 +526,7 @@ function WorkspaceQueryLibraryModal({
                             key={tagValue}
                             type="button"
                             className="text-[11px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground border border-border hover:text-foreground"
+                            disabled={!isAdvanced}
                             onClick={() => setTag(tagValue)}
                             title={t('library.filterByTag')}
                           >

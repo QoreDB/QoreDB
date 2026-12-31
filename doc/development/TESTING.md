@@ -118,6 +118,16 @@ statement order and irreversible rollbacks. The `schema_migrations` integration
 tests, built with the `pro` feature, apply a generated migration, roll it back
 and apply it again on each engine.
 
+The [app lock check](../../scripts/test-app-lock-ui.mjs), run with
+`node scripts/test-app-lock-ui.mjs`, mounts the real gate, lock screen and settings
+card with simulated IPC: first unlock, inactivity, a computer that wakes up, muted
+shortcuts and kept drafts. The password itself is covered by
+`cargo test --manifest-path src-tauri/Cargo.toml -p qore-service --lib vault::lock`.
+
+The [startup dialogs check](../../scripts/test-startup-dialogs-ui.mjs), run with
+`node scripts/test-startup-dialogs-ui.mjs`, shows that the crash-report notice waits
+for the dialog of a new version, and that it could not be closed underneath.
+
 The [table dialogs check](../../scripts/test-table-ddl-ui.mjs), run with
 `node scripts/test-table-ddl-ui.mjs`, uses the same setup for the forms that create
 and change a table.

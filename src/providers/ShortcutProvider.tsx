@@ -9,7 +9,7 @@ import {
   UI_EVENT_REFRESH_TABLE,
   UI_EVENT_TOGGLE_SANDBOX,
 } from '@/lib/events/uiEvents';
-import { chordMatches, SHORTCUT_DEFINITIONS, type ShortcutId } from '@/lib/shortcuts';
+import { findShortcut, SHORTCUT_DEFINITIONS, type ShortcutId } from '@/lib/shortcuts';
 import {
   getModalState,
   setCheatsheetOpen,
@@ -20,6 +20,7 @@ import {
   setSettingsOpen,
   setZenMode,
   toggleCheatsheet,
+  toggleSidebar,
   useModalStore,
 } from '@/lib/stores/modalStore';
 import { createNotebookTab, createQueryTab } from '@/lib/tabs';
@@ -55,8 +56,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
 
     const inTextInput = isTextInputTarget(e.target);
 
-    // Find the first definition whose chord matches the event.
-    const triggered = SHORTCUT_DEFINITIONS.find(def => chordMatches(e, bindings[def.id]));
+    const triggered = findShortcut(e, SHORTCUT_DEFINITIONS, bindings);
     if (!triggered) return;
 
     if (inTextInput && !triggered.worksInTextInput && triggered.id !== 'escape') {
@@ -113,6 +113,9 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
         break;
       case 'refreshData':
         if (activeTab?.type === 'table') emitUiEvent(UI_EVENT_REFRESH_TABLE);
+        break;
+      case 'toggleSidebar':
+        toggleSidebar();
         break;
       case 'toggleSandbox':
         if (sessionId) emitUiEvent(UI_EVENT_TOGGLE_SANDBOX);

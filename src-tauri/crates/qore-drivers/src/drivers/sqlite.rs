@@ -45,9 +45,9 @@ use qore_core::types::{
     MaintenanceOperationInfo, MaintenanceOperationType, MaintenanceRequest, MaintenanceResult,
     Namespace, PaginatedQueryResult, PaginationCapability, QueryId, QueryResult, Row as QRow,
     RowData, RowInsertResult, SchemaGap, SchemaGapKind, SearchMode, SessionId, SnapshotSupport,
-    SortDirection, TableColumn, TableIndex, TableQueryOptions, TableSchema, Trigger, TriggerEvent,
-    TriggerList, TriggerListOptions, TriggerOperationResult, TriggerTiming, TruncateAllResult,
-    Value,
+    SortDirection, TableColumn, TableIndex, TableQueryOptions, TableSchema, Trigger,
+    TriggerDefinition, TriggerEvent, TriggerList, TriggerListOptions, TriggerOperationResult,
+    TriggerTiming, TruncateAllResult, Value,
 };
 use qore_sql::safety;
 
@@ -655,6 +655,68 @@ impl SqliteDecoder {
     }
 }
 
+/// When a trigger fires, read from its header: its body names other events.
+fn trigger_moment(sql: &str) -> (TriggerTiming, TriggerEvent) {
+    let mut words = Vec::new();
+    let mut rest = sql.trim_start();
+    // Longest header: CREATE TEMP TRIGGER IF NOT EXISTS schema.name INSTEAD OF INSERT
+    while words.len() < 11 {
+        let Some(first) = rest.chars().next() else {
+            break;
+        };
+        let end = match first {
+            '-' if rest.starts_with("--") => rest.find('\n').map(|at| (at + 1, false)),
+            '/' if rest.starts_with("/*") => rest.find("*/").map(|at| (at + 2, false)),
+            '"' | '\'' | '`' | '[' => {
+                let close = if first == '[' { ']' } else { first };
+                let mut end = rest[1..].find(close).map(|at| at + 2);
+                // A doubled quote belongs to the name.
+                while let Some(at) = end.filter(|at| rest[*at..].starts_with(close)) {
+                    end = rest[at + 1..].find(close).map(|next| at + next + 2);
+                }
+                end.map(|at| (at, true))
+            }
+            c if c.is_alphanumeric() || c == '_' => Some((
+                rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                    .unwrap_or(rest.len()),
+                true,
+            )),
+            c => Some((c.len_utf8(), c == '.')),
+        };
+        let Some((end, kept)) = end else { break };
+        if kept {
+            words.push(rest[..end].to_uppercase());
+        }
+        rest = rest[end..].trim_start();
+    }
+
+    let mut words = words.iter().map(String::as_str).peekable();
+    words.by_ref().find(|word| *word == "TRIGGER");
+    if words.peek() == Some(&"IF") {
+        words.by_ref().take(3).for_each(drop);
+    }
+    words.next();
+    if words.peek() == Some(&".") {
+        words.by_ref().take(2).for_each(drop);
+    }
+    let timing = match words.peek() {
+        Some(&"BEFORE") => TriggerTiming::Before,
+        Some(&"INSTEAD") => TriggerTiming::InsteadOf,
+        // SQLite's own default is BEFORE when the header says nothing.
+        Some(&"INSERT" | &"UPDATE" | &"DELETE") => TriggerTiming::Before,
+        _ => TriggerTiming::After,
+    };
+    let event = words
+        .find_map(|word| match word {
+            "INSERT" => Some(TriggerEvent::Insert),
+            "UPDATE" => Some(TriggerEvent::Update),
+            "DELETE" => Some(TriggerEvent::Delete),
+            _ => None,
+        })
+        .unwrap_or(TriggerEvent::Insert);
+    (timing, event)
+}
+
 fn build_decoders(cols: &[SqliteColumn]) -> Vec<SqliteDecoder> {
     cols.iter()
         .map(|col| SqliteDecoder::for_type(col.type_info().name()))
@@ -905,29 +967,8 @@ impl DataEngine for SqliteDriver {
         let triggers = rows
             .into_iter()
             .map(|(name, table_name, sql)| {
-                let sql_upper = sql.as_deref().unwrap_or("").to_uppercase();
-
-                let timing = if sql_upper.contains("INSTEAD OF") {
-                    TriggerTiming::InsteadOf
-                } else if sql_upper.contains("BEFORE") {
-                    TriggerTiming::Before
-                } else {
-                    TriggerTiming::After
-                };
-
-                let mut events = Vec::new();
-                if sql_upper.contains("INSERT") {
-                    events.push(TriggerEvent::Insert);
-                }
-                if sql_upper.contains("UPDATE") {
-                    events.push(TriggerEvent::Update);
-                }
-                if sql_upper.contains("DELETE") {
-                    events.push(TriggerEvent::Delete);
-                }
-                if events.is_empty() {
-                    events.push(TriggerEvent::Insert);
-                }
+                let (timing, event) = trigger_moment(sql.as_deref().unwrap_or(""));
+                let events = vec![event];
 
                 Trigger {
                     namespace: namespace.clone(),
@@ -949,6 +990,36 @@ impl DataEngine for SqliteDriver {
 
     fn supports_triggers(&self) -> bool {
         true
+    }
+
+    async fn get_trigger_definition(
+        &self,
+        session: SessionId,
+        namespace: &Namespace,
+        trigger_name: &str,
+    ) -> EngineResult<TriggerDefinition> {
+        let sqlite_session = self.get_session(session).await?;
+        let (table_name, definition): (String, String) = sqlx::query_as(
+            "SELECT tbl_name, sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+        )
+        .bind(trigger_name)
+        .fetch_optional(&sqlite_session.pool)
+        .await
+        .map_err(|e| EngineError::execution_error(e.to_string()))?
+        .ok_or_else(|| {
+            EngineError::execution_error(format!("Trigger '{trigger_name}' not found"))
+        })?;
+        let (timing, event) = trigger_moment(&definition);
+        Ok(TriggerDefinition {
+            name: trigger_name.to_string(),
+            namespace: namespace.clone(),
+            table_name,
+            timing,
+            events: vec![event],
+            definition,
+            enabled: true,
+            function_name: None,
+        })
     }
 
     async fn drop_trigger(
@@ -2451,6 +2522,43 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(listed.collections[0].name, "sqlitedata");
+    }
+
+    #[tokio::test]
+    async fn a_trigger_is_described_by_its_header() {
+        let (driver, session, namespace) = memory().await;
+        for sql in [
+            "CREATE TABLE t (id INT)",
+            "CREATE TABLE log (what TEXT)",
+            "CREATE TRIGGER del /* INSERT */ AFTER DELETE ON t \
+             BEGIN INSERT INTO log VALUES ('gone'); UPDATE log SET what = 'x'; END",
+            "CREATE TRIGGER IF NOT EXISTS main.\"on \"\"after\"\" insert\" UPDATE OF id ON t \
+             BEGIN DELETE FROM log; END",
+        ] {
+            driver.execute(session, sql, QueryId::new()).await.unwrap();
+        }
+        let triggers = driver
+            .list_triggers(session, &namespace, TriggerListOptions::default())
+            .await
+            .unwrap()
+            .triggers;
+        assert_eq!(triggers[0].timing, TriggerTiming::Before);
+        assert_eq!(triggers[0].events, [TriggerEvent::Update]);
+        assert_eq!(triggers[1].timing, TriggerTiming::After);
+        assert_eq!(triggers[1].events, [TriggerEvent::Delete]);
+
+        let source = driver
+            .get_trigger_definition(session, &namespace, "del")
+            .await
+            .unwrap();
+        assert_eq!(source.table_name, "t");
+        assert!(source.definition.starts_with("CREATE TRIGGER del"));
+        assert!(
+            driver
+                .get_trigger_definition(session, &namespace, "absent")
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

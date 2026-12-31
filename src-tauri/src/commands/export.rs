@@ -6,10 +6,25 @@ use tauri::State;
 use uuid::Uuid;
 
 use super::parse_session_id;
-use crate::export::types::{ExportCancelResponse, ExportConfig, ExportStartResponse};
+use crate::export::types::{ExportCancelResponse, ExportConfig, ExportFormat, ExportStartResponse};
 
 /// An export runs its query again.
 const MUTATION_BLOCKED: &str = "Only a query that reads can be exported";
+
+pub(super) async fn require_license_for(
+    state: &crate::SharedState,
+    format: &ExportFormat,
+) -> Result<(), String> {
+    match format {
+        ExportFormat::Xlsx | ExportFormat::Parquet => {
+            super::license::require_pro(state, "XLSX and Parquet exports require a Pro license.")
+                .await
+        }
+        ExportFormat::Csv | ExportFormat::Json | ExportFormat::SqlInsert | ExportFormat::Html => {
+            Ok(())
+        }
+    }
+}
 
 fn parse_export_id(id: &str) -> Result<String, String> {
     Uuid::parse_str(id).map_err(|e| format!("Invalid export ID: {}", e))?;
@@ -24,6 +39,7 @@ pub async fn start_export(
     config: ExportConfig,
     export_id: Option<String>,
 ) -> Result<ExportStartResponse, String> {
+    require_license_for(&state, &config.format).await?;
     let (session_manager, export_pipeline, query_rate_limiter, interceptor, policy) = {
         let state = state.lock().await;
         (

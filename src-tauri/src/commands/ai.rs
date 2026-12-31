@@ -7,7 +7,6 @@ use tauri::State;
 
 use crate::SharedState;
 
-#[cfg(not(feature = "pro"))]
 const PRO_REQUIRED: &str = "AI Assistant requires a Pro license.";
 
 #[cfg(not(feature = "pro"))]
@@ -191,6 +190,8 @@ use tauri::{Emitter, Manager};
 use uuid::Uuid;
 
 #[cfg(feature = "pro")]
+use super::license::require_pro;
+#[cfg(feature = "pro")]
 use super::parse_session_id;
 #[cfg(feature = "pro")]
 use crate::ai::context;
@@ -275,6 +276,7 @@ pub async fn ai_generate_query(
     window: tauri::Window,
     request: AiRequest,
 ) -> Result<(), String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     stream_ai_request(state, window, request).await
 }
 
@@ -285,6 +287,7 @@ pub async fn ai_fix_error(
     window: tauri::Window,
     request: AiRequest,
 ) -> Result<(), String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     stream_ai_request(state, window, request).await
 }
 
@@ -299,6 +302,7 @@ pub async fn ai_explain_result(
     config: AiConfig,
     namespace: Option<Namespace>,
 ) -> Result<AiResponse, String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     let (session_manager, ai_manager, virtual_relations, interceptor) = {
         let s = state.lock().await;
         (
@@ -374,6 +378,7 @@ pub async fn ai_summarize_schema(
     // When set, the summary narrows to that table instead of the namespace.
     table: Option<String>,
 ) -> Result<AiResponse, String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     let (session_manager, ai_manager, virtual_relations, interceptor) = {
         let s = state.lock().await;
         (
@@ -465,6 +470,7 @@ pub async fn ai_generate_filters(
     config: AiConfig,
     namespace: Option<Namespace>,
 ) -> Result<Vec<ColumnFilter>, String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     let (session_manager, ai_manager, virtual_relations, interceptor) = {
         let s = state.lock().await;
         (

@@ -907,7 +907,6 @@ mod tests {
         assert_eq!(read("", "integer"), "Null");
     }
 
-    #[cfg(feature = "driver-sqlite")]
     async fn import(content: &str, on_conflict: &str) -> (CsvOutcome, Vec<String>) {
         use qore_drivers::drivers::sqlite::SqliteDriver;
 
@@ -957,7 +956,6 @@ mod tests {
         (outcome, rows)
     }
 
-    #[cfg(feature = "driver-sqlite")]
     #[tokio::test]
     async fn a_row_with_a_field_too_many_is_not_imported() {
         let content = "id,name,city\n1,Ada,Paris\n2,Smith, John,Paris\n3,Bob,Lyon\n";
@@ -967,7 +965,6 @@ mod tests {
         assert_eq!(outcome.errors, ["Row 2: 4 fields instead of 3"]);
     }
 
-    #[cfg(feature = "driver-sqlite")]
     #[tokio::test]
     async fn a_separator_at_the_end_of_a_line_is_no_field() {
         for content in [
@@ -980,7 +977,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "driver-sqlite")]
     #[tokio::test]
     async fn an_import_that_stops_leaves_nothing_behind() {
         let (outcome, rows) = import("id,name,city\n1,Ada,\n1,Twin,\n3,Bob,\n", "abort").await;

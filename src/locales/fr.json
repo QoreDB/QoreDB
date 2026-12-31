@@ -676,10 +676,6 @@
       "name": "Notebooks",
       "description": "Combinez requêtes SQL et documentation Markdown dans un même document"
     },
-    "virtualRelations": {
-      "name": "Relations virtuelles",
-      "description": "Définissez des clés étrangères personnalisées pour les tables sans contraintes"
-    },
     "sandbox": {
       "name": "Mode Sandbox",
       "description": "Prévisualisez les modifications avant de les appliquer à votre base"
@@ -997,7 +993,6 @@
       "featureNames": {
         "sandbox": "Bac à sable SQL",
         "visual_diff": "Comparaison visuelle de données",
-        "er_diagram": "Diagramme ER",
         "profiling": "Profilage de requêtes",
         "custom_safety_rules": "Règles de sécurité personnalisées",
         "audit_advanced": "Journal d'audit avancé",
@@ -1005,7 +1000,6 @@
         "export_xlsx": "Export XLSX",
         "export_parquet": "Export Parquet",
         "query_library_advanced": "Bibliothèque de requêtes avancée",
-        "virtual_relations_auto_suggest": "Suggestion auto de relations virtuelles",
         "data_time_travel": "Time travel des données",
         "bulk_edit_unlimited": "Édition en masse illimitée",
         "data_contracts": "Contrats de données",
@@ -1015,7 +1009,8 @@
         "schema_diff": "Diff de schéma",
         "query_replay": "Rejeu de requêtes",
         "column_masking": "Masquage des colonnes",
-        "branches": "Branches locales illimitées"
+        "branches": "Branches locales illimitées",
+        "federation": "Fédération inter-bases"
       },
       "devOverrideTitle": "Override licence (dev)",
       "devOverrideDescription": "Changer le tier de licence pour le développement. Réinitialisé au redémarrage.",
@@ -1909,7 +1904,8 @@
     "toggleSandbox": "Basculer le mode Sandbox",
     "pressToClose": "Appuyez sur ? ou Échap pour fermer",
     "exitZenMode": "Quitter le mode Zen",
-    "aiInlineEdit": "Édition IA en ligne"
+    "aiInlineEdit": "Édition IA en ligne",
+    "toggleSidebar": "Afficher ou masquer la barre latérale"
   },
   "toolbar": {
     "moreActions": "Plus d'actions",
@@ -2168,13 +2164,13 @@
     "welcome": {
       "title": "Bienvenue sur QoreDB",
       "subtitle": "Un client de base de données moderne, local-first, pensé pour les développeurs qui veulent un outil qu'on a vraiment envie d'ouvrir chaque matin.",
-      "tagline": "16 drivers · SQL + NoSQL · Vitesse Rust · Local-first",
+      "tagline": "34 drivers · SQL + NoSQL · Vitesse Rust · Local-first",
       "next": "Commencer"
     },
     "capabilities": {
       "title": "Ce que vous pouvez faire avec QoreDB",
       "subtitle": "Une seule app pour tout votre workflow base de données — fini le jonglage entre outils.",
-      "driversTitle": "16 drivers natifs",
+      "driversTitle": "34 drivers natifs",
       "driversDesc": "PostgreSQL, MySQL, SQL Server, SQLite, DuckDB, CockroachDB, ClickHouse, MongoDB, Redis — et plus.",
       "aiTitle": "Assistant IA",
       "aiDesc": "Génère, corrige et explique SQL/MQL avec le contexte du schéma. Apportez vos clés OpenAI, Anthropic ou Ollama local.",
@@ -2200,14 +2196,14 @@
       "subtitle": "QoreDB est open-source. Pro est pour les charges de travail qui se paient toutes seules.",
       "freeLabel": "Free",
       "freeFor": "Projets solo & exploration",
-      "freeBullet1": "Les 16 drivers de bases de données",
+      "freeBullet1": "Les 34 drivers de bases de données",
       "freeBullet2": "Éditeur de requêtes, notebooks, diagrammes ER",
-      "freeBullet3": "IA avec vos propres clés API",
+      "freeBullet3": "Migrations, bibliothèque de requêtes et recherche globale",
       "proLabel": "Pro",
       "proFor": "Pour votre travail professionnel",
       "proBullet1": "Mode Sandbox, time travel, diff visuel",
       "proBullet2": "Journal d'audit avancé, profilage, règles de sécurité custom",
-      "proBullet3": "Data contracts, Instant Data API, exports avancés",
+      "proBullet3": "IA avec vos propres clés, requêtes entre bases, Instant Data API",
       "footnote": "Pro est un paiement unique, licence perpétuelle. Team est un abonnement par siège."
     },
     "workspace": {
@@ -2635,7 +2631,6 @@
       "file": {
         "label": "Fichier",
         "newConnection": "Nouvelle connexion",
-        "newWindow": "Nouvelle fenêtre",
         "openNotebook": "Ouvrir un Notebook...",
         "settings": "Paramètres",
         "quit": "Quitter"
@@ -2650,9 +2645,7 @@
       "data": {
         "label": "Données",
         "refresh": "Actualiser la table",
-        "import": "Importer...",
-        "export": "Exporter...",
-        "commit": "Commit Transaction"
+        "export": "Exporter..."
       },
       "tools": {
         "label": "Outils",
@@ -2873,26 +2866,19 @@
           "bullet2": "Détecte les ajouts, suppressions et cellules modifiées",
           "bullet3": "Export du diff en CSV, JSON ou patch SQL"
         },
-        "er_diagram": {
-          "title": "Diagramme ER",
-          "description": "Visualisez tables, clés étrangères et relations en diagramme interactif.",
-          "bullet1": "Auto-layout pour tout schéma",
-          "bullet2": "Clic pour sauter à une table",
-          "bullet3": "Export PNG ou SVG"
-        },
         "audit_advanced": {
           "title": "Journal d'audit avancé",
-          "description": "Tracez chaque requête, mutation et connexion de votre workspace.",
+          "description": "Toutes les requêtes et modifications lancées depuis QoreDB, faciles à retrouver.",
           "bullet1": "Historique illimité (Core plafonne à 50 entrées)",
-          "bullet2": "Filtres par utilisateur, driver, sévérité",
+          "bullet2": "Filtres par environnement, statut et texte",
           "bullet3": "Export CSV ou JSON"
         },
         "profiling": {
           "title": "Profilage de requêtes",
-          "description": "Timing par requête, plan d'exécution et conseils ressources.",
-          "bullet1": "EXPLAIN ANALYZE côte à côte",
+          "description": "Temps de réponse, requêtes lentes et tendances de ce que vous exécutez.",
+          "bullet1": "Percentiles de latence et requêtes lentes",
           "bullet2": "Détection des index manquants",
-          "bullet3": "Comparaison entre exécutions"
+          "bullet3": "Requêtes devenues plus lentes signalées"
         },
         "ai": {
           "title": "Assistant IA",
@@ -2904,14 +2890,14 @@
         "export_xlsx": {
           "title": "Export Excel",
           "description": "Exportez les résultats au format .xlsx natif avec mise en forme.",
-          "bullet1": "Exports multi-feuilles",
+          "bullet1": "S'ouvre directement dans Excel et LibreOffice",
           "bullet2": "Colonnes typées",
           "bullet3": "Streaming pour gros volumes"
         },
         "export_parquet": {
           "title": "Export Parquet",
           "description": "Exportez en Parquet colonnaire pour vos pipelines analytics.",
-          "bullet1": "Compression Snappy, gzip, zstd",
+          "bullet1": "Compression Snappy",
           "bullet2": "Schéma préservé avec les types",
           "bullet3": "Streaming par chunks"
         },
@@ -2924,43 +2910,36 @@
         },
         "query_library_advanced": {
           "title": "Bibliothèque de requêtes avancée",
-          "description": "Organisez, recherchez et paramétrez vos requêtes sauvegardées.",
-          "bullet1": "Dossiers, tags, snippets",
-          "bullet2": "Variables et prompts",
-          "bullet3": "Partageable au sein de l'équipe"
-        },
-        "virtual_relations_auto_suggest": {
-          "title": "Suggestion auto de relations",
-          "description": "Détecte les FK probables quand le schéma ne les déclare pas.",
-          "bullet1": "Matching heuristique entre tables",
-          "bullet2": "Validation et persistance en virtuel",
-          "bullet3": "Améliore les workflows ER et joins"
+          "description": "Organisez et paramétrez vos requêtes sauvegardées.",
+          "bullet1": "Dossiers et tags",
+          "bullet2": "Variables avec type et valeur par défaut",
+          "bullet3": "Import et export pour les partager"
         },
         "data_time_travel": {
           "title": "Time travel des données",
-          "description": "Inspectez, comparez et restaurez l'historique de vos tables.",
-          "bullet1": "Snapshot à la demande",
-          "bullet2": "Navigation point-in-time",
-          "bullet3": "Restauration lignes ou tables entières"
+          "description": "L'historique des lignes que vous modifiez dans QoreDB, avec leurs valeurs avant et après.",
+          "bullet1": "Chronologie par table et par ligne",
+          "bullet2": "SQL d'annulation à relire avant exécution",
+          "bullet3": "Pour PostgreSQL, les bases compatibles et SQLite"
         },
         "bulk_edit_unlimited": {
           "title": "Bulk edit illimité",
           "description": "Éditez des centaines de lignes en un batch — Core plafonne à 5.",
           "bullet1": "Mises à jour groupées en sécurité",
           "bullet2": "Aperçu avant commit",
-          "bullet3": "Rollback en un clic"
+          "bullet3": "Une valeur pour toute la sélection"
         },
         "data_contracts": {
           "title": "Data contracts",
-          "description": "Définissez et appliquez des invariants de schéma entre vos bases.",
-          "bullet1": "Détectez tôt les breaking changes",
-          "bullet2": "Checks à chaque connexion",
-          "bullet3": "Versionnés entre releases"
+          "description": "Écrivez les règles que vos données doivent respecter, et vérifiez-les.",
+          "bullet1": "Unicité, plages, clés étrangères, SQL libre",
+          "bullet2": "Revérifiés après une modification dans la grille",
+          "bullet3": "Fichiers YAML partagés via Git"
         },
         "instant_api": {
           "title": "Instant Data API",
-          "description": "Exposez toute table en endpoint REST ou GraphQL, en local.",
-          "bullet1": "Zéro configuration",
+          "description": "Exposez vos requêtes en endpoints REST, en local.",
+          "bullet1": "Un jeton par endpoint et un document OpenAPI",
           "bullet2": "Read-only par défaut",
           "bullet3": "Idéal pour prototypes et démos"
         },
@@ -2984,13 +2963,19 @@
           "bullet1": "Branches illimitées de bases SQLite et DuckDB",
           "bullet2": "Règles de masquage colonne par colonne",
           "bullet3": "Une migration et un script de données, sans conflit ni valeur masquée"
+        },
+        "federation": {
+          "title": "Requêtes entre plusieurs bases",
+          "description": "Joignez les tables de plusieurs connexions dans une seule requête SQL.",
+          "bullet1": "PostgreSQL, MySQL, SQL Server, SQLite, MongoDB et d'autres",
+          "bullet2": "Ne lit que les colonnes utiles à la requête",
+          "bullet3": "Les colonnes masquées le restent"
         }
       }
     },
     "features": {
       "sandbox": "Le mode Sandbox nécessite une licence Pro.",
       "visual_diff": "Le Visual Data Diff nécessite une licence Pro.",
-      "er_diagram": "Le diagramme ER nécessite une licence Pro.",
       "audit_advanced": "Le journal d'audit avancé nécessite une licence Pro.",
       "profiling": "Le profilage de requêtes nécessite une licence Pro.",
       "ai": "L'assistant IA nécessite une licence Pro.",
@@ -2998,7 +2983,6 @@
       "export_parquet": "L'export Parquet nécessite une licence Pro.",
       "custom_safety_rules": "Les règles de sécurité personnalisées nécessitent une licence Pro.",
       "query_library_advanced": "La bibliothèque de requêtes avancée nécessite une licence Pro.",
-      "virtual_relations_auto_suggest": "La suggestion automatique de relations virtuelles nécessite une licence Pro.",
       "federation": "La fédération inter-bases nécessite une licence Pro.",
       "query_replay": "Le rejeu de requêtes nécessite une licence Pro.",
       "column_masking": "Le masquage des colonnes nécessite une licence Pro.",
@@ -4266,7 +4250,8 @@
     "confirm": {
       "deleteTitle": "Supprimer le contrat « {{name}} » ?",
       "deleteBody": "Le fichier du contrat et son historique seront supprimés définitivement."
-    }
+    },
+    "alert": "Cette modification enfreint le contrat « {{name}} »"
   },
   "instantApi": {
     "title": "Instant Data API",
@@ -4418,5 +4403,41 @@
     "noPolicy": "aucune politique",
     "chunks_one": "{{count}} chunk",
     "chunks_other": "{{count}} chunks"
+  },
+  "appLock": {
+    "title": "Verrouillage de l'application",
+    "description": "Demande un mot de passe au démarrage et après une période d'inactivité.",
+    "scope": "Le mot de passe protège la fenêtre de QoreDB ; vos identifiants restent dans le trousseau du système. Le verrouillage arrête l’Instant Data API. QoreDB ne peut pas retrouver un mot de passe oublié.",
+    "delay": "Verrouiller après inactivité",
+    "never": "Jamais",
+    "lockNow": "Verrouiller maintenant",
+    "set": "Définir un mot de passe",
+    "change": "Changer le mot de passe",
+    "remove": "Retirer le mot de passe",
+    "removeDescription": "QoreDB s'ouvrira de nouveau sans mot de passe.",
+    "rules": "Au moins 12 caractères, dont un chiffre et un symbole. Conservez-le : il ne peut pas être récupéré.",
+    "current": "Mot de passe actuel",
+    "new": "Nouveau mot de passe",
+    "confirm": "Confirmer le nouveau mot de passe",
+    "password": "Mot de passe",
+    "tooShort": "Le mot de passe doit contenir au moins 12 caractères.",
+    "tooSimple": "Le mot de passe doit contenir au moins un chiffre et un symbole.",
+    "mismatch": "Les mots de passe ne correspondent pas.",
+    "wrongPassword": "Mot de passe incorrect.",
+    "checking": "Vérification…",
+    "lockedTitle": "QoreDB est verrouillé",
+    "unlock": "Déverrouiller",
+    "confirmTitle": "Confirmez votre mot de passe",
+    "confirmDescription": "Modifier cette connexion donne accès à son mot de passe enregistré.",
+    "done": {
+      "set": "Verrouillage activé",
+      "change": "Mot de passe modifié",
+      "remove": "Verrouillage désactivé"
+    },
+    "minutes_one": "{{count}} minute",
+    "minutes_many": "{{count}} minutes",
+    "minutes_other": "{{count}} minutes",
+    "keychainUnavailable": "Le trousseau du système contient le mot de passe et ne répond pas. Déverrouillez-le ou autorisez QoreDB à l’utiliser, puis réessayez.",
+    "retry": "Réessayer"
   }
 }

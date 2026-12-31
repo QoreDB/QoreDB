@@ -649,10 +649,6 @@
       "name": "노트북",
       "description": "SQL 쿼리와 Markdown 문서를 하나의 문서에 결합"
     },
-    "virtualRelations": {
-      "name": "가상 관계",
-      "description": "제약 조건이 없는 테이블에 대한 사용자 정의 외래 키 관계 정의"
-    },
     "sandbox": {
       "name": "샌드박스 모드",
       "description": "데이터베이스에 적용하기 전에 데이터 변경 사항을 안전하게 미리 보기"
@@ -961,7 +957,6 @@
       "featureNames": {
         "sandbox": "SQL 샌드박스",
         "visual_diff": "비주얼 데이터 비교",
-        "er_diagram": "ER 다이어그램",
         "profiling": "쿼리 프로파일링",
         "custom_safety_rules": "사용자 정의 안전 규칙",
         "audit_advanced": "고급 감사 로그",
@@ -969,7 +964,6 @@
         "export_xlsx": "XLSX 내보내기",
         "export_parquet": "Parquet 내보내기",
         "query_library_advanced": "고급 쿼리 라이브러리",
-        "virtual_relations_auto_suggest": "가상 관계 자동 추천",
         "data_time_travel": "데이터 타임 트래블",
         "bulk_edit_unlimited": "무제한 일괄 편집",
         "data_contracts": "데이터 계약",
@@ -979,7 +973,8 @@
         "schema_diff": "스키마 비교",
         "query_replay": "쿼리 리플레이",
         "column_masking": "열 마스킹",
-        "branches": "무제한 로컬 브랜치"
+        "branches": "무제한 로컬 브랜치",
+        "federation": "크로스 데이터베이스 페더레이션"
       },
       "devOverrideTitle": "개발용 라이선스 재정의",
       "devOverrideDescription": "개발 테스트를 위한 라이선스 티어 재정의입니다. 앱을 다시 시작하면 초기화됩니다.",
@@ -1870,7 +1865,8 @@
     "toggleSandbox": "샌드박스 모드 전환",
     "pressToClose": "? 또는 Esc를 눌러 닫기",
     "exitZenMode": "집중 모드 종료",
-    "aiInlineEdit": "인라인 AI 편집"
+    "aiInlineEdit": "인라인 AI 편집",
+    "toggleSidebar": "사이드바 표시 또는 숨기기"
   },
   "toolbar": {
     "moreActions": "더 많은 작업",
@@ -2142,13 +2138,13 @@
     "welcome": {
       "title": "QoreDB에 오신 것을 환영합니다",
       "subtitle": "현대적인 시대를 위한 유니버설 데이터베이스 클라이언트.",
-      "tagline": "16개 드라이버 · SQL + NoSQL · Rust 속도 · 로컬 우선",
+      "tagline": "34개 드라이버 · SQL + NoSQL · Rust 속도 · 로컬 우선",
       "next": "투어 시작"
     },
     "capabilities": {
       "title": "QoreDB로 할 수 있는 것",
       "subtitle": "데이터베이스 작업 전체를 하나의 앱으로 — 도구 전환 없이.",
-      "driversTitle": "16개 네이티브 드라이버",
+      "driversTitle": "34개 네이티브 드라이버",
       "driversDesc": "PostgreSQL, MySQL, SQL Server, SQLite, DuckDB, CockroachDB, ClickHouse, MongoDB, Redis — 그 외 더 많은 드라이버를 지원합니다.",
       "aiTitle": "AI 어시스턴트",
       "aiDesc": "전체 스키마 컨텍스트를 활용해 SQL/MQL을 생성, 수정, 설명합니다. OpenAI, Anthropic 또는 로컬 Ollama 키를 직접 사용하세요.",
@@ -2174,14 +2170,14 @@
       "subtitle": "QoreDB는 오픈 소스입니다. Pro는 그 자체로 가치를 증명하는 워크로드를 위해 설계되었습니다.",
       "freeLabel": "무료",
       "freeFor": "개인 프로젝트 및 탐색",
-      "freeBullet1": "16개 데이터베이스 드라이버 전부",
+      "freeBullet1": "34개 데이터베이스 드라이버 전부",
       "freeBullet2": "쿼리 편집기, 노트북, ER 다이어그램",
-      "freeBullet3": "직접 AI 키 사용",
+      "freeBullet3": "마이그레이션, 쿼리 라이브러리, 전역 검색",
       "proLabel": "Pro",
       "proFor": "전문적인 업무를 위해",
       "proBullet1": "샌드박스 모드, 데이터 타임 트래블, 비주얼 diff",
       "proBullet2": "고급 감사 로그, 프로파일링, 사용자 정의 안전 규칙",
-      "proBullet3": "데이터 계약, 즉시 Data API, 고급 내보내기",
+      "proBullet3": "직접 준비한 키로 쓰는 AI, 데이터베이스 간 쿼리, 즉시 Data API",
       "footnote": "Pro는 일회성 결제, 영구 라이선스입니다. Team은 좌석당 구독입니다."
     },
     "workspace": {
@@ -2596,7 +2592,6 @@
       "file": {
         "label": "파일",
         "newConnection": "새 연결",
-        "newWindow": "새 창",
         "openNotebook": "노트북 열기...",
         "settings": "설정",
         "quit": "종료"
@@ -2611,9 +2606,7 @@
       "data": {
         "label": "데이터",
         "refresh": "테이블 새로고침",
-        "import": "가져오기...",
-        "export": "내보내기...",
-        "commit": "트랜잭션 커밋"
+        "export": "내보내기..."
       },
       "tools": {
         "label": "도구",
@@ -2834,26 +2827,19 @@
           "bullet2": "추가, 삭제 및 수정된 셀 감지",
           "bullet3": "차이를 CSV, JSON 또는 SQL 패치로 내보내기"
         },
-        "er_diagram": {
-          "title": "ER 다이어그램",
-          "description": "테이블, 외래 키, 관계를 인터랙티브 다이어그램으로 시각화합니다.",
-          "bullet1": "스키마 크기에 맞는 자동 레이아웃",
-          "bullet2": "클릭하여 테이블로 이동",
-          "bullet3": "PNG 또는 SVG로 내보내기"
-        },
         "audit_advanced": {
           "title": "고급 감사 로그",
-          "description": "워크스페이스 전체의 모든 쿼리, 변경, 연결을 추적합니다.",
+          "description": "QoreDB에서 실행한 모든 쿼리와 변경을 보관하고 검색할 수 있습니다.",
           "bullet1": "무제한 기록 (Core는 50개 항목 제한)",
-          "bullet2": "사용자, 드라이버, 심각도별 필터링",
+          "bullet2": "환경, 상태, 텍스트별 필터링",
           "bullet3": "CSV 또는 JSON으로 내보내기"
         },
         "profiling": {
           "title": "쿼리 프로파일링",
-          "description": "쿼리별 타이밍, 실행 계획, 리소스 힌트를 제공합니다.",
-          "bullet1": "EXPLAIN ANALYZE 나란히 보기",
+          "description": "실행한 쿼리의 응답 시간, 느린 쿼리, 추세를 보여 줍니다.",
+          "bullet1": "지연 시간 백분위수와 느린 쿼리",
           "bullet2": "누락된 인덱스 감지",
-          "bullet3": "시간별 실행 결과 비교"
+          "bullet3": "느려진 쿼리 표시"
         },
         "ai": {
           "title": "AI 어시스턴트",
@@ -2865,14 +2851,14 @@
         "export_xlsx": {
           "title": "Excel 내보내기",
           "description": "결과를 서식이 적용된 네이티브 .xlsx 파일로 직접 내보냅니다.",
-          "bullet1": "다중 시트 내보내기",
+          "bullet1": "Excel과 LibreOffice에서 바로 열림",
           "bullet2": "타입 인식 컬럼",
           "bullet3": "대용량 결과 집합 스트리밍"
         },
         "export_parquet": {
           "title": "Parquet 내보내기",
           "description": "분석 파이프라인을 위한 컬럼형 Parquet으로 내보냅니다.",
-          "bullet1": "Snappy, gzip, zstd 압축",
+          "bullet1": "Snappy 압축",
           "bullet2": "타입과 함께 스키마 보존",
           "bullet3": "청크 단위 스트리밍"
         },
@@ -2885,43 +2871,36 @@
         },
         "query_library_advanced": {
           "title": "고급 쿼리 라이브러리",
-          "description": "저장된 쿼리를 정리, 검색, 매개변수화합니다.",
-          "bullet1": "폴더, 태그, 스니펫",
-          "bullet2": "변수 및 프롬프트",
-          "bullet3": "팀 내 공유 가능"
-        },
-        "virtual_relations_auto_suggest": {
-          "title": "관계 자동 추천",
-          "description": "스키마에 선언되지 않은 외래 키를 자동으로 감지합니다.",
-          "bullet1": "테이블 간 휴리스틱 매칭",
-          "bullet2": "가상 관계로 확인 및 저장",
-          "bullet3": "ER 및 조인 워크플로우 향상"
+          "description": "저장된 쿼리를 정리하고 매개변수화합니다.",
+          "bullet1": "폴더와 태그",
+          "bullet2": "유형과 기본값이 있는 변수",
+          "bullet3": "공유를 위한 가져오기와 내보내기"
         },
         "data_time_travel": {
           "title": "데이터 타임 트래블",
-          "description": "테이블의 과거 상태를 조회, 비교, 복원합니다.",
-          "bullet1": "필요 시 스냅샷",
-          "bullet2": "특정 시점 탐색",
-          "bullet3": "행 또는 전체 테이블 복원"
+          "description": "QoreDB에서 변경한 행의 이력을 변경 전후 값과 함께 보여 줍니다.",
+          "bullet1": "테이블별, 행별 타임라인",
+          "bullet2": "실행 전에 검토하는 롤백 SQL",
+          "bullet3": "PostgreSQL, 호환 데이터베이스, SQLite 지원"
         },
         "bulk_edit_unlimited": {
           "title": "무제한 일괄 편집",
           "description": "한 번에 수백 개의 행을 편집합니다 — Core는 5개 행 제한.",
           "bullet1": "안전한 일괄 업데이트",
           "bullet2": "커밋 전 미리보기",
-          "bullet3": "클릭 한 번으로 롤백"
+          "bullet3": "선택한 전체에 하나의 값"
         },
         "data_contracts": {
           "title": "데이터 계약",
-          "description": "데이터베이스 전체에서 스키마 불변성을 정의하고 시행합니다.",
-          "bullet1": "변경 사항 조기 감지",
-          "bullet2": "연결 시마다 검사 실행",
-          "bullet3": "릴리스 간 버전 관리"
+          "description": "데이터가 따라야 할 규칙을 정의하고 검사합니다.",
+          "bullet1": "고유성, 범위, 외래 키, 사용자 정의 SQL",
+          "bullet2": "그리드에서 편집한 후 다시 검사",
+          "bullet3": "Git으로 공유하는 YAML 파일"
         },
         "instant_api": {
           "title": "즉시 Data API",
-          "description": "로컬에서 모든 테이블을 REST 또는 GraphQL 엔드포인트로 노출합니다.",
-          "bullet1": "설정 불필요",
+          "description": "쿼리를 로컬에서 REST 엔드포인트로 노출합니다.",
+          "bullet1": "엔드포인트별 토큰과 OpenAPI 문서",
           "bullet2": "기본 읽기 전용",
           "bullet3": "프로토타입 및 데모에 적합"
         },
@@ -2945,13 +2924,19 @@
           "bullet1": "SQLite 및 DuckDB 데이터베이스의 무제한 브랜치",
           "bullet2": "열별 마스킹 규칙",
           "bullet3": "충돌이나 마스킹된 값이 없는 마이그레이션과 데이터 스크립트"
+        },
+        "federation": {
+          "title": "데이터베이스 간 쿼리",
+          "description": "여러 연결의 테이블을 하나의 SQL 쿼리로 조인합니다.",
+          "bullet1": "PostgreSQL, MySQL, SQL Server, SQLite, MongoDB 등",
+          "bullet2": "쿼리에 쓰이는 열만 읽음",
+          "bullet3": "마스킹된 열은 그대로 유지"
         }
       }
     },
     "features": {
       "sandbox": "샌드박스 모드는 Pro 라이선스가 필요합니다.",
       "visual_diff": "비주얼 데이터 비교는 Pro 라이선스가 필요합니다.",
-      "er_diagram": "ER 다이어그램은 Pro 라이선스가 필요합니다.",
       "audit_advanced": "고급 감사 로그는 Pro 라이선스가 필요합니다.",
       "profiling": "쿼리 프로파일링은 Pro 라이선스가 필요합니다.",
       "ai": "AI 어시스턴트는 Pro 라이선스가 필요합니다.",
@@ -2959,7 +2944,6 @@
       "export_parquet": "Parquet 내보내기는 Pro 라이선스가 필요합니다.",
       "custom_safety_rules": "사용자 정의 안전 규칙은 Pro 라이선스가 필요합니다.",
       "query_library_advanced": "고급 쿼리 라이브러리는 Pro 라이선스가 필요합니다.",
-      "virtual_relations_auto_suggest": "가상 관계 자동 추천은 Pro 라이선스가 필요합니다.",
       "federation": "크로스 데이터베이스 페더레이션은 Pro 라이선스가 필요합니다.",
       "query_replay": "쿼리 리플레이에는 Pro 라이선스가 필요합니다.",
       "column_masking": "열 마스킹에는 Pro 라이선스가 필요합니다.",
@@ -4220,7 +4204,8 @@
     "confirm": {
       "deleteTitle": "계약 \"{{name}}\"을(를) 삭제하시겠습니까?",
       "deleteBody": "계약 파일과 기록이 영구적으로 삭제됩니다."
-    }
+    },
+    "alert": "이 변경으로 계약 \"{{name}}\"이(가) 더 이상 충족되지 않습니다"
   },
   "instantApi": {
     "title": "Instant Data API",
@@ -4396,5 +4381,39 @@
       "installed": "플러그인 “{{name}}” 설치됨"
     },
     "unsigned": "서명 없음"
+  },
+  "appLock": {
+    "title": "앱 잠금",
+    "description": "시작할 때와 일정 시간 사용하지 않았을 때 비밀번호를 요청합니다.",
+    "scope": "비밀번호는 QoreDB 창을 보호하며, 자격 증명은 시스템 키체인에 그대로 보관됩니다. 잠그면 Instant Data API가 중지됩니다. 잊어버린 비밀번호는 복구할 수 없습니다.",
+    "delay": "비활성 시 잠금",
+    "never": "안 함",
+    "lockNow": "지금 잠그기",
+    "set": "비밀번호 설정",
+    "change": "비밀번호 변경",
+    "remove": "비밀번호 제거",
+    "removeDescription": "QoreDB가 다시 비밀번호 없이 열립니다.",
+    "rules": "숫자와 기호를 포함해 12자 이상이어야 합니다. 복구할 수 없으니 잘 보관하세요.",
+    "current": "현재 비밀번호",
+    "new": "새 비밀번호",
+    "confirm": "새 비밀번호 확인",
+    "password": "비밀번호",
+    "tooShort": "비밀번호는 12자 이상이어야 합니다.",
+    "tooSimple": "비밀번호에는 숫자와 기호가 각각 하나 이상 필요합니다.",
+    "mismatch": "비밀번호가 일치하지 않습니다.",
+    "wrongPassword": "비밀번호가 올바르지 않습니다.",
+    "checking": "확인 중…",
+    "lockedTitle": "QoreDB가 잠겨 있습니다",
+    "unlock": "잠금 해제",
+    "confirmTitle": "비밀번호 확인",
+    "confirmDescription": "이 연결을 편집하면 저장된 비밀번호를 읽습니다.",
+    "done": {
+      "set": "앱 잠금을 켰습니다",
+      "change": "비밀번호를 변경했습니다",
+      "remove": "앱 잠금을 껐습니다"
+    },
+    "minutes_other": "{{count}}분",
+    "keychainUnavailable": "비밀번호가 저장된 시스템 키체인이 응답하지 않습니다. 키체인을 잠금 해제하거나 QoreDB의 사용을 허용한 다음 다시 시도하세요.",
+    "retry": "다시 시도"
   }
 }

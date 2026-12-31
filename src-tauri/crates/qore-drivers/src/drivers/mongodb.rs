@@ -3087,10 +3087,7 @@ impl DataEngine for MongoDriver {
             collection.insert_one(doc).await
         };
 
-        insert_result.map_err(|e| {
-            tracing::error!("MongoDB: Insert failed: {}", e);
-            EngineError::execution_error(e.to_string())
-        })?;
+        insert_result.map_err(|e| EngineError::execution_error(e.to_string()))?;
 
         let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 

@@ -676,10 +676,6 @@
       "name": "Notebooks",
       "description": "Combine SQL queries and Markdown documentation in a single document"
     },
-    "virtualRelations": {
-      "name": "Virtual Relations",
-      "description": "Define custom foreign key relationships for tables without constraints"
-    },
     "sandbox": {
       "name": "Sandbox Mode",
       "description": "Preview data changes safely before applying them to your database"
@@ -997,7 +993,6 @@
       "featureNames": {
         "sandbox": "SQL Sandbox",
         "visual_diff": "Visual Data Diff",
-        "er_diagram": "ER Diagram",
         "profiling": "Query Profiling",
         "custom_safety_rules": "Custom Safety Rules",
         "audit_advanced": "Advanced Audit Log",
@@ -1005,7 +1000,6 @@
         "export_xlsx": "XLSX Export",
         "export_parquet": "Parquet Export",
         "query_library_advanced": "Advanced Query Library",
-        "virtual_relations_auto_suggest": "Auto-suggest Virtual Relations",
         "data_time_travel": "Data Time Travel",
         "bulk_edit_unlimited": "Unlimited Bulk Edit",
         "data_contracts": "Data Contracts",
@@ -1015,7 +1009,8 @@
         "schema_diff": "Schema Diff",
         "query_replay": "Query Replay Lab",
         "column_masking": "Column masking",
-        "branches": "Unlimited local branches"
+        "branches": "Unlimited local branches",
+        "federation": "Cross-database federation"
       },
       "devOverrideTitle": "Dev License Override",
       "devOverrideDescription": "Override license tier for development testing. Resets on app restart.",
@@ -1908,7 +1903,8 @@
     "toggleSandbox": "Toggle Sandbox Mode",
     "pressToClose": "Press ? or Esc to close",
     "exitZenMode": "Exit Zen Mode",
-    "aiInlineEdit": "Inline AI edit"
+    "aiInlineEdit": "Inline AI edit",
+    "toggleSidebar": "Show or hide the sidebar"
   },
   "toolbar": {
     "moreActions": "More actions",
@@ -2180,13 +2176,13 @@
     "welcome": {
       "title": "Welcome to QoreDB",
       "subtitle": "A modern, local-first database client built for developers who want a tool they actually enjoy opening every morning.",
-      "tagline": "16 drivers · SQL + NoSQL · Rust-fast · Local-first",
+      "tagline": "34 drivers · SQL + NoSQL · Rust-fast · Local-first",
       "next": "Get started"
     },
     "capabilities": {
       "title": "What you can do with QoreDB",
       "subtitle": "One app for your whole database workflow — no juggling between tools.",
-      "driversTitle": "16 native drivers",
+      "driversTitle": "34 native drivers",
       "driversDesc": "PostgreSQL, MySQL, SQL Server, SQLite, DuckDB, CockroachDB, ClickHouse, MongoDB, Redis — and more.",
       "aiTitle": "AI assistant",
       "aiDesc": "Generate, fix and explain SQL/MQL with full schema context. Bring your own OpenAI, Anthropic or local Ollama keys.",
@@ -2212,14 +2208,14 @@
       "subtitle": "QoreDB is open-source. Pro is for the workloads that pay for themselves.",
       "freeLabel": "Free",
       "freeFor": "Solo projects & exploration",
-      "freeBullet1": "All 16 database drivers",
+      "freeBullet1": "All 34 database drivers",
       "freeBullet2": "Query editor, notebooks, ER diagrams",
-      "freeBullet3": "Bring your own AI keys",
+      "freeBullet3": "Migrations, query library and global search",
       "proLabel": "Pro",
       "proFor": "For your professional work",
       "proBullet1": "Sandbox mode, data time travel, visual diff",
       "proBullet2": "Advanced audit log, profiling, custom safety rules",
-      "proBullet3": "Data contracts, Instant Data API, advanced exports",
+      "proBullet3": "AI with your own keys, cross-database queries, Instant Data API",
       "footnote": "Pro is a one-time payment, perpetual licence. Team is a per-seat subscription."
     },
     "workspace": {
@@ -2634,7 +2630,6 @@
       "file": {
         "label": "File",
         "newConnection": "New Connection",
-        "newWindow": "New Window",
         "openNotebook": "Open Notebook...",
         "settings": "Settings",
         "quit": "Quit"
@@ -2649,9 +2644,7 @@
       "data": {
         "label": "Data",
         "refresh": "Refresh Table",
-        "import": "Import...",
-        "export": "Export...",
-        "commit": "Commit Transaction"
+        "export": "Export..."
       },
       "tools": {
         "label": "Tools",
@@ -2872,26 +2865,19 @@
           "bullet2": "Detects additions, deletions, and modified cells",
           "bullet3": "Export the diff as CSV, JSON, or an SQL patch"
         },
-        "er_diagram": {
-          "title": "ER Diagram",
-          "description": "Visualize tables, foreign keys, and relations as an interactive diagram.",
-          "bullet1": "Auto-layout for any schema size",
-          "bullet2": "Click to jump to a table",
-          "bullet3": "Export as PNG or SVG"
-        },
         "audit_advanced": {
           "title": "Advanced audit log",
-          "description": "Track every query, mutation and connection across your workspace.",
+          "description": "Every query and change run from QoreDB, kept searchable.",
           "bullet1": "Unlimited history (Core caps at 50 entries)",
-          "bullet2": "Filter by user, driver, severity",
+          "bullet2": "Filter by environment, status and text",
           "bullet3": "Export to CSV or JSON"
         },
         "profiling": {
           "title": "Query profiling",
-          "description": "Per-query timing, execution plan, and resource hints.",
-          "bullet1": "EXPLAIN ANALYZE side-by-side",
+          "description": "Response times, slow queries and trends of what you run.",
+          "bullet1": "Latency percentiles and slow queries",
           "bullet2": "Detect missing indexes",
-          "bullet3": "Compare runs over time"
+          "bullet3": "Queries that became slower are flagged"
         },
         "ai": {
           "title": "AI assistant",
@@ -2903,14 +2889,14 @@
         "export_xlsx": {
           "title": "Excel export",
           "description": "Export results directly to native .xlsx with formatting.",
-          "bullet1": "Multi-sheet exports",
+          "bullet1": "Opens directly in Excel and LibreOffice",
           "bullet2": "Type-aware columns",
           "bullet3": "Streams large result sets"
         },
         "export_parquet": {
           "title": "Parquet export",
           "description": "Export to columnar Parquet for analytics pipelines.",
-          "bullet1": "Snappy, gzip, zstd compression",
+          "bullet1": "Snappy compression",
           "bullet2": "Schema preserved with types",
           "bullet3": "Streams in chunks"
         },
@@ -2923,43 +2909,36 @@
         },
         "query_library_advanced": {
           "title": "Advanced query library",
-          "description": "Organize, search and parameterize your saved queries.",
-          "bullet1": "Folders, tags, snippets",
-          "bullet2": "Variables and prompts",
-          "bullet3": "Shareable inside your team"
-        },
-        "virtual_relations_auto_suggest": {
-          "title": "Auto-suggest relations",
-          "description": "Detect likely foreign keys when the schema doesn’t declare them.",
-          "bullet1": "Heuristic matching across tables",
-          "bullet2": "Confirm and persist as virtual",
-          "bullet3": "Boosts ER and join workflows"
+          "description": "Organize and parameterize your saved queries.",
+          "bullet1": "Folders and tags",
+          "bullet2": "Variables with a type and a default value",
+          "bullet3": "Import and export to share them"
         },
         "data_time_travel": {
           "title": "Data time travel",
-          "description": "Inspect, diff and restore historical states of your tables.",
-          "bullet1": "Snapshot on demand",
-          "bullet2": "Point-in-time browsing",
-          "bullet3": "Restore rows or whole tables"
+          "description": "History of the rows you change in QoreDB, with their values before and after.",
+          "bullet1": "Timeline by table and by row",
+          "bullet2": "Rollback SQL to review before running it",
+          "bullet3": "For PostgreSQL, compatible databases and SQLite"
         },
         "bulk_edit_unlimited": {
           "title": "Unlimited bulk edit",
           "description": "Edit hundreds of rows in one batch — Core caps at 5 rows.",
           "bullet1": "Batch updates safely",
           "bullet2": "Preview before commit",
-          "bullet3": "Rollback in one click"
+          "bullet3": "One value for the whole selection"
         },
         "data_contracts": {
           "title": "Data contracts",
-          "description": "Define and enforce schema invariants across your databases.",
-          "bullet1": "Catch breaking changes early",
-          "bullet2": "Run checks on every connect",
-          "bullet3": "Versioned across releases"
+          "description": "Write the rules your data must follow, and check them.",
+          "bullet1": "Uniqueness, ranges, foreign keys, custom SQL",
+          "bullet2": "Checked again after an edit in the grid",
+          "bullet3": "YAML files, shared through Git"
         },
         "instant_api": {
           "title": "Instant Data API",
-          "description": "Expose any table as a REST or GraphQL endpoint, locally.",
-          "bullet1": "Zero config",
+          "description": "Expose your queries as REST endpoints, locally.",
+          "bullet1": "A token per endpoint and an OpenAPI document",
           "bullet2": "Read-only by default",
           "bullet3": "Great for prototypes and demos"
         },
@@ -2983,13 +2962,19 @@
           "bullet1": "Unlimited branches of SQLite and DuckDB databases",
           "bullet2": "Masking rules column by column",
           "bullet3": "A migration and a data script, without conflicts or masked values"
+        },
+        "federation": {
+          "title": "Cross-database queries",
+          "description": "Join tables from several connections in a single SQL query.",
+          "bullet1": "PostgreSQL, MySQL, SQL Server, SQLite, MongoDB and more",
+          "bullet2": "Reads only the columns that the query uses",
+          "bullet3": "Masked columns stay masked"
         }
       }
     },
     "features": {
       "sandbox": "Sandbox mode requires a Pro license.",
       "visual_diff": "Visual Data Diff requires a Pro license.",
-      "er_diagram": "ER Diagram requires a Pro license.",
       "audit_advanced": "Advanced audit log requires a Pro license.",
       "profiling": "Query profiling requires a Pro license.",
       "ai": "AI assistant requires a Pro license.",
@@ -2997,7 +2982,6 @@
       "export_parquet": "Parquet export requires a Pro license.",
       "custom_safety_rules": "Custom safety rules require a Pro license.",
       "query_library_advanced": "Advanced query library requires a Pro license.",
-      "virtual_relations_auto_suggest": "Auto-suggest virtual relations requires a Pro license.",
       "federation": "Cross-database federation requires a Pro license.",
       "query_replay": "Query Replay Lab requires a Pro license.",
       "column_masking": "Column masking requires a Pro license.",
@@ -4263,7 +4247,8 @@
     "confirm": {
       "deleteTitle": "Delete contract \"{{name}}\"?",
       "deleteBody": "This will permanently delete the contract file and its history."
-    }
+    },
+    "alert": "This change breaks the contract “{{name}}”"
   },
   "instantApi": {
     "title": "Instant Data API",
@@ -4415,5 +4400,40 @@
     "noPolicy": "no policy",
     "chunks_one": "{{count}} chunk",
     "chunks_other": "{{count}} chunks"
+  },
+  "appLock": {
+    "title": "App lock",
+    "description": "Ask for a password at startup and after a period of inactivity.",
+    "scope": "The password protects the QoreDB window; your credentials stay in the system keychain. Locking stops the Instant Data API. QoreDB cannot recover a forgotten password.",
+    "delay": "Lock after inactivity",
+    "never": "Never",
+    "lockNow": "Lock now",
+    "set": "Set a password",
+    "change": "Change password",
+    "remove": "Remove password",
+    "removeDescription": "QoreDB will open without a password again.",
+    "rules": "At least 12 characters, with a digit and a symbol. Keep it safe: it cannot be recovered.",
+    "current": "Current password",
+    "new": "New password",
+    "confirm": "Confirm new password",
+    "password": "Password",
+    "tooShort": "The password must have at least 12 characters.",
+    "tooSimple": "The password needs at least one digit and one symbol.",
+    "mismatch": "The passwords do not match.",
+    "wrongPassword": "Wrong password.",
+    "checking": "Checking…",
+    "lockedTitle": "QoreDB is locked",
+    "unlock": "Unlock",
+    "confirmTitle": "Confirm your password",
+    "confirmDescription": "Editing this connection reads its saved password.",
+    "done": {
+      "set": "App lock enabled",
+      "change": "Password changed",
+      "remove": "App lock disabled"
+    },
+    "minutes_one": "{{count}} minute",
+    "minutes_other": "{{count}} minutes",
+    "keychainUnavailable": "The system keychain holds the password and does not answer. Unlock it or allow QoreDB to use it, then retry.",
+    "retry": "Retry"
   }
 }

@@ -340,6 +340,9 @@ pub struct DriverCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub explain_prefix: Option<String>,
     pub maintenance: bool,
+    /// Changes made in the grid are recorded with their values before and after.
+    #[serde(default)]
+    pub row_history: bool,
     #[serde(default)]
     pub pagination: PaginationCapability,
 }

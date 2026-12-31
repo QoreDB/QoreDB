@@ -15,7 +15,9 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Driver } from '@/lib/connection/drivers';
+import { notify } from '@/lib/notify';
 import type { ApplySandboxResult, MigrationScript } from '@/lib/sandbox/sandboxTypes';
+import { saveTextFile } from '@/lib/saveTextFile';
 import type { Environment } from '@/lib/tauri';
 import { cn } from '@/lib/utils';
 import { SqlPreview } from './SqlPreview';
@@ -66,19 +68,16 @@ export function MigrationPreview({
     }
   }, [script, t]);
 
-  const handleDownload = useCallback(() => {
+  const handleDownload = useCallback(async () => {
     if (!script?.sql) return;
-
-    const blob = new Blob([script.sql], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `migration_${new Date().toISOString().slice(0, 10)}.sql`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    toast.success(t('sandbox.migration.downloaded'));
+    try {
+      const day = new Date().toISOString().slice(0, 10);
+      if (await saveTextFile(script.sql, `migration_${day}.sql`)) {
+        toast.success(t('sandbox.migration.downloaded'));
+      }
+    } catch (err) {
+      notify.error(t('grid.exportError'), err);
+    }
   }, [script, t]);
 
   const handleApply = useCallback(async () => {

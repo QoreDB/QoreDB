@@ -186,6 +186,8 @@ export interface DriverCapabilities {
   /** Prefix that yields an execution plan in the engine's dialect; absent when unsupported. */
   explain_prefix?: string | null;
   maintenance: boolean;
+  /** Changes made in the grid are recorded with the values before and after. */
+  row_history?: boolean;
   pagination: PaginationCapability;
 }
 

@@ -499,6 +499,7 @@ export function QueryPanel({
 
         // Detect federation queries and route accordingly
         const isFederated =
+          isFeatureEnabled('federation') &&
           federationSources.length >= 2 &&
           kind === 'query' &&
           !isDocument &&

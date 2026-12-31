@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AppLayout } from './AppLayout';
+import { AppLockGate } from './components/AppLock/AppLockGate';
 import { AuthGate } from './components/Auth/AuthGate';
 import { ConfirmHost } from './components/Guard/ConfirmHost';
 import { useFrontendReady } from './hooks/useFrontendReady';
@@ -18,33 +19,41 @@ import { WorkspaceProvider } from './providers/WorkspaceProvider';
 import './index.css';
 
 function App() {
+  return (
+    <AuthGate>
+      <AppLockGate>
+        <Workbench />
+      </AppLockGate>
+    </AuthGate>
+  );
+}
+
+function Workbench() {
   useFrontendReady();
 
   return (
-    <AuthGate>
-      <LicenseProvider>
-        <AiPreferencesProvider>
-          <TabProvider>
-            <ModalProvider>
-              <WorkspaceProvider>
-                <SessionProvider>
-                  <ShortcutProvider>
-                    <PluginProvider>
-                      <PluginOutputProvider>
-                        <InterceptorAlertsProvider>
-                          <AppLayout />
-                          <ConfirmHost />
-                        </InterceptorAlertsProvider>
-                      </PluginOutputProvider>
-                    </PluginProvider>
-                  </ShortcutProvider>
-                </SessionProvider>
-              </WorkspaceProvider>
-            </ModalProvider>
-          </TabProvider>
-        </AiPreferencesProvider>
-      </LicenseProvider>
-    </AuthGate>
+    <LicenseProvider>
+      <AiPreferencesProvider>
+        <TabProvider>
+          <ModalProvider>
+            <WorkspaceProvider>
+              <SessionProvider>
+                <ShortcutProvider>
+                  <PluginProvider>
+                    <PluginOutputProvider>
+                      <InterceptorAlertsProvider>
+                        <AppLayout />
+                        <ConfirmHost />
+                      </InterceptorAlertsProvider>
+                    </PluginOutputProvider>
+                  </PluginProvider>
+                </ShortcutProvider>
+              </SessionProvider>
+            </WorkspaceProvider>
+          </ModalProvider>
+        </TabProvider>
+      </AiPreferencesProvider>
+    </LicenseProvider>
   );
 }
 

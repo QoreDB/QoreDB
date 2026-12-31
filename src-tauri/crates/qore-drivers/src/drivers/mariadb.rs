@@ -670,6 +670,7 @@ impl DataEngine for MariaDbDriver {
             explain: true,
             explain_prefix: self.explain_prefix().map(str::to_string),
             maintenance: true,
+            row_history: self.supports_safe_row_capture(),
             pagination: self.pagination_capability(),
         }
     }

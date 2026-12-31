@@ -649,10 +649,6 @@
       "name": "ノートブック",
       "description": "SQL クエリと Markdown ドキュメントを1つのファイルにまとめます"
     },
-    "virtualRelations": {
-      "name": "仮想リレーション",
-      "description": "制約のないテーブルにカスタム外部キー関係を定義します"
-    },
     "sandbox": {
       "name": "サンドボックスモード",
       "description": "データベースに適用する前に、データの変更を安全にプレビューします"
@@ -961,7 +957,6 @@
       "featureNames": {
         "sandbox": "SQL サンドボックス",
         "visual_diff": "ビジュアルデータ差分",
-        "er_diagram": "ER 図",
         "profiling": "クエリプロファイリング",
         "custom_safety_rules": "カスタム安全ルール",
         "audit_advanced": "高度な監査ログ",
@@ -969,7 +964,6 @@
         "export_xlsx": "XLSX エクスポート",
         "export_parquet": "Parquet エクスポート",
         "query_library_advanced": "高度なクエリライブラリ",
-        "virtual_relations_auto_suggest": "仮想リレーション自動提案",
         "data_time_travel": "データタイムトラベル",
         "bulk_edit_unlimited": "無制限の一括編集",
         "data_contracts": "データコントラクト",
@@ -979,7 +973,8 @@
         "schema_diff": "スキーマ差分",
         "query_replay": "クエリリプレイ",
         "column_masking": "列のマスキング",
-        "branches": "無制限のローカルブランチ"
+        "branches": "無制限のローカルブランチ",
+        "federation": "クロスデータベースフェデレーション"
       },
       "devOverrideTitle": "開発用ライセンスオーバーライド",
       "devOverrideDescription": "開発テスト用にライセンスティアをオーバーライドします。アプリ再起動時にリセットされます。",
@@ -1870,7 +1865,8 @@
     "toggleSandbox": "サンドボックスモードの切り替え",
     "pressToClose": "? または Esc で閉じる",
     "exitZenMode": "Zen モードを終了",
-    "aiInlineEdit": "インライン AI 編集"
+    "aiInlineEdit": "インライン AI 編集",
+    "toggleSidebar": "サイドバーの表示／非表示"
   },
   "toolbar": {
     "moreActions": "その他のアクション",
@@ -2142,13 +2138,13 @@
     "welcome": {
       "title": "QoreDB へようこそ",
       "subtitle": "現代のための万能データベースクライアント。",
-      "tagline": "16 ドライバー · SQL + NoSQL · Rust 高速 · ローカルファースト",
+      "tagline": "34 ドライバー · SQL + NoSQL · Rust 高速 · ローカルファースト",
       "next": "ツアーを開始"
     },
     "capabilities": {
       "title": "QoreDB でできること",
       "subtitle": "データベース作業のすべてを一つのアプリで — ツールを切り替える必要はありません。",
-      "driversTitle": "16 のネイティブドライバー",
+      "driversTitle": "34 のネイティブドライバー",
       "driversDesc": "PostgreSQL、MySQL、SQL Server、SQLite、DuckDB、CockroachDB、ClickHouse、MongoDB、Redis — そしてさらに多くのデータベースに対応。",
       "aiTitle": "AI アシスタント",
       "aiDesc": "完全なスキーマコンテキストで SQL/MQL を生成・修正・説明します。OpenAI、Anthropic、またはローカルの Ollama キーをご利用ください。",
@@ -2174,14 +2170,14 @@
       "subtitle": "QoreDB はオープンソースです。Pro は費用対効果の高いワークロード向けです。",
       "freeLabel": "無料",
       "freeFor": "個人プロジェクトと探索用",
-      "freeBullet1": "全 16 のデータベースドライバー",
+      "freeBullet1": "全 34 のデータベースドライバー",
       "freeBullet2": "クエリエディタ、ノートブック、ER 図",
-      "freeBullet3": "自分の AI キーを持ち込み可能",
+      "freeBullet3": "マイグレーション、クエリライブラリ、グローバル検索",
       "proLabel": "Pro",
       "proFor": "プロフェッショナルな作業向け",
       "proBullet1": "サンドボックスモード、データタイムトラベル、ビジュアル差分",
       "proBullet2": "高度な監査ログ、プロファイリング、カスタム安全ルール",
-      "proBullet3": "データコントラクト、インスタントデータ API、高度なエクスポート",
+      "proBullet3": "自分のキーで使う AI、データベースをまたぐクエリ、インスタントデータ API",
       "footnote": "Pro は一回払いの永続ライセンスです。Team はシート単位のサブスクリプションです。"
     },
     "workspace": {
@@ -2596,7 +2592,6 @@
       "file": {
         "label": "ファイル",
         "newConnection": "新しい接続",
-        "newWindow": "新しいウィンドウ",
         "openNotebook": "ノートブックを開く...",
         "settings": "設定",
         "quit": "終了"
@@ -2611,9 +2606,7 @@
       "data": {
         "label": "データ",
         "refresh": "テーブルを更新",
-        "import": "インポート...",
-        "export": "エクスポート...",
-        "commit": "トランザクションをコミット"
+        "export": "エクスポート..."
       },
       "tools": {
         "label": "ツール",
@@ -2834,26 +2827,19 @@
           "bullet2": "追加・削除・変更されたセルを検出",
           "bullet3": "差分を CSV、JSON、または SQL パッチとしてエクスポート"
         },
-        "er_diagram": {
-          "title": "ER 図",
-          "description": "テーブル、外部キー、リレーションをインタラクティブな図として可視化します。",
-          "bullet1": "任意のスキーマサイズへの自動レイアウト",
-          "bullet2": "クリックでテーブルにジャンプ",
-          "bullet3": "PNG または SVG としてエクスポート"
-        },
         "audit_advanced": {
           "title": "高度な監査ログ",
-          "description": "ワークスペース全体のクエリ、ミューテーション、接続をすべて追跡します。",
+          "description": "QoreDB から実行したクエリと変更をすべて記録し、検索できます。",
           "bullet1": "無制限の履歴（Core は 50 件まで）",
-          "bullet2": "ユーザー、ドライバー、重要度でフィルタ",
+          "bullet2": "環境、ステータス、テキストでフィルタ",
           "bullet3": "CSV または JSON にエクスポート"
         },
         "profiling": {
           "title": "クエリプロファイリング",
-          "description": "クエリごとのタイミング、実行計画、リソースヒントを表示します。",
-          "bullet1": "EXPLAIN ANALYZE の並列表示",
+          "description": "実行したクエリの応答時間、遅いクエリ、傾向を表示します。",
+          "bullet1": "レイテンシのパーセンタイルと遅いクエリ",
           "bullet2": "インデックス不足を検出",
-          "bullet3": "実行結果を時系列で比較"
+          "bullet3": "遅くなったクエリを通知"
         },
         "ai": {
           "title": "AI アシスタント",
@@ -2865,14 +2851,14 @@
         "export_xlsx": {
           "title": "Excel エクスポート",
           "description": "フォーマット付きのネイティブ .xlsx に結果を直接エクスポートします。",
-          "bullet1": "マルチシートエクスポート",
+          "bullet1": "Excel と LibreOffice でそのまま開けます",
           "bullet2": "型対応のカラム",
           "bullet3": "大きな結果セットをストリーミング"
         },
         "export_parquet": {
           "title": "Parquet エクスポート",
           "description": "分析パイプライン向けに列指向の Parquet 形式にエクスポートします。",
-          "bullet1": "Snappy、gzip、zstd 圧縮対応",
+          "bullet1": "Snappy 圧縮",
           "bullet2": "型付きのスキーマを保持",
           "bullet3": "チャンク単位でストリーミング"
         },
@@ -2885,43 +2871,36 @@
         },
         "query_library_advanced": {
           "title": "高度なクエリライブラリ",
-          "description": "保存したクエリを整理、検索、パラメータ化できます。",
-          "bullet1": "フォルダ、タグ、スニペット",
-          "bullet2": "変数とプロンプト",
-          "bullet3": "チーム内で共有可能"
-        },
-        "virtual_relations_auto_suggest": {
-          "title": "リレーション自動提案",
-          "description": "スキーマが宣言していない場合に、外部キーの可能性を検出します。",
-          "bullet1": "テーブル間のヒューリスティックマッチング",
-          "bullet2": "確認して仮想リレーションとして保持",
-          "bullet3": "ER 図と JOIN ワークフローを強化"
+          "description": "保存したクエリを整理し、パラメータ化できます。",
+          "bullet1": "フォルダとタグ",
+          "bullet2": "型と既定値を持つ変数",
+          "bullet3": "共有のためのインポートとエクスポート"
         },
         "data_time_travel": {
           "title": "データタイムトラベル",
-          "description": "テーブルの過去の状態を検査、差分確認、復元できます。",
-          "bullet1": "オンデマンドのスナップショット",
-          "bullet2": "任意時点のブラウジング",
-          "bullet3": "行またはテーブル全体を復元"
+          "description": "QoreDB で変更した行の履歴を、変更前後の値とともに表示します。",
+          "bullet1": "テーブルごと、行ごとのタイムライン",
+          "bullet2": "実行前に確認できるロールバック SQL",
+          "bullet3": "PostgreSQL、互換データベース、SQLite に対応"
         },
         "bulk_edit_unlimited": {
           "title": "無制限の一括編集",
           "description": "一度のバッチで数百行を編集できます — Core は 5 行まで。",
           "bullet1": "バッチ更新を安全に実行",
           "bullet2": "コミット前にプレビュー",
-          "bullet3": "ワンクリックでロールバック"
+          "bullet3": "選択範囲全体に 1 つの値"
         },
         "data_contracts": {
           "title": "データコントラクト",
-          "description": "データベース全体のスキーマ不変条件を定義して適用できます。",
-          "bullet1": "破壊的な変更を早期に検出",
-          "bullet2": "接続のたびにチェックを実行",
-          "bullet3": "リリースをまたいでバージョン管理"
+          "description": "データが守るべきルールを定義し、検証します。",
+          "bullet1": "一意性、範囲、外部キー、カスタム SQL",
+          "bullet2": "グリッドでの編集後に再検証",
+          "bullet3": "Git で共有できる YAML ファイル"
         },
         "instant_api": {
           "title": "インスタントデータ API",
-          "description": "任意のテーブルをローカルで REST または GraphQL エンドポイントとして公開できます。",
-          "bullet1": "設定ゼロ",
+          "description": "クエリをローカルで REST エンドポイントとして公開できます。",
+          "bullet1": "エンドポイントごとのトークンと OpenAPI ドキュメント",
           "bullet2": "デフォルトは読み取り専用",
           "bullet3": "プロトタイプとデモに最適"
         },
@@ -2945,13 +2924,19 @@
           "bullet1": "SQLite・DuckDB データベースの無制限のブランチ",
           "bullet2": "列ごとのマスク設定",
           "bullet3": "競合やマスク値を含まないマイグレーションとデータスクリプト"
+        },
+        "federation": {
+          "title": "データベースをまたぐクエリ",
+          "description": "複数の接続のテーブルを 1 つの SQL クエリで結合します。",
+          "bullet1": "PostgreSQL、MySQL、SQL Server、SQLite、MongoDB など",
+          "bullet2": "クエリが使う列だけを読み取り",
+          "bullet3": "マスクした列はマスクされたまま"
         }
       }
     },
     "features": {
       "sandbox": "サンドボックスモードには Pro ライセンスが必要です。",
       "visual_diff": "ビジュアルデータ差分には Pro ライセンスが必要です。",
-      "er_diagram": "ER 図には Pro ライセンスが必要です。",
       "audit_advanced": "高度な監査ログには Pro ライセンスが必要です。",
       "profiling": "クエリプロファイリングには Pro ライセンスが必要です。",
       "ai": "AI アシスタントには Pro ライセンスが必要です。",
@@ -2959,7 +2944,6 @@
       "export_parquet": "Parquet エクスポートには Pro ライセンスが必要です。",
       "custom_safety_rules": "カスタム安全ルールには Pro ライセンスが必要です。",
       "query_library_advanced": "高度なクエリライブラリには Pro ライセンスが必要です。",
-      "virtual_relations_auto_suggest": "仮想リレーションの自動提案には Pro ライセンスが必要です。",
       "federation": "クロスデータベースフェデレーションには Pro ライセンスが必要です。",
       "query_replay": "クエリリプレイには Pro ライセンスが必要です。",
       "column_masking": "列のマスキングには Pro ライセンスが必要です。",
@@ -4220,7 +4204,8 @@
     "confirm": {
       "deleteTitle": "契約「{{name}}」を削除しますか？",
       "deleteBody": "契約ファイルとその履歴は完全に削除されます。"
-    }
+    },
+    "alert": "この変更によりコントラクト「{{name}}」が満たされなくなりました"
   },
   "instantApi": {
     "title": "Instant Data API",
@@ -4396,5 +4381,39 @@
       "installed": "プラグイン「{{name}}」をインストールしました"
     },
     "unsigned": "署名なし"
+  },
+  "appLock": {
+    "title": "アプリのロック",
+    "description": "起動時と一定時間操作がないときにパスワードを求めます。",
+    "scope": "パスワードは QoreDB のウィンドウを保護します。認証情報はシステムのキーチェーンに保存されたままです。ロックすると Instant Data API は停止します。忘れたパスワードは復元できません。",
+    "delay": "操作がないときにロック",
+    "never": "しない",
+    "lockNow": "今すぐロック",
+    "set": "パスワードを設定",
+    "change": "パスワードを変更",
+    "remove": "パスワードを削除",
+    "removeDescription": "QoreDB は再びパスワードなしで開くようになります。",
+    "rules": "12 文字以上で、数字と記号を含めてください。復元できないため、大切に保管してください。",
+    "current": "現在のパスワード",
+    "new": "新しいパスワード",
+    "confirm": "新しいパスワード（確認）",
+    "password": "パスワード",
+    "tooShort": "パスワードは 12 文字以上にしてください。",
+    "tooSimple": "パスワードには数字と記号をそれぞれ 1 文字以上含めてください。",
+    "mismatch": "パスワードが一致しません。",
+    "wrongPassword": "パスワードが正しくありません。",
+    "checking": "確認中…",
+    "lockedTitle": "QoreDB はロックされています",
+    "unlock": "ロックを解除",
+    "confirmTitle": "パスワードを確認",
+    "confirmDescription": "この接続を編集すると、保存されたパスワードが読み込まれます。",
+    "done": {
+      "set": "アプリのロックを有効にしました",
+      "change": "パスワードを変更しました",
+      "remove": "アプリのロックを無効にしました"
+    },
+    "minutes_other": "{{count}} 分",
+    "keychainUnavailable": "パスワードが保存されているシステムのキーチェーンが応答しません。キーチェーンのロックを解除するか、QoreDB の使用を許可してから、もう一度お試しください。",
+    "retry": "再試行"
   }
 }

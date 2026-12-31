@@ -103,6 +103,7 @@ import { useTheme } from './hooks/useTheme';
 import { useTourManager } from './hooks/useTourManager';
 import { useWebviewGuards } from './hooks/useWebviewGuards';
 import { describeBranchError } from './lib/branches';
+import { supportsSandbox } from './lib/connection/driverCapabilities';
 import { Driver, getDriverMetadata } from './lib/connection/drivers';
 import { buildQualifiedTableName } from './lib/ddl';
 import { getDocsUrl, getDriverDocsPath, getSiteUrl } from './lib/externalLinks';
@@ -110,6 +111,7 @@ import { notify } from './lib/notify';
 import { splitContributionId } from './lib/plugins';
 import type { HistoryEntry } from './lib/query/history';
 import type { QueryLibraryItem } from './lib/query/queryLibrary';
+import { lockApp, useAppLock } from './lib/stores/appLockStore';
 import { confirmDialog } from './lib/stores/confirmStore';
 import {
   handleEditConnection,
@@ -164,6 +166,7 @@ import {
 import { getRoutineTemplate } from './lib/templates/routineTemplates';
 import { getEventTemplate, getTriggerTemplate } from './lib/templates/triggerTemplates';
 import { openExternal } from './lib/transport';
+import { useLicense } from './providers/LicenseProvider';
 import { usePluginOutput } from './providers/PluginOutputProvider';
 import { usePlugins } from './providers/PluginProvider';
 import { useSessionContext } from './providers/SessionProvider';
@@ -173,6 +176,8 @@ import { useWorkspace } from './providers/WorkspaceProvider';
 export function AppLayout() {
   const { t } = useTranslation();
   const { resolvedTheme, toggleTheme } = useTheme();
+  const canLock = useAppLock().hasPassword;
+  const { isFeatureEnabled } = useLicense();
   useWebviewGuards();
   const {
     width: sidebarWidth,
@@ -368,6 +373,9 @@ export function AppLayout() {
     openTab(createMigrationsTab(activeNamespace));
   }, [activeNamespace, openTab]);
 
+  const canOpenErDiagram = Boolean(
+    sessionId && activeNamespace && getDriverMetadata(driver).supportsSQL
+  );
   const handleOpenErDiagram = useCallback(() => {
     if (!sessionId || !activeNamespace) return;
 
@@ -625,6 +633,7 @@ export function AppLayout() {
   }, [sessionId, activeConnection?.id]);
 
   const { exitSandbox, exitDialog: sandboxExitDialog } = useSandboxExit(sessionId);
+  const canUseSandbox = supportsSandbox(driver);
   const handleToggleSandbox = useCallback(() => {
     if (!sessionId) {
       notify.error(t('query.noConnectionError'));
@@ -634,11 +643,16 @@ export function AppLayout() {
       exitSandbox();
       return;
     }
+    if (!canUseSandbox) return;
+    if (!isFeatureEnabled('sandbox')) {
+      notify.info(t('license.features.sandbox'));
+      return;
+    }
     activateSandbox(sessionId);
     if (activeConnection?.environment === 'staging') notify.warning(t('sandbox.envWarningStaging'));
     if (activeConnection?.environment === 'production')
       notify.warning(t('sandbox.envWarningProduction'));
-  }, [activeConnection?.environment, exitSandbox, sessionId, t]);
+  }, [activeConnection?.environment, canUseSandbox, exitSandbox, isFeatureEnabled, sessionId, t]);
 
   useEffect(() => {
     window.addEventListener(UI_EVENT_TOGGLE_SANDBOX, handleToggleSandbox);
@@ -654,11 +668,15 @@ export function AppLayout() {
               label: t('features.notebooks.name'),
               sublabel: t('features.notebooks.description'),
             },
-            {
-              id: 'feat_sandbox',
-              label: t('features.sandbox.name'),
-              sublabel: t('features.sandbox.description'),
-            },
+            ...(canUseSandbox
+              ? [
+                  {
+                    id: 'feat_sandbox',
+                    label: t('features.sandbox.name'),
+                    sublabel: t('features.sandbox.description'),
+                  },
+                ]
+              : []),
             {
               id: 'feat_federation',
               label: t('features.federation.name'),
@@ -684,16 +702,15 @@ export function AppLayout() {
               label: t('features.aiAssistant.name'),
               sublabel: t('features.aiAssistant.description'),
             },
-            {
-              id: 'feat_er',
-              label: t('features.erDiagram.name'),
-              sublabel: t('features.erDiagram.description'),
-            },
-            {
-              id: 'feat_virtual_relations',
-              label: t('features.virtualRelations.name'),
-              sublabel: t('features.virtualRelations.description'),
-            },
+            ...(canOpenErDiagram
+              ? [
+                  {
+                    id: 'feat_er',
+                    label: t('features.erDiagram.name'),
+                    sublabel: t('features.erDiagram.description'),
+                  },
+                ]
+              : []),
             {
               id: 'feat_replay',
               label: t('features.queryReplay.name'),
@@ -701,7 +718,7 @@ export function AppLayout() {
             },
           ]
         : [],
-    [sessionId, t]
+    [sessionId, canOpenErDiagram, canUseSandbox, t]
   );
 
   const paletteCommands = useMemo(
@@ -768,6 +785,7 @@ export function AppLayout() {
         label: t('palette.openSettings'),
         shortcut: getShortcut(',', { symbol: true }),
       },
+      ...(canLock ? [{ id: 'cmd_lock_app', label: t('appLock.lockNow') }] : []),
       { id: 'cmd_open_docs', label: t('common.documentation') },
       { id: 'cmd_open_getting_started', label: t('common.gettingStarted') },
       ...(sessionId
@@ -808,6 +826,7 @@ export function AppLayout() {
       plugins,
       activeConnection,
       activeBranch,
+      canLock,
     ]
   );
 
@@ -844,6 +863,9 @@ export function AppLayout() {
               return;
             }
             openTab(createChatTab());
+            return;
+          case 'cmd_lock_app':
+            void lockApp();
             return;
           case 'cmd_open_library':
             setLibraryModalOpen(true);
@@ -972,7 +994,7 @@ export function AppLayout() {
             setSettingsOpen(true);
             return;
           case 'feat_er':
-          case 'feat_virtual_relations':
+            handleOpenErDiagram();
             return;
         }
       }
@@ -990,6 +1012,7 @@ export function AppLayout() {
       queryDrafts,
       handleConnected,
       handleOpenDiff,
+      handleOpenErDiagram,
       handleOpenNotebook,
       handleToggleSandbox,
       refreshSidebar,
@@ -1026,17 +1049,13 @@ export function AppLayout() {
             onOpenReplay={sessionId ? () => openTab(createReplayTab()) : undefined}
             onOpenFederation={sessionId ? () => openTab(createFederationTab()) : undefined}
             onOpenMigrations={handleOpenMigrations}
-            onOpenErDiagram={
-              sessionId && activeNamespace && getDriverMetadata(driver).supportsSQL
-                ? handleOpenErDiagram
-                : undefined
-            }
+            onOpenErDiagram={canOpenErDiagram ? handleOpenErDiagram : undefined}
             onToggleSidebar={toggleSidebar}
             onRefreshData={canRefreshData ? () => emitUiEvent(UI_EVENT_REFRESH_TABLE) : undefined}
             onExportData={
               canExportData ? () => emitUiEvent(UI_EVENT_EXPORT_DATA, { format: 'csv' }) : undefined
             }
-            onToggleSandbox={sessionId ? handleToggleSandbox : undefined}
+            onToggleSandbox={sessionId && canUseSandbox ? handleToggleSandbox : undefined}
             sandboxActive={sandboxActive}
             onToggleZenMode={toggleZenMode}
             readOnly={activeConnection?.read_only || false}
@@ -1547,10 +1566,12 @@ function AppContent({
   if (activeTab?.type === 'federation') {
     return (
       <div className="flex-1 min-h-0 flex flex-col">
-        <FederationViewer
-          key={activeTab.id}
-          initialQuery={queryDrafts[activeTab.id] ?? activeTab.initialQuery}
-        />
+        <LicenseGate feature="federation">
+          <FederationViewer
+            key={activeTab.id}
+            initialQuery={queryDrafts[activeTab.id] ?? activeTab.initialQuery}
+          />
+        </LicenseGate>
       </div>
     );
   }

@@ -503,6 +503,7 @@ pub trait DataEngine: Send + Sync {
             explain: self.supports_explain(),
             explain_prefix: self.explain_prefix().map(str::to_string),
             maintenance: self.supports_maintenance(),
+            row_history: self.supports_safe_row_capture(),
             pagination: self.pagination_capability(),
         }
     }

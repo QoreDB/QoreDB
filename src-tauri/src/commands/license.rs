@@ -22,6 +22,16 @@ pub(crate) fn sync_pro_detection(state: &crate::AppState) {
     state.interceptor.set_pro_detection(pro);
 }
 
+/// Asked for by each command that a licence pays for: the interface alone can
+/// be bypassed. What reads, stops or deletes stays open without one.
+pub(crate) async fn require_pro(state: &SharedState, message: &str) -> Result<(), String> {
+    let tier = state.lock().await.license_manager.effective_status().tier;
+    match tier.includes(LicenseTier::Pro) {
+        true => Ok(()),
+        false => Err(message.to_string()),
+    }
+}
+
 #[tauri::command]
 pub async fn activate_license(
     state: State<'_, SharedState>,
@@ -39,10 +49,12 @@ pub async fn activate_license(
 #[tauri::command]
 pub async fn get_license_status(state: State<'_, SharedState>) -> Result<LicenseStatus, String> {
     let mut state = state.lock().await;
-    state
+    let status = state
         .license_manager
         .load_status()
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    sync_pro_detection(&state);
+    Ok(status)
 }
 
 #[tauri::command]

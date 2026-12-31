@@ -17,8 +17,10 @@ QoreDB is a desktop application (Tauri/Rust) that connects to user databases. Th
 
 - **Threat**: Malware on the user's machine stealing saved passwords.
 - **Mitigation**:
-  - Credentials are stored in the OS Keychain (via `keyring` crate) or inside `vault.enc` (encrypted at rest with Argon2id key derivation and AES-256-GCM when a master password is configured), never in plain text files.
+  - Credentials are stored in the OS Keychain (via `keyring` crate) or, on a server without one, inside `vault.enc` (`XChaCha20-Poly1305`, key derived from `QORE_VAULT_KEY` with Argon2id), never in plain text files.
   - Access to OS Keychain entries is governed by the operating system's unlocked login keychain policy; QoreDB does not enforce a separate biometric/TouchID prompt on every read.
+  - **App lock** (optional, Settings > Security): a password is asked at startup, on demand and after a chosen time without activity. Locking covers the window, refuses the commands that read a stored secret, open a connection or start a backup, and stops the Instant Data API. Open sessions, their transactions and the queries that run are kept. Editing a connection more than five minutes after the last unlock asks for the password again.
+  - **Limit of the app lock**: it protects an unattended window. Only the Argon2id hash of the password is stored, in the OS keychain; the credentials are not encrypted with it, so someone who controls the unlocked OS session can still read or remove keychain entries. A forgotten password cannot be recovered from the application; removing the entry `qoredb` / `__master_password_hash__` from the keychain and restarting removes the lock. If the keychain does not answer at startup, a window that had a password stays covered until it does.
   - Internal memory uses `Sensitive<String>` to redact passwords in logs/debug output.
 
 ### 2. Accidental Data Destruction
@@ -98,7 +100,7 @@ QoreDB is a desktop application (Tauri/Rust) that connects to user databases. Th
   - **Backups are not masked**: the database's own tools write them (`pg_dump`, `mysqldump`, …), outside the masking layer, so the file holds the real values. The dialog warns when the connection has masking rules.
   - Masking is hygiene against accidental exposure, not an access control for someone writing SQL in the editor: free queries match rules by column name only, so `SELECT email AS e` shows the value to the user. Database grants and views remain the boundary. Keyset pagination cursors carry the values of their ordering columns, a masked primary key included.
   - Source fetches of a federated query run the planner's generated `SELECT` directly on each session: the audit log holds one entry for the federated query, not one per source.
-  - The app's master-password lock is not shared: the server reads secrets from the OS keyring directly, so a vault locked in the app stays readable by an agent as long as the keyring is unlocked. The exposure flag is the effective gate.
+  - The app lock is not shared: the server reads secrets from the OS keyring directly, so a vault locked in the app stays readable by an agent as long as the keyring is unlocked. The exposure flag is the effective gate.
   - Query results are returned to the agent and may be sent to a remote model by the client; only columns covered by masking rules are hidden.
 
 ## Local Data Directory (`app_data_dir`) Governance

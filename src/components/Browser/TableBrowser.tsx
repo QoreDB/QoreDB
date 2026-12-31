@@ -60,7 +60,11 @@ import { recordTableVisit } from '@/lib/tableInsights';
 import { cn } from '@/lib/utils';
 import { useInfiniteTableData } from '../../hooks/useInfiniteTableData';
 import { useSchemaCache } from '../../hooks/useSchemaCache';
-import { isDocumentDatabase, isMySqlFamily } from '../../lib/connection/driverCapabilities';
+import {
+  isDocumentDatabase,
+  isMySqlFamily,
+  supportsSandbox,
+} from '../../lib/connection/driverCapabilities';
 import { Driver, getDriverMetadata } from '../../lib/connection/drivers';
 import {
   applySandboxChanges,
@@ -842,16 +846,18 @@ export function TableBrowser({
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <SandboxToggle
-            sessionId={sessionId}
-            environment={environment}
-            onToggle={active => {
-              setSandboxActive(active);
-              if (active) {
-                setChangesPanelOpen(true);
-              }
-            }}
-          />
+          {supportsSandbox(driver) && (
+            <SandboxToggle
+              sessionId={sessionId}
+              environment={environment}
+              onToggle={active => {
+                setSandboxActive(active);
+                if (active) {
+                  setChangesPanelOpen(true);
+                }
+              }}
+            />
+          )}
 
           {sandboxActive && sandboxChanges.length > 0 && (
             <Button
@@ -881,7 +887,7 @@ export function TableBrowser({
             <Plus size={14} />
             {t('common.insert')}
           </Button>
-          {onOpenTimeTravel && (
+          {onOpenTimeTravel && driverCapabilities?.row_history !== false && (
             <Button
               variant="ghost"
               size="sm"

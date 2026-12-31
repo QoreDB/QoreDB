@@ -32,7 +32,7 @@ DBeaver, pgAdmin, phpMyAdmin do the job — but they feel slow, dated, and full 
 | | |
 |---|---|
 | ⚡ **Native performance** | Rust + Tauri. No Electron tax — small binary, instant startup, low memory. ~25% faster on real workloads than the previous baseline (Apple Silicon). |
-| 🔒 **Local-first & secure** | Credentials in your OS keychain (optional Argon2id app lock and encrypted fallback vault). Dev/Staging/Prod guards, dangerous query detection, read-only mode. |
+| 🔒 **Local-first & secure** | Credentials in your OS keychain, optional app lock with a password (Argon2id). Dev/Staging/Prod guards, dangerous query detection, read-only mode. |
 | 🕵️ **Zero telemetry** | No analytics SDK ships in the binary — nothing to opt out of. Your data, queries and credentials never leave your machine. Crash reports stay on disk until *you* choose to share one, and log exports are scrubbed of credentials. The only outbound call is the GitHub update check: it never fires before you've been through onboarding, and you can switch it off. |
 | 🧩 **SQL + NoSQL, unified** | One UI for PostgreSQL, MySQL, MariaDB, TiDB, SingleStore, YugabyteDB, SQL Server, Azure SQL, SQLite, DuckDB, StarRocks, Doris, Synapse, Snowflake, BigQuery, CockroachDB, ClickHouse, MongoDB, Redis, Valkey, Dragonfly, KeyDB, Garnet, Cassandra, ScyllaDB, Elasticsearch and OpenSearch — plus first-class support for Supabase, Neon, PlanetScale, Amazon DocumentDB, Amazon Keyspaces, MotherDuck and TimescaleDB. |
 | 📓 **Notebooks built-in** | Executable SQL/Mongo + Markdown documents with parameters, charts and Git-diffable `.qnb` files. |
@@ -109,8 +109,8 @@ DBeaver, pgAdmin, phpMyAdmin do the job — but they feel slow, dated, and full 
 - **SQL editor** — Syntax highlighting, formatting, snippets, multi-statement execution, ad-hoc query parameters (`$1`, `:param`, `@param`, `{{param}}`)
 - **MongoDB editor** — Autocomplete (collections, methods, operators), real-time JSON linter, aggregation pipeline validation with stage classification and examples
 - **QoreQuery** — Type-safe multi-dialect query builder (JOINs, subqueries, aggregates, CAST, COALESCE, LIKE/ILIKE) targeting PostgreSQL, MySQL, SQLite, DuckDB and SQL Server
-- **Query library** — Folders, tags, JSON import/export, reusable queries
-- **ER diagram** — Interactive schema graph with isolate/focus workflows _[Pro]_
+- **Query library** — Save, search and rerun your queries, favorites included; folders, tags, typed variables and JSON import/export in Pro
+- **ER diagram** — Interactive schema graph with isolate/focus workflows
 - **Visual DDL editor** — Full CREATE and ALTER TABLE from the UI: columns, foreign keys, indexes, check constraints with live driver-specific SQL preview
 - **Explain Plan visualization** — Interactive execution plan tree with cost highlighting (PostgreSQL, MySQL, SQL Server)
 - **Visual data diff** — Unified comparison of table/query results with CSV, JSON, and SQL patch export (`INSERT`/`UPDATE`/`DELETE`) _[Pro]_
@@ -126,12 +126,12 @@ DBeaver, pgAdmin, phpMyAdmin do the job — but they feel slow, dated, and full 
 - **Advanced column filters** — `contains`, `regex`, `greater than`, `between` and more across every driver
 - **Inline editing** — Edit rows directly in SQL and NoSQL datasets
 - **Bulk edit** — Multi-row column updates from the grid with live SQL preview (≤ 5 rows in Core, more in Pro)
-- **Time Travel** — Browse the history of any row with a visual timeline, diff between any two points, preview Rollback SQL before reverting _[Pro]_
+- **Time Travel** — History of the rows you change in QoreDB, by table and by row, with their values before and after and the Rollback SQL to review; PostgreSQL, Supabase, Neon, TimescaleDB, YugabyteDB and SQLite _[Pro]_
 - **Blob/binary viewer** — Hex / base64 / image preview (PNG, JPEG, GIF, SVG, BMP, ICO) with copy-as-data-URI
 - **CSV import** — Automatic separator/encoding detection, column mapping, preview before import
 - **Transaction management** — Toggle autocommit, explicit Commit/Rollback, active transaction indicator
 - **Export pipeline** — CSV, JSON, SQL, HTML, self-contained HTML (+ XLSX/Parquet in Pro)
-- **Cross-database federation** — Query and join across active connections via DuckDB
+- **Cross-database federation** — Query and join across active connections via DuckDB _[Pro]_
 - **Sandbox mode** — Stage grid edits locally, review the generated DML, then apply or export it; SQL editor queries are not sandboxed
 - **Local branches** — Copy a SQLite or DuckDB database to your machine with its sensitive columns replaced, change anything in the copy, then see every row and schema change, conflicts with the original included. One branch at a time in Core; unlimited branches, masking column by column, and a generated migration and data script in Pro
 - **Query Replay Lab** — Record a set of queries while you work, replay it after a migration or against another connection, and get a report of what broke, what returns a different row count, what changed in content and what got slower; open the baseline ↔ run diff from any report row. Sets are shared through Git and carry expectations, never result rows _[Pro UI; headless CI execution via `qore replay`]_.
@@ -144,7 +144,7 @@ DBeaver, pgAdmin, phpMyAdmin do the job — but they feel slow, dated, and full 
 <details>
 <summary><b>Data quality &amp; integration</b></summary>
 
-- **Data Contracts** — Declarative YAML assertions (12 rule types: NOT NULL %, regex, range, unique, FK integrity, custom SQL) executed as generated SQL, with a health dashboard, notebook cell and post-mutation alert hook _[Pro UI; headless CI execution via `qore contract`]_.
+- **Data Contracts** — Declarative YAML assertions (12 rule types: NOT NULL %, regex, range, unique, FK integrity, custom SQL) executed as generated SQL, with a health dashboard, notebook cell and an alert when a change made in the grid breaks a rule _[Pro UI; headless CI execution via `qore contract`]_.
 - **Instant Data API** — Expose parameterized SQL queries as read-only REST endpoints on `127.0.0.1` (up to 64 endpoints, configurable `page_size` clamping, 30s query execution timeout), with Bearer auth, rate limiting, OpenAPI 3.1 generation, non-destructive endpoint updates and one-shot token regeneration _[Pro]_
 - **Data Generator** — Schema-aware test/seed data (column types, string lengths, single-column uniqueness and foreign keys honored), realistic values, configurable volume, SQL preview then direct execution or `.sql` export _[Pro]_
 </details>
@@ -182,7 +182,8 @@ DBeaver, pgAdmin, phpMyAdmin do the job — but they feel slow, dated, and full 
 <details>
 <summary><b>Security &amp; reliability</b></summary>
 
-- **Secure vault** — Native OS keychain storage + optional Argon2id app lock and encrypted fallback vault
+- **Secure vault** — Native OS keychain storage; on a server without one, a file encrypted with XChaCha20-Poly1305
+- **App lock** — Optional password asked at startup, after a period of inactivity or on demand
 - **SSH tunneling** — Native OpenSSH client with proxy jump support, key file or SSH agent authentication
 - **PostgreSQL client certificates** — CA certificate, client certificate and private key for `verify-ca` / `verify-full` and mutual TLS
 - **SQL Server Windows authentication** — NTLM (username/password) and SSPI/Kerberos (integrated, no credentials)
@@ -191,7 +192,6 @@ DBeaver, pgAdmin, phpMyAdmin do the job — but they feel slow, dated, and full 
 - **Universal Query Interceptor** — Central hooks for safety, audit and profiling
 - **Audit logging** — Sensitive content redaction in logs, stable SHA-256 query fingerprint per entry, JSONL/CSV export of the retained audit trail (10,000 rolling entries by default, configurable)
 - **Connection resilience** — Automatic reconnection, health monitoring, smart keep-alive
-- **Background job manager** — Async execution for long-running tasks with error recovery
 </details>
 
 <details>
@@ -234,10 +234,10 @@ DBeaver, pgAdmin, phpMyAdmin do the job — but they feel slow, dated, and full 
 | | **QoreDB** | DBeaver | TablePlus | pgAdmin |
 |---|---|---|---|---|
 | Open source core | ✅ Apache 2.0 | ⚪ Community | ❌ No | ✅ Yes |
-| Multi-database (SQL + NoSQL) | ✅ 31 databases | ✅ Yes | ⚪ Limited | ❌ PG only |
+| Multi-database (SQL + NoSQL) | ✅ 34 databases | ✅ Yes | ⚪ Limited | ❌ PG only |
 | Native performance | ✅ Rust/Tauri | ❌ Java/Swing | ✅ Native | ❌ Web-based |
 | Local-first / no cloud | ✅ Yes | ✅ Yes | ✅ Yes | ✅ Yes |
-| Encrypted credential vault | ✅ Keychain + Argon2id | ⚪ Basic | ✅ Keychain | ❌ No |
+| Encrypted credential vault | ✅ Keychain + app lock | ⚪ Basic | ✅ Keychain | ❌ No |
 | Production safety guards | ✅ Yes | ❌ No | ⚪ Partial | ❌ No |
 | Sandbox mode + migrations | ✅ Pro | ❌ No | ❌ No | ❌ No |
 | Versioned schema migrations | ✅ Yes | ❌ No | ❌ No | ❌ No |

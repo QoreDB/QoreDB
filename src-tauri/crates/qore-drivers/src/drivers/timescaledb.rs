@@ -190,6 +190,21 @@ impl DataEngine for TimescaleDbDriver {
         pg_compat::query_table(&self.sessions, session, namespace, table, options).await
     }
 
+    fn supports_safe_row_capture(&self) -> bool {
+        true
+    }
+
+    async fn query_table_for_capture(
+        &self,
+        session: SessionId,
+        namespace: &Namespace,
+        table: &str,
+        options: TableQueryOptions,
+    ) -> EngineResult<PaginatedQueryResult> {
+        pg_compat::capture_read::query_table(&self.sessions, session, namespace, table, options)
+            .await
+    }
+
     async fn peek_foreign_key(
         &self,
         session: SessionId,

@@ -40,6 +40,14 @@ export type ContractRunEvent =
   | { type: 'failed'; run_id: string; contract_id: string; error: string };
 
 export const CONTRACT_RUN_EVENT = 'contract:run';
+/** Sent after a change made in the grid, when a contract of its table fails. */
+export const CONTRACT_ALERT_EVENT = 'contract:alert';
+
+export interface ContractAlert {
+  contract_name: string;
+  /** Rules that passed the last time; empty when they already failed. */
+  regressed_rules: string[];
+}
 
 export async function listContracts(): Promise<ContractMeta[]> {
   return invoke('list_contracts');

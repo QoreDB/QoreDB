@@ -150,7 +150,7 @@ export const AppOverlays = memo(function AppOverlays({
         onClose={() => setNewsletterPromptOpen(false)}
       />
       <ProActivationDialog />
-      <CrashReportOverlay />
+      <CrashReportOverlay held={showOnboarding || whatsNewOpen || newsletterPromptOpen} />
     </>
   );
 });

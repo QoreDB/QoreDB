@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ChordModifier, KeyChord } from './types';
+import type { ChordModifier, KeyChord, ShortcutDefinition, ShortcutId } from './types';
 
 export function chordMatches(event: KeyboardEvent, chord: KeyChord): boolean {
   const wantsMod = chord.modifiers.includes('mod');
@@ -24,6 +24,19 @@ export function chordMatches(event: KeyboardEvent, chord: KeyChord): boolean {
 export function normalizeKey(key: string): string {
   if (key.length === 1) return key.toLowerCase();
   return key;
+}
+
+/**
+ * The shortcut an event triggers. On the same chord, the one the user chose
+ * wins over a default, which may have been added after their choice.
+ */
+export function findShortcut(
+  event: KeyboardEvent,
+  definitions: readonly ShortcutDefinition[],
+  bindings: Record<ShortcutId, KeyChord>
+): ShortcutDefinition | undefined {
+  const matches = definitions.filter(def => chordMatches(event, bindings[def.id]));
+  return matches.find(def => !chordsEqual(bindings[def.id], def.defaultChord)) ?? matches[0];
 }
 
 /** Stable serialization for equality / map keys. */

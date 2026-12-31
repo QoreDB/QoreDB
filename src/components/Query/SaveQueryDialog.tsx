@@ -33,6 +33,7 @@ import {
 } from '@/lib/query/queryLibrary';
 
 import { getWorkspaceState, useWorkspaceStore } from '@/lib/stores/workspaceStore';
+import { useLicense } from '@/providers/LicenseProvider';
 
 const VARIABLE_TYPES: QueryVariable['type'][] = ['text', 'number', 'date', 'select'];
 
@@ -65,6 +66,8 @@ export function SaveQueryDialog({
   defaultFolderId = null,
 }: SaveQueryDialogProps) {
   const { t } = useTranslation();
+  const { isFeatureEnabled } = useLicense();
+  const isAdvanced = isFeatureEnabled('query_library_advanced');
   const projectId = useWorkspaceStore(state => state.projectId);
   const [origin, setOrigin] = useState(projectId);
   const [readError, setReadError] = useState(false);
@@ -132,7 +135,7 @@ export function SaveQueryDialog({
         isFavorite,
         driver,
         database,
-        variables: detectedVars.length > 0 ? variableDefs : undefined,
+        variables: isAdvanced && detectedVars.length > 0 ? variableDefs : undefined,
       });
       toast.success(t('library.saved'));
       close();
@@ -166,71 +169,75 @@ export function SaveQueryDialog({
             />
           </div>
 
-          <div className="grid gap-2">
-            <Label>{t('library.fields.folder')}</Label>
-            <div className="flex gap-2">
-              <Select
-                value={folderMode}
-                onValueChange={value => setFolderMode(value as FolderMode)}
-              >
-                <SelectTrigger className="w-40">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="existing">{t('library.folderMode.existing')}</SelectItem>
-                  <SelectItem value="new">{t('library.folderMode.new')}</SelectItem>
-                </SelectContent>
-              </Select>
-
-              {folderMode === 'existing' ? (
-                <Select
-                  value={folderId ?? '__none__'}
-                  onValueChange={value => setFolderId(value === '__none__' ? null : value)}
-                >
-                  <SelectTrigger className="flex-1">
-                    <SelectValue placeholder={t('library.placeholders.folder')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">{t('library.folder.none')}</SelectItem>
-                    {folders.map(folder => (
-                      <SelectItem key={folder.id} value={folder.id}>
-                        {folder.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : (
-                <Input
-                  className="flex-1"
-                  value={newFolderName}
-                  onChange={e => setNewFolderName(e.target.value)}
-                  placeholder={t('library.placeholders.newFolder')}
-                />
-              )}
-            </div>
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="ql-tags">{t('library.fields.tags')}</Label>
-            <Input
-              id="ql-tags"
-              value={tagsRaw}
-              onChange={e => setTagsRaw(e.target.value)}
-              placeholder={t('library.placeholders.tags')}
-            />
-            {parsedTags.length > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {parsedTags.map(tag => (
-                  <span
-                    key={tag}
-                    className="text-[11px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground border border-border"
+          {isAdvanced && (
+            <>
+              {' '}
+              <div className="grid gap-2">
+                <Label>{t('library.fields.folder')}</Label>
+                <div className="flex gap-2">
+                  <Select
+                    value={folderMode}
+                    onValueChange={value => setFolderMode(value as FolderMode)}
                   >
-                    {tag}
-                  </span>
-                ))}
+                    <SelectTrigger className="w-40">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="existing">{t('library.folderMode.existing')}</SelectItem>
+                      <SelectItem value="new">{t('library.folderMode.new')}</SelectItem>
+                    </SelectContent>
+                  </Select>
+
+                  {folderMode === 'existing' ? (
+                    <Select
+                      value={folderId ?? '__none__'}
+                      onValueChange={value => setFolderId(value === '__none__' ? null : value)}
+                    >
+                      <SelectTrigger className="flex-1">
+                        <SelectValue placeholder={t('library.placeholders.folder')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">{t('library.folder.none')}</SelectItem>
+                        {folders.map(folder => (
+                          <SelectItem key={folder.id} value={folder.id}>
+                            {folder.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      className="flex-1"
+                      value={newFolderName}
+                      onChange={e => setNewFolderName(e.target.value)}
+                      placeholder={t('library.placeholders.newFolder')}
+                    />
+                  )}
+                </div>
               </div>
-            )}
-          </div>
+              <div className="grid gap-2">
+                <Label htmlFor="ql-tags">{t('library.fields.tags')}</Label>
+                <Input
+                  id="ql-tags"
+                  value={tagsRaw}
+                  onChange={e => setTagsRaw(e.target.value)}
+                  placeholder={t('library.placeholders.tags')}
+                />
+                {parsedTags.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {parsedTags.map(tag => (
+                      <span
+                        key={tag}
+                        className="text-[11px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground border border-border"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
 
           <div className="flex items-center gap-2">
             <Checkbox
@@ -243,7 +250,7 @@ export function SaveQueryDialog({
             </Label>
           </div>
 
-          {detectedVars.length > 0 && (
+          {isAdvanced && detectedVars.length > 0 && (
             <div className="grid gap-2">
               <Label>{t('library.variables.detected')}</Label>
               <p className="text-xs text-muted-foreground">{t('library.variables.detectedHint')}</p>

@@ -146,14 +146,15 @@ fn check_tier(payload: &LicensePayload) -> Result<(), LicenseError> {
 
 fn check_expiration(payload: &LicensePayload) -> Result<(), LicenseError> {
     // A missing `expires_at` denotes a perpetual license.
-    if let Some(ref expires_at) = payload.expires_at {
-        if let Ok(exp) = expires_at.parse::<DateTime<Utc>>() {
-            if Utc::now() > exp {
-                return Err(LicenseError::Expired);
-            }
-        }
+    match payload.expires_at.as_deref().is_some_and(is_past) {
+        true => Err(LicenseError::Expired),
+        false => Ok(()),
     }
-    Ok(())
+}
+
+pub(super) fn is_past(date: &str) -> bool {
+    date.parse::<DateTime<Utc>>()
+        .is_ok_and(|date| Utc::now() > date)
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use super::*;
 use qore_core::branch::{ColumnMask, RowChangeKind};
 use qore_core::substitution::{Substitution, carries_mask};
 use qore_core::traits::DataEngine;
-use qore_core::types::ConnectionConfig;
+use qore_core::types::{ConnectionConfig, QueryId};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -349,4 +349,22 @@ async fn changes_and_literals_are_exact() {
         .unwrap();
     assert_eq!(counts, ChangeCounts::default());
     assert!(literal(&Cell::Text("1".into()), "UNION(n INTEGER, t VARCHAR)").is_none());
+}
+
+#[tokio::test]
+async fn a_copy_leaves_the_settings_of_the_session() {
+    let fixture = Fixture::new("CREATE TABLE t(id INTEGER PRIMARY KEY, email VARCHAR)");
+    let session = fixture.session("it's source", false).await;
+    let setting = async || {
+        let sql = "SELECT current_setting('temp_directory')";
+        let read = fixture.driver.execute(session, sql, QueryId::new()).await;
+        format!("{:?}", read.unwrap().rows[0].values)
+    };
+    let before = setting().await;
+    fixture
+        .copy_from(session, vec![mask("t", "email", "email")])
+        .await
+        .unwrap();
+    assert_eq!(setting().await, before);
+    fixture.driver.disconnect(session).await.unwrap();
 }

@@ -388,6 +388,27 @@ impl RedisDriver {
         })
     }
 
+    /// A plain `SET` would make a key that expires permanent.
+    async fn replace_string(
+        conn: &mut redis::aio::MultiplexedConnection,
+        key: &str,
+        value: &str,
+    ) -> redis::RedisResult<()> {
+        let mut set = redis::cmd("SET");
+        set.arg(key).arg(value);
+        let kept = set.clone().arg("KEEPTTL").query_async::<()>(conn).await;
+        let Err(error) = kept else { return Ok(()) };
+        if error.kind() != redis::ErrorKind::ResponseError {
+            return Err(error);
+        }
+        // Before Redis 6.
+        let left: i64 = redis::cmd("PTTL").arg(key).query_async(conn).await?;
+        if left > 0 {
+            set.arg("PX").arg(left);
+        }
+        set.query_async(conn).await
+    }
+
     async fn read_hash_page(
         conn: &mut redis::aio::MultiplexedConnection,
         key: &str,
@@ -1839,10 +1860,7 @@ impl DataEngine for RedisDriver {
         match type_str.as_str() {
             "string" => {
                 let value = Self::require_column(data, "value")?;
-                redis::cmd("SET")
-                    .arg(key)
-                    .arg(&value)
-                    .query_async::<String>(&mut *conn)
+                Self::replace_string(&mut conn, key, &value)
                     .await
                     .map_err(|e| EngineError::execution_error(e.to_string()))?;
             }

@@ -368,6 +368,32 @@ async fn redis_counts_what_it_deletes() -> EngineResult<()> {
 }
 
 #[tokio::test]
+async fn redis_keeps_the_expiry_of_an_edited_string() -> EngineResult<()> {
+    let Some((driver, session, _)) =
+        connect_or_skip(connect_redis().await, Service::Redis, "expiry")?
+    else {
+        return Ok(());
+    };
+    let key = unique_name("expiring");
+    let namespace = Namespace::new("db0");
+    let run = async |command: String| driver.execute(session, &command, QueryId::new()).await;
+    run(format!("SET {key} before EX 100")).await?;
+    let data = row(&[("value", Value::Text("after".into()))]);
+    driver
+        .update_row(session, &namespace, &key, &row(&[]), &data)
+        .await?;
+    let left = run(format!("TTL {key}")).await?;
+    assert!(
+        matches!(left.rows[0].values[0], Value::Int(1..=100)),
+        "{left:?}"
+    );
+    let value = run(format!("GET {key}")).await?;
+    assert!(format!("{value:?}").contains("after"));
+    run(format!("DEL {key}")).await?;
+    driver.disconnect(session).await
+}
+
+#[tokio::test]
 async fn redis_reads_a_command_as_it_is_typed() -> EngineResult<()> {
     let Some((driver, session, _)) =
         connect_or_skip(connect_redis().await, Service::Redis, "commands")?

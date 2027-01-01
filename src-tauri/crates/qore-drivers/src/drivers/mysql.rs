@@ -51,6 +51,9 @@ pub struct MySqlSession {
     pub transaction_conn: Mutex<Option<PoolConnection<MySql>>>,
     pub active_queries: Mutex<HashMap<QueryId, u64>>,
     pinned: PinnedConnections<PoolConnection<MySql>>,
+    /// Asked once per script: in between, it would reset what `ROW_COUNT()` tells
+    /// of the previous statement.
+    pinned_ids: Mutex<HashMap<QueryId, u64>>,
     read_only: AtomicBool,
     read_only_transactions: OnceCell<bool>,
     binary_columns: BinaryColumns,
@@ -63,6 +66,7 @@ impl MySqlSession {
             transaction_conn: Mutex::new(None),
             active_queries: Mutex::new(HashMap::new()),
             pinned: PinnedConnections::default(),
+            pinned_ids: Mutex::new(HashMap::new()),
             read_only: AtomicBool::new(read_only),
             read_only_transactions: OnceCell::new(),
             binary_columns: BinaryColumns::default(),
@@ -462,7 +466,11 @@ impl MySqlDriver {
         query: &str,
         query_id: QueryId,
     ) -> EngineResult<GuardedConnection<'a, MySql>> {
-        let connection_id = Self::fetch_connection_id(conn).await?;
+        let known = session.pinned_ids.lock().await.get(&query_id).copied();
+        let connection_id = match known {
+            Some(id) => id,
+            None => Self::fetch_connection_id(conn).await?,
+        };
         session
             .active_queries
             .lock()
@@ -2626,6 +2634,12 @@ impl DataEngine for MySqlDriver {
         Self::apply_namespace_on_conn(&mut conn, &namespace.cloned(), "").await?;
         // Asked now: it ends the transaction of the connection.
         self.guards_reads(&mysql_session, &mut conn).await?;
+        let connection_id = Self::fetch_connection_id(&mut conn).await?;
+        mysql_session
+            .pinned_ids
+            .lock()
+            .await
+            .insert(query_id, connection_id);
         mysql_session.pinned.insert(query_id, conn);
         Ok(true)
     }
@@ -2636,6 +2650,7 @@ impl DataEngine for MySqlDriver {
         query_id: QueryId,
     ) -> EngineResult<bool> {
         let mysql_session = self.get_session(session).await?;
+        mysql_session.pinned_ids.lock().await.remove(&query_id);
         if let Some(mut conn) = mysql_session.pinned.remove(query_id).await {
             Self::roll_back(&mut conn).await;
         }

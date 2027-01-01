@@ -1973,7 +1973,7 @@ impl DataEngine for SqliteDriver {
         let mut conn = sqlite_session.acquire().await?;
         // What the script leaves behind must not reach the other queries. A
         // database in memory only lasts as long as its connection.
-        if sqlite_session.db_path != ":memory:" {
+        if !Self::is_in_memory(&sqlite_session.db_path) {
             conn.close_on_drop();
         }
         sqlite_session.pinned.insert(query_id, conn);
@@ -2433,6 +2433,20 @@ mod tests {
         let driver = SqliteDriver::new();
         let session = driver.connect(&config(":memory:", false)).await.unwrap();
         (driver, session, Namespace::new("main"))
+    }
+
+    #[tokio::test]
+    async fn a_script_leaves_a_database_in_memory_as_it_is() {
+        for name in [":memory:", "sqlite::memory:", " :memory: "] {
+            let driver = SqliteDriver::new();
+            let session = driver.connect(&config(name, false)).await.unwrap();
+            let run = async |sql: &str| driver.execute(session, sql, QueryId::new()).await;
+            run("CREATE TABLE t (id INT)").await.unwrap();
+            let script = QueryId::new();
+            assert!(driver.pin_connection(session, None, script).await.unwrap());
+            driver.release_connection(session, script).await.unwrap();
+            run("SELECT * FROM t").await.unwrap();
+        }
     }
 
     #[tokio::test]

@@ -1659,7 +1659,7 @@ pub struct ColumnFilter {
 pub struct TableQueryOptions {
     /// Page number (1-indexed; `0` also maps to the first page for compatibility)
     pub page: Option<u32>,
-    /// Page size (default: 50, max: 10000)
+    /// Page size (default: 50, max: [`MAX_PAGE_SIZE`])
     pub page_size: Option<u32>,
     /// Column to sort by
     pub sort_column: Option<String>,
@@ -1703,6 +1703,10 @@ pub struct TableQueryOptions {
     pub query_id: Option<QueryId>,
 }
 
+/// Every row of a list without a total order comes from one read: its rows
+/// change places from one page to the next.
+pub const MAX_PAGE_SIZE: u32 = 100_000;
+
 impl TableQueryOptions {
     /// Effective page number
     pub fn effective_page(&self) -> u32 {
@@ -1711,7 +1715,7 @@ impl TableQueryOptions {
 
     /// Effective page size
     pub fn effective_page_size(&self) -> u32 {
-        self.page_size.unwrap_or(50).clamp(1, 10000)
+        self.page_size.unwrap_or(50).clamp(1, MAX_PAGE_SIZE)
     }
 
     /// SQL OFFSET for pagination

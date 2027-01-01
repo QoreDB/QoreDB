@@ -1859,6 +1859,12 @@ impl DataEngine for DuckDbDriver {
                 let next_cursor = paginated
                     .has_more
                     .then(|| {
+                        // Sorted in the order of its declaration, compared as
+                        // the text shown.
+                        let mut types = plan.boundary_types(&paginated.result);
+                        if types.any(|(data_type, _)| data_type.starts_with("ENUM")) {
+                            return None;
+                        }
                         let last = paginated.result.rows.last()?;
                         let columns: Vec<String> = paginated
                             .result

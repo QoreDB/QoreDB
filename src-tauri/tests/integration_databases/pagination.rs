@@ -215,6 +215,13 @@ async fn embedded_engines_show_rows_without_a_value() -> EngineResult<()> {
         let path = embedded_path("nulls", id);
         let session = driver.connect(&embedded_config(id, &path)).await?;
         let namespace = driver.list_namespaces(session).await?.remove(0);
+        if id == "duckdb" {
+            let declared: [(&str, &[&str]); 1] = [("ENUM('z', 'm', 'a')", &["'z'", "'m'", "'a'"])];
+            let path = embedded_path("declared", id);
+            let session = driver.connect(&embedded_config(id, &path)).await?;
+            types_of_an_engine(driver.as_ref(), session, &namespace, &declared, &[]).await;
+            let _ = std::fs::remove_file(path);
+        }
         sql_engine(driver.as_ref(), session, namespace).await;
         let _ = std::fs::remove_file(path);
     }
@@ -445,6 +452,18 @@ async fn clickhouse_rows_sharing_a_key() -> EngineResult<()> {
     }
     run(format!("INSERT INTO {table} VALUES (9, 900, 1)")).await?;
     every_row_is_shown(driver.as_ref(), session, &namespace, &name, "tenant", 61).await;
+    let (_, first) = page(
+        driver.as_ref(),
+        session,
+        &namespace,
+        &name,
+        TableQueryOptions::default(),
+    )
+    .await;
+    assert_eq!(
+        first.ordering_guarantee,
+        qore_core::types::OrderingGuarantee::Stable
+    );
 
     let row = |column: &str, value| RowData {
         columns: [(column.to_string(), value)].into(),

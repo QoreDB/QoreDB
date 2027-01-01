@@ -527,3 +527,24 @@ async fn substitutes_and_added_columns_are_recognised() {
         .unwrap();
     assert_eq!((counts.inserted, counts.total()), (1, 1));
 }
+
+#[tokio::test]
+async fn a_reference_that_sqlite_cannot_check_does_not_prevent_a_copy() {
+    let fixture = Fixture::new(
+        "CREATE TABLE people(id INTEGER PRIMARY KEY, email TEXT);
+         CREATE TABLE users(email TEXT PRIMARY KEY);
+         CREATE TABLE \"some \"\"notes\"(email TEXT REFERENCES people(email));
+         CREATE TABLE logins(email TEXT REFERENCES users(email));
+         INSERT INTO people VALUES (1, 'ann@secret.io');
+         INSERT INTO users VALUES ('ann@secret.io');
+         INSERT INTO \"some \"\"notes\" VALUES ('ann@secret.io');
+         INSERT INTO logins VALUES ('ann@secret.io')",
+    )
+    .await;
+    let masks = ["people", "users", "some \"notes", "logins"];
+    let masks = masks.map(|table| mask(table, "email", "email"));
+    fixture.copy(masks.into()).await.unwrap();
+    let matching = "SELECT count(*) FROM people JOIN \"some \"\"notes\" USING (email) \
+         JOIN logins USING (email) JOIN users USING (email)";
+    assert_eq!(fixture.numbers("copy.db", matching).await, [1]);
+}

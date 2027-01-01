@@ -714,12 +714,6 @@ fn copy(
         .unwrap_or_default();
     detach(conn, COPY);
     detach(conn, MASKS);
-    // It would otherwise write original values beside the source when it runs
-    // out of memory.
-    let spill = request.target.with_file_name("spill");
-    if let Some(spill) = spill.to_str() {
-        execute(conn, &format!("SET temp_directory = {}", quote_text(spill)))?;
-    }
     let copied = execute(
         conn,
         &format!(

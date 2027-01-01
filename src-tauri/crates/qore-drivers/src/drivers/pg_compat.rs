@@ -506,12 +506,28 @@ async fn untrack_query(pg: &PgCompatSession, query_id: Option<QueryId>) {
     }
 }
 
-pub async fn fetch_backend_pid(conn: &mut PgConnection) -> EngineResult<i32> {
+async fn backend_pid(conn: &mut PgConnection) -> Result<i32, sqlx::Error> {
     // CockroachDB returns the same 32 bits as a `bigint`.
     sqlx::query_scalar("SELECT pg_backend_pid()::int4")
         .fetch_one(conn)
         .await
+}
+
+pub async fn fetch_backend_pid(conn: &mut PgConnection) -> EngineResult<i32> {
+    backend_pid(conn)
+        .await
         .map_err(|e| EngineError::execution_error(pg_error_message(&e)))
+}
+
+/// `SET TRANSACTION` must come before any query of its transaction.
+fn sets_transaction(query: &str) -> bool {
+    let mut words = safety::strip_leading_sql_noise(query).split_whitespace();
+    let mut is_next = |expected: &str| {
+        words
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case(expected))
+    };
+    is_next("SET") && is_next("TRANSACTION")
 }
 
 // Connection lifecycle
@@ -619,8 +635,18 @@ async fn guard_statement<'a>(
     query: &str,
     query_id: QueryId,
 ) -> EngineResult<GuardedConnection<'a, Postgres>> {
-    let backend_pid = fetch_backend_pid(conn).await?;
-    track_query(pg, Some(query_id), backend_pid).await;
+    const IN_FAILED_TRANSACTION: &str = "25P02";
+    if !sets_transaction(query) {
+        match backend_pid(conn).await {
+            Ok(pid) => track_query(pg, Some(query_id), pid).await,
+            // The server now only takes what ends the transaction, or goes back
+            // to a savepoint: nothing can be asked before it.
+            Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some(IN_FAILED_TRANSACTION) => {
+                return Ok(GuardedConnection::Plain(&mut ***conn));
+            }
+            Err(e) => return Err(EngineError::execution_error(pg_error_message(&e))),
+        }
+    }
 
     let is_pooled = matches!(conn, StatementConnection::Pooled(_));
     let is_pinned = matches!(conn, StatementConnection::Pinned(_));
@@ -647,24 +673,17 @@ async fn guard_statement<'a>(
 /// The statements of a script share their transactions, and what they set: each
 /// cannot have a read-only transaction of its own.
 async fn refuse_writes(conn: &mut PgConnection, driver_id: &str, query: &str) -> EngineResult<()> {
-    const IN_FAILED_TRANSACTION: &str = "25P02";
     if matches!(
         safety::transaction_control(driver_id, query),
         Some(TransactionControl::Commit | TransactionControl::Rollback)
     ) {
         return Ok(());
     }
-    match sqlx::query("SET default_transaction_read_only = on")
+    sqlx::query("SET default_transaction_read_only = on")
         .execute(conn)
         .await
-    {
-        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some(IN_FAILED_TRANSACTION) => {
-            Ok(())
-        }
-        result => result
-            .map(|_| ())
-            .map_err(|e| EngineError::execution_error(pg_error_message(&e))),
-    }
+        .map(|_| ())
+        .map_err(|e| EngineError::execution_error(pg_error_message(&e)))
 }
 
 async fn finish_statement(conn: GuardedConnection<'_, Postgres>) -> EngineResult<()> {
@@ -783,13 +802,17 @@ async fn stream_rows(
     sender: &StreamSender,
 ) -> EngineResult<u64> {
     // While the rows stream, the connection is busy, and it may be the only one.
-    // A query that cannot be prepared reports it below, when it runs.
     let ctx = match (&mut *conn)
         .prepare(sqlx::AssertSqlSafe(query).into_sql_str())
         .await
     {
         Ok(statement) => load_decode_context(&mut *conn, statement.columns()).await,
-        Err(_) => DecodeContext::default(),
+        // Running it again would tell of the transaction that this failure aborts.
+        Err(e) => {
+            let error = pg_error_message(&e);
+            let _ = sender.send(StreamEvent::Error(error.clone())).await;
+            return Err(EngineError::execution_error(error));
+        }
     };
 
     let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(&mut *conn);

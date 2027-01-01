@@ -11,8 +11,9 @@ use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::DataEngine;
 use qore_core::types::{
     CancelSupport, CollectionList, CollectionListOptions, ColumnFilter, ConnectionConfig,
-    FilterOperator, Namespace, PaginatedQueryResult, PaginationCapability, QueryId, QueryResult,
-    RowData, SessionId, SnapshotSupport, TableQueryOptions, TableSchema, Value,
+    FilterOperator, Namespace, OrderingGuarantee, PaginatedQueryResult, PaginationCapability,
+    QueryId, QueryResult, RowData, SessionId, SnapshotSupport, TableQueryOptions, TableSchema,
+    Value,
 };
 use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
@@ -248,7 +249,9 @@ impl DataEngine for ClickHouseDriver {
             };
             order.push(format!("{} {dir}", quote_ident(col)));
         }
-        order.extend(table_order(&client, namespace, table).await?);
+        let total_order = table_order(&client, namespace, table).await?;
+        let is_total = total_order.iter().any(|column| column == PART_OFFSET);
+        order.extend(total_order);
         let mut sql = format!("SELECT * FROM {qualified}{condition}");
         if !order.is_empty() {
             sql.push_str(&format!(" ORDER BY {}", order.join(", ")));
@@ -256,9 +259,12 @@ impl DataEngine for ClickHouseDriver {
         sql.push_str(&format!(" LIMIT {fetch_size} OFFSET {offset}"));
 
         let result = self.execute(session, &sql, QueryId::new()).await?;
-        Ok(PaginatedQueryResult::from_optional_total(
-            result, total, page, page_size,
-        ))
+        let mut paginated =
+            PaginatedQueryResult::from_optional_total(result, total, page, page_size);
+        if is_total {
+            paginated.ordering_guarantee = OrderingGuarantee::Stable;
+        }
+        Ok(paginated)
     }
 
     async fn cancel(&self, _session: SessionId, query_id: Option<QueryId>) -> EngineResult<()> {
@@ -592,6 +598,9 @@ fn filter_condition(filter: &ColumnFilter, declared: &str) -> EngineResult<Strin
     })
 }
 
+/// With `_part`, tells every row apart.
+const PART_OFFSET: &str = "_part_offset";
+
 async fn table_order(
     client: &ClickHouseClient,
     namespace: &Namespace,
@@ -614,7 +623,7 @@ async fn table_order(
             order.push(key.clone());
         }
         if is_true(&row.values, 2) {
-            order.extend(["_part".to_string(), "_part_offset".to_string()]);
+            order.extend(["_part".to_string(), PART_OFFSET.to_string()]);
         }
     }
     Ok(order)

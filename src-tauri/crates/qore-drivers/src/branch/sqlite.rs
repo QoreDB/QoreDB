@@ -546,11 +546,27 @@ impl Copy<'_> {
     }
 
     async fn broken_references(&mut self, schema: &str) -> EngineResult<usize> {
-        Ok(
-            fetch(self.conn, &format!("PRAGMA {schema}.foreign_key_check"))
-                .await?
-                .len(),
+        let tables = fetch(
+            self.conn,
+            &format!(
+                "SELECT replace(name, '\"', '\"\"') FROM {schema}.sqlite_schema \
+                 WHERE type = 'table' ORDER BY name"
+            ),
         )
+        .await?;
+        let mut broken = 0;
+        for table in &tables {
+            let name: String = get(table, 0)?;
+            let check = format!("PRAGMA {schema}.foreign_key_check(\"{name}\")");
+            match fetch(self.conn, &check).await {
+                Ok(rows) => broken += rows.len(),
+                Err(error) if is_cancelled(&error) => return Err(error),
+                // SQLite accepts a reference to columns without a unique key, or
+                // to an absent module, and then checks nothing.
+                Err(_) => {}
+            }
+        }
+        Ok(broken)
     }
 }
 

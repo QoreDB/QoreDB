@@ -7,6 +7,7 @@ use super::*;
 use qore_core::traits::StreamEvent;
 use qore_service::context::ServiceContext;
 use qore_service::query::{ExecuteOutcome, execute, preflight};
+use qore_service::script::Script;
 
 struct Editor {
     ctx: ServiceContext,
@@ -290,6 +291,54 @@ fn single_connection(config: &ConnectionConfig) -> ConnectionConfig {
     }
 }
 
+/// PostgreSQL then refuses everything, except what ends the transaction or goes
+/// back to a savepoint.
+async fn a_failed_transaction_can_go_back(editor: &Editor) {
+    let table = unique_name("back");
+    let insert = |value: i32| format!("INSERT INTO {table} VALUES ({value})");
+    editor.run(&format!("CREATE TABLE {table} (a INT)")).await;
+    editor.run("BEGIN").await;
+    editor
+        .run("/* first */ SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+        .await;
+    editor.run(&insert(1)).await;
+    editor.run("SAVEPOINT here").await;
+    let error = editor.fail("SELECT absent").await;
+    assert!(error.contains("absent"), "{error}");
+    let error = editor.fail("SELECT 1").await;
+    assert!(error.contains("aborted"), "{error}");
+    editor.run("ROLLBACK TO SAVEPOINT here").await;
+    editor.run(&insert(2)).await;
+    editor.run("COMMIT").await;
+    assert_eq!(editor.rows(&format!("SELECT * FROM {table}")).await, 2);
+
+    // A script that goes on after an error, as an import can.
+    let driver = editor.driver().await;
+    let script = Script::start(driver, editor.session, None, QueryId::new())
+        .await
+        .unwrap();
+    let blocks = [
+        ("BEGIN", true),
+        (&*insert(3), true),
+        ("SELECT absent", false),
+        ("COMMIT", false),
+        ("BEGIN", true),
+        (&*insert(4), true),
+        ("SELECT absent", false),
+        ("ROLLBACK", true),
+        ("BEGIN", true),
+        (&*insert(5), true),
+        ("COMMIT", true),
+    ];
+    for (statement, is_ok) in blocks {
+        let result = script.run(None, statement).await;
+        assert_eq!(result.is_ok(), is_ok, "{statement}: {result:?}");
+    }
+    script.finish().await.unwrap();
+    assert_eq!(editor.rows(&format!("SELECT * FROM {table}")).await, 3);
+    editor.run(&format!("DROP TABLE {table}")).await;
+}
+
 #[tokio::test]
 async fn postgres_editor_sessions() -> EngineResult<()> {
     let config = postgres_config();
@@ -309,6 +358,7 @@ async fn postgres_editor_sessions() -> EngineResult<()> {
         .await?;
     assert!(matches!(&level.rows[0].values[0], Value::Text(level) if level == "serializable"));
     editor.run("ROLLBACK").await;
+    a_failed_transaction_can_go_back(&editor).await;
 
     let single = single_connection(&config);
     let editor = Editor::open(&single, Some(Service::Postgres))
@@ -384,6 +434,11 @@ async fn mysql_editor_sessions() -> EngineResult<()> {
         let table = unique_name("own");
         let own = async |sql: &str| editor.send(&sql.replace("$t", &table), 20_000).await.0;
         assert!(own("CREATE TABLE $t(a int) ENGINE = InnoDB").await.success);
+        let told =
+            own("INSERT INTO $t VALUES (7), (8), (9); SELECT ROW_COUNT(); DELETE FROM $t").await;
+        assert!(told.success, "{:?}", told.error);
+        let written = &told.extra_results[0].rows[0].values[0];
+        assert!(matches!(written, Value::Int(3)), "{written:?}");
         let lost = own("SET autocommit = 0; INSERT INTO $t VALUES (1)").await;
         assert!(lost.error.unwrap().contains("without COMMIT"));
         for kept in [

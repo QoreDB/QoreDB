@@ -132,11 +132,11 @@ DBeaver, pgAdmin, phpMyAdmin do the job — but they feel slow, dated, and full 
 - **Transaction management** — Toggle autocommit, explicit Commit/Rollback, active transaction indicator
 - **Export pipeline** — CSV, JSON, SQL, HTML, self-contained HTML (+ XLSX/Parquet in Pro)
 - **Cross-database federation** — Query and join across active connections via DuckDB _[Pro]_
-- **Sandbox mode** — Stage grid edits locally, review the generated DML, then apply or export it; SQL editor queries are not sandboxed
+- **Sandbox mode** — Stage grid edits locally, review the generated DML, then apply or export it; SQL editor queries are not sandboxed _[Pro]_
 - **Local branches** — Copy a SQLite or DuckDB database to your machine with its sensitive columns replaced, change anything in the copy, then see every row and schema change, conflicts with the original included. One branch at a time in Core; unlimited branches, masking column by column, and a generated migration and data script in Pro
 - **Query Replay Lab** — Record a set of queries while you work, replay it after a migration or against another connection, and get a report of what broke, what returns a different row count, what changed in content and what got slower; open the baseline ↔ run diff from any report row. Sets are shared through Git and carry expectations, never result rows _[Pro UI; headless CI execution via `qore replay`]_.
 - **Migrations Manager** — Versioned `.sql` schema migrations in `.qoredb/migrations/`, shared through Git, applied with per-statement safety checks, transactional rollback when the driver supports it (MySQL/MariaDB DDL is non-transactional), **Migration Blast Radius** (DDL hazard detection, audit traffic & workspace impact analysis, and live data preflight checks), and an applied-state history table (+ schema-diff generation, drift detection and Prod↔Staging schema diff in Pro)
-- **Backup &amp; restore** — Visual wrappers around `pg_dump`, `mysqldump`, `mongodump` and `sqlite3 .dump`, with streaming logs, cancel mid-run and tool-path overrides
+- **Backup &amp; restore** — Visual wrappers around `pg_dump`, `mysqldump`, `mongodump` and `sqlite3 .dump`, and DuckDB exports, with streaming logs, cancel mid-run and tool-path overrides
 - **Query result cache** — Recent table navigation served instantly from a local cache, auto-invalidated when you change data through QoreDB
 - **Plugin system** — Declarative plugins contribute SQL snippet packs, connection templates, color themes and result viewers; executable plugins run sandboxed WebAssembly (fuel and memory budgets, strict opt-in capability consent, plugin-folder FS scope and HTTP host allow-list, optional sha256 integrity) for query hooks, commands, cell context-menu actions and structured cell previews
 </details>
@@ -190,7 +190,7 @@ DBeaver, pgAdmin, phpMyAdmin do the job — but they feel slow, dated, and full 
 - **Environment safety** — Dev/Staging/Prod guards, dangerous query detection with single-use backend confirmation tokens, read-only mode
 - **Query rate limiting** — Per-connection guardrail against accidental runaway query loops
 - **Universal Query Interceptor** — Central hooks for safety, audit and profiling
-- **Audit logging** — Sensitive content redaction in logs, stable SHA-256 query fingerprint per entry, JSONL/CSV export of the retained audit trail (10,000 rolling entries by default, configurable)
+- **Audit logging** — Sensitive content redaction in logs, stable SHA-256 query fingerprint per entry, 10,000 rolling entries by default, configurable (+ filters and JSON, JSONL or CSV export in Pro)
 - **Connection resilience** — Automatic reconnection, health monitoring, smart keep-alive
 </details>
 
@@ -312,7 +312,8 @@ sudo apt-get install -y \
 | Shortcut | Action |
 |---|---|
 | `Cmd/Ctrl + K` | Global search |
-| `Cmd/Ctrl + N` | New query tab |
+| `Cmd/Ctrl + N` | New connection |
+| `Cmd/Ctrl + T` | New query tab |
 | `Cmd/Ctrl + W` | Close current tab |
 | `Cmd/Ctrl + Enter` | Execute query |
 | `Cmd/Ctrl + S` | Save |

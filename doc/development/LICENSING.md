@@ -41,7 +41,7 @@ rg -l '^// SPDX-License-Identifier: BUSL-1.1' src src-tauri --glob '*.ts' --glob
 | Profiling and alerts | `qore-service/src/interceptor/{profiling,regression,n_plus_one,alerts}.rs`, `src/providers/InterceptorAlertsProvider.tsx` |
 | Index suggestions | `src/lib/query/indexSuggestions.ts`, `src/components/Results/IndexSuggestions.tsx` |
 | Schema diff | `qore-service/src/schema_diff/`, schema-diff command, `src-tauri/tests/integration_databases/schema_migrations.rs`; `src/lib/migrations/baselineStore*`, `src/lib/tauri/schema-diff.ts`, `SchemaDeltaView.tsx`, `SchemaDiffViewer.tsx`, workspace-baselines command |
-| Branches | `qore-service/src/branches/{rules,schema,return_script}.rs`, `src/components/Branches/BranchReturnPanel.tsx`; the rest of the feature is Core |
+| Branches | `qore-service/src/branches/{rules,schema,return_rows,return_script}.rs`, `src/components/Branches/BranchReturnPanel.tsx`; the rest of the feature is Core |
 | Column masking | `qore-core/src/masking.rs`, `qore-service/src/masking_guard.rs`, `src/lib/masking*`, `MaskingSection.tsx`, `useColumnMasking.tsx` |
 | Data generation / AI filter | `src/components/Grid/{DataGeneratorDialog,NaturalLanguageFilterBar}.tsx`, `src/lib/dataGenerator.ts`, data-generator command |
 | Instant API | `src/components/InstantApi/`, `src/lib/instantApi/`, `src-tauri/src/api/`, instant-api command |

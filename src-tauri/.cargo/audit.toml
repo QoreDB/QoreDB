@@ -78,10 +78,4 @@ ignore = [
     # rmcp < 3.9 - Streamable HTTP clients buffer response bodies without a size limit.
     # qore-mcp enables only the server and stdio transports; no rmcp client is compiled.
     "RUSTSEC-2026-0462",
-
-    # zbus < 6.9 - a D-Bus message with an unknown header field stops the connection (local DoS).
-    # Transitive via tauri-plugin-opener (Linux only), whose latest release still requires zbus ^5.9.
-    # QoreDB opens a session-bus connection only while it shows a file in the file manager: the
-    # worst case is that this action fails. No 5.x fix exists.
-    "RUSTSEC-2026-0724",
 ]

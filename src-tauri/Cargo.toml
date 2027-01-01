@@ -13,7 +13,6 @@ resolver = "2"
 serde = { version = "1", features = ["derive"] }
 # The order of the keys is that of a MongoDB sort and of a document.
 serde_json = { version = "1", features = [
-    "raw_value",
     "float_roundtrip",
     "preserve_order",
     "raw_value",

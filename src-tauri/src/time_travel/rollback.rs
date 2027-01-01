@@ -410,10 +410,10 @@ impl Writer<'_> {
     }
 
     fn text(&self, text: &str) -> String {
-        let text = text.replace('\'', "''");
         match self.dialect {
-            Some(SqlDialect::SqlServer) => format!("N'{text}'"),
-            _ => format!("'{text}'"),
+            // A backslash stands for itself, whatever the session.
+            None | Some(SqlDialect::Postgres) => format!("'{}'", text.replace('\'', "''")),
+            Some(dialect) => dialect.format_value(&qore_core::types::Value::Text(text.into())),
         }
     }
 }
@@ -654,6 +654,28 @@ mod tests {
 
         let result = generate_rollback_statements(&entries, "postgres", None);
         assert!(result.sql.contains("'O''Brien'"));
+    }
+
+    #[test]
+    fn a_backslash_never_ends_a_text() {
+        let pk = HashMap::from([("id".to_string(), serde_json::json!(1))]);
+        let before = HashMap::from([
+            ("id".to_string(), serde_json::json!(1)),
+            (
+                "name".to_string(),
+                serde_json::json!("C:\\new\\'; DROP TABLE users; --"),
+            ),
+        ]);
+        let entry = make_entry(ChangeOperation::Delete, pk, Some(before), None);
+        for (driver, expected) in [
+            ("mysql", "_utf8mb4 X'433a5c6e6577"),
+            ("singlestore", "'C:\\\\new\\\\''; DROP"),
+            ("postgres", "'C:\\new\\''; DROP"),
+            ("sqlite", "'C:\\new\\''; DROP"),
+        ] {
+            let sql = generate_rollback_statements(&[entry.clone()], driver, None).sql;
+            assert!(sql.contains(expected), "{driver}: {sql}");
+        }
     }
 
     #[test]

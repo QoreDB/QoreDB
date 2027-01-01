@@ -435,10 +435,19 @@ impl ParamDialect {
     }
 }
 
+/// In `5-{{n}}`, a bare sign would open a comment.
+fn number_literal(number: impl ToString) -> String {
+    let number = number.to_string();
+    match number.starts_with('-') {
+        true => format!("({number})"),
+        false => number,
+    }
+}
+
 fn type_param(param: &EndpointParam, raw: &str, dialect: ParamDialect) -> Result<String, ApiError> {
     match param.kind {
         EndpointParamType::String => string_literal(raw, dialect),
-        EndpointParamType::Integer => raw.parse::<i64>().map(|n| n.to_string()).map_err(|_| {
+        EndpointParamType::Integer => raw.parse::<i64>().map(number_literal).map_err(|_| {
             ApiError::BadRequest(format!(
                 "parameter {} must be an integer (got {:?})",
                 param.name, raw
@@ -448,7 +457,7 @@ fn type_param(param: &EndpointParam, raw: &str, dialect: ParamDialect) -> Result
             .parse::<f64>()
             .ok()
             .filter(|n| n.is_finite())
-            .map(|n| n.to_string())
+            .map(number_literal)
             .ok_or_else(|| {
                 ApiError::BadRequest(format!(
                     "parameter {} must be a finite float (got {:?})",
@@ -977,6 +986,31 @@ mod tests {
         vals.insert("city".into(), "O'Hara".into());
         let sql = substitute_params(&e, &vals, ParamDialect::Postgres).unwrap();
         assert_eq!(sql, "SELECT * FROM t WHERE city = E'O\\'Hara'");
+    }
+
+    #[test]
+    fn a_negative_number_opens_no_comment() {
+        let param = |name: &str, kind| EndpointParam {
+            name: name.into(),
+            kind,
+            required: true,
+            default: None,
+        };
+        let e = ep(
+            "SELECT 5-{{n}}, 5-{{x}} FROM t WHERE id = {{id}}",
+            vec![
+                param("n", EndpointParamType::Integer),
+                param("x", EndpointParamType::Float),
+                param("id", EndpointParamType::Integer),
+            ],
+        );
+        let vals = HashMap::from([
+            ("n".to_string(), "-1".to_string()),
+            ("x".to_string(), "-2.5".to_string()),
+            ("id".to_string(), "7".to_string()),
+        ]);
+        let sql = substitute_params(&e, &vals, ParamDialect::Postgres).unwrap();
+        assert_eq!(sql, "SELECT 5-(-1), 5-(-2.5) FROM t WHERE id = 7");
     }
 
     #[test]

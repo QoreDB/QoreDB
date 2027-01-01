@@ -94,6 +94,15 @@ const TEXT_RUNNERS: &[&str] = &[
     "ts_stat",
 ];
 
+/// Smallest, largest or most frequent values of the table that they are given.
+const TABLE_STATISTICS: &[&str] = &[
+    "dm_db_stats_histogram",
+    "pragma_storage_info",
+    "stats_buckets",
+    "stats_topn",
+    "storage_info",
+];
+
 /// Samples of the values of other tables, kept for the query planner.
 const STATISTICS: &[&str] = &[
     "column_statistics",
@@ -177,6 +186,20 @@ pub fn check_agent_query(
             None => Err(not_analysed()),
         };
     };
+
+    if let Some(name) = tokens.iter().find_map(|token| {
+        let name = word(token)?.value.to_lowercase();
+        TABLE_STATISTICS.contains(&name.as_str()).then_some(name)
+    }) {
+        return Err(samples(&name));
+    }
+    // CockroachDB.
+    if let [show, what, ..] = tokens.as_slice()
+        && is_kw(show, "SHOW")
+        && (is_kw(what, "HISTOGRAM") || is_kw(what, "STATISTICS"))
+    {
+        return Err(samples("SHOW"));
+    }
 
     // Matched by name, so values under one name on both sides can be compared.
     if tokens
@@ -263,6 +286,10 @@ fn without_escapes(text: &str) -> String {
 }
 
 const ACTIVE: &str = "Column masking is active on this connection";
+
+fn samples(source: &str) -> String {
+    format!("{ACTIVE}: `{source}` holds samples of the values and is refused.")
+}
 
 fn not_analysed() -> String {
     format!("{ACTIVE} and the query could not be analysed; write it as a plain SELECT.")
@@ -606,9 +633,7 @@ impl Visitor for Guard<'_> {
         if let Some(table) = names.last()
             && STATISTICS.contains(&table.value.to_lowercase().as_str())
         {
-            return ControlFlow::Break(format!(
-                "{ACTIVE}: `{table}` holds samples of the values and is refused."
-            ));
+            return ControlFlow::Break(samples(&table.to_string()));
         }
         self.account(names);
         ControlFlow::Continue(())
@@ -850,6 +875,19 @@ mod tests {
                 "postgres",
                 "SELECT most_common_vals FROM pg_catalog.pg_stats",
             ),
+            ("duckdb", "SELECT stats FROM pragma_storage_info('users')"),
+            ("duckdb", "PRAGMA storage_info('users')"),
+            ("duckdb", "CALL pragma_storage_info('users')"),
+            (
+                "sqlserver",
+                "SELECT range_high_key FROM sys.dm_db_stats_histogram(OBJECT_ID('users'), 2)",
+            ),
+            (
+                "sqlserver",
+                "DBCC SHOW_STATISTICS('users', 'ix') WITH HISTOGRAM",
+            ),
+            ("tidb", "SHOW STATS_TOPN"),
+            ("cockroachdb", "SHOW HISTOGRAM 123"),
             ("postgres", "SELECT id, email FROM users ORDER BY 2"),
             ("postgres", "SELECT * FROM users ORDER BY 2"),
             (

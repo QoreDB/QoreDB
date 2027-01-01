@@ -85,7 +85,8 @@ the user when picking `text` without a matching index.
   classification of the statements.
 - Complete and schema-only backups hold the stored procedures, functions and
   events that the account may read. The dialog says when it may not read some; it
-  cannot know of those that the server hides from the account.
+  cannot know of those that the server hides from the account. Triggers are among
+  them: an account without the `TRIGGER` privilege saves the tables without theirs.
 - The sessions of QoreDB set `NO_BACKSLASH_ESCAPES`: a backslash in a quoted text
   is a backslash, so `'a\nb'` holds no line break and `'it\'s'` is a syntax error.
   To run a statement written for the default mode, start its script with

@@ -623,6 +623,32 @@ pub struct ImportSqlResponse {
 
 const IMPORT_SQL_MAX_BYTES: u64 = 100 * 1024 * 1024;
 
+/// The statements of a file whose effect stays in the database.
+#[derive(Default)]
+struct ImportProgress {
+    executed: usize,
+    /// What had run when the transaction in progress was opened.
+    before_transaction: usize,
+}
+
+impl ImportProgress {
+    fn record(&mut self, was_in_transaction: bool, is_in_transaction: bool, succeeded: bool) {
+        if !was_in_transaction && is_in_transaction {
+            self.before_transaction = self.executed;
+        }
+        if succeeded {
+            self.executed += 1;
+        } else if was_in_transaction && !is_in_transaction {
+            // The server rolled it back instead of committing it.
+            self.roll_back();
+        }
+    }
+
+    fn roll_back(&mut self) {
+        self.executed = self.before_transaction;
+    }
+}
+
 #[tauri::command]
 #[instrument(skip(state), fields(session_id = %session_id, database = %database))]
 pub async fn import_sql(
@@ -779,7 +805,7 @@ pub async fn import_sql(
     let stop = stop_on_error.unwrap_or(true);
     let namespace = Namespace { database, schema };
     let total = statements.len();
-    let mut executed = 0usize;
+    let mut progress = ImportProgress::default();
     let mut errors: Vec<ImportSqlError> = Vec::new();
     let script = Script::start(
         Arc::clone(&driver),
@@ -791,8 +817,15 @@ pub async fn import_sql(
     .map_err(|e| e.sanitized_message())?;
 
     for (idx, statement) in statements.iter().enumerate() {
-        match script.run(Some(namespace.clone()), statement.text).await {
-            Ok(_) => executed += 1,
+        let was_in_transaction = script.is_in_transaction();
+        let result = script.run(Some(namespace.clone()), statement.text).await;
+        progress.record(
+            was_in_transaction,
+            script.is_in_transaction(),
+            result.is_ok(),
+        );
+        match result {
+            Ok(_) => {}
             Err(e) => {
                 errors.push(ImportSqlError {
                     statement_index: idx,
@@ -808,10 +841,10 @@ pub async fn import_sql(
 
     if stop && !errors.is_empty() {
         if script.abandon().await {
-            executed = 0;
+            progress.roll_back();
         }
     } else if let Err(error) = script.finish().await {
-        executed = 0;
+        progress.roll_back();
         errors.push(ImportSqlError {
             statement_index: total.saturating_sub(1),
             message: error.sanitized_message(),
@@ -840,7 +873,7 @@ pub async fn import_sql(
     Ok(ImportSqlResponse {
         success,
         total_statements: total,
-        executed,
+        executed: progress.executed,
         failed,
         errors,
         error: None,
@@ -850,6 +883,23 @@ pub async fn import_sql(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_stays_in_the_database_counts() {
+        let mut progress = ImportProgress::default();
+        progress.record(false, false, true); // INSERT
+        progress.record(false, true, true); // BEGIN
+        progress.record(true, true, true); // INSERT
+        progress.record(true, false, false); // COMMIT that the server refuses
+        assert_eq!(progress.executed, 1);
+        progress.record(false, true, true);
+        progress.record(true, false, true); // COMMIT
+        progress.record(false, false, false);
+        assert_eq!(progress.executed, 3);
+        progress.record(false, true, true);
+        progress.roll_back();
+        assert_eq!(progress.executed, 3);
+    }
 
     fn read(field: &str, data_type: &str) -> String {
         format!("{:?}", csv_field_to_value(field, "", data_type, "postgres"))

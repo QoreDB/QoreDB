@@ -255,6 +255,7 @@ pub async fn execute(
                 )
                 .await
                 .map(|result| format_query_result(&result, redaction))
+                .map_err(|error| withhold_values(error, query, redaction))
             }
             Err(e) => Err(e),
         },
@@ -310,6 +311,11 @@ async fn run_federated_query(
         .map(|(session_id, display_name)| (display_name, session_id))
         .collect();
 
+    let redaction = match redact_sensitive {
+        true if hides_sensitive_values("duckdb", query) => Redaction::AllText,
+        true => Redaction::SensitiveColumns,
+        false => Redaction::None,
+    };
     let (result, meta) = agent_tools::run_federated_query(
         ctx,
         &sources,
@@ -317,13 +323,9 @@ async fn run_federated_query(
         Some(TOOL_TIMEOUT_MS),
         QuerySource::Ai,
     )
-    .await?;
+    .await
+    .map_err(|error| withhold_values(error, query, redaction))?;
 
-    let redaction = match redact_sensitive {
-        true if hides_sensitive_values("duckdb", query) => Redaction::AllText,
-        true => Redaction::SensitiveColumns,
-        false => Redaction::None,
-    };
     let mut payload = query_result_payload(&result, redaction);
     payload["sources"] = Value::Array(
         meta.source_results
@@ -390,6 +392,50 @@ fn withhold_text(value: Value) -> Value {
         }
         other => other,
     }
+}
+
+/// An error can quote the value that it stumbles on: a failed conversion, a
+/// duplicate key. What the query itself says stays.
+fn withhold_values(error: String, query: &str, redaction: Redaction) -> String {
+    const PAIRS: [(char, char); 5] = [
+        ('\'', '\''),
+        ('"', '"'),
+        ('`', '`'),
+        ('(', ')'),
+        ('\u{ab}', '\u{bb}'),
+    ];
+    if redaction != Redaction::AllText {
+        return error;
+    }
+    let mut kept = String::with_capacity(error.len());
+    let mut rest = error.as_str();
+    while let Some((at, open)) = rest
+        .char_indices()
+        .find(|(_, c)| PAIRS.iter().any(|(open, _)| open == c))
+    {
+        let start = at + open.len_utf8();
+        let (_, close) = PAIRS[PAIRS.iter().position(|pair| pair.0 == open).unwrap_or(0)];
+        // The value may hold the same character: up to the last one, then.
+        let end = rest[start..]
+            .rfind(close)
+            .map_or(rest.len(), |end| start + end);
+        let first_end = rest[start..].find(close).map_or(end, |end| start + end);
+        let quoted = &rest[start..first_end];
+        kept.push_str(&rest[..start]);
+        if !quoted.trim().is_empty() && query.contains(quoted) {
+            kept.push_str(quoted);
+            rest = &rest[first_end..];
+        } else {
+            kept.push_str("<redacted>");
+            rest = &rest[end..];
+        }
+        if let Some(after) = rest.strip_prefix(close) {
+            kept.push(close);
+            rest = after;
+        }
+    }
+    kept.push_str(rest);
+    kept
 }
 
 /// Rows sent back to the model: sensitive columns masked (unless the user
@@ -475,6 +521,39 @@ mod tests {
     use qore_core::{ColumnInfo, Row};
 
     use super::*;
+
+    #[test]
+    fn an_error_does_not_tell_a_sensitive_value() {
+        let withheld = |error: &str, query: &str| {
+            assert!(hides_sensitive_values("postgres", query), "{query}");
+            withhold_values(error.into(), query, Redaction::AllText)
+        };
+        let cast = "SELECT CAST(password AS integer) FROM users";
+        for (error, query, expected) in [
+            (
+                "invalid input syntax for type integer: \"hun\"ter2\"",
+                cast,
+                "invalid input syntax for type integer: \"<redacted>\"",
+            ),
+            (
+                "Could not convert string 'it's me' to INT32",
+                "SELECT 1 FROM users WHERE password::integer = 1",
+                "Could not convert string '<redacted>' to INT32",
+            ),
+            (
+                "Key (password)=(hunter2) already exists.",
+                "INSERT INTO copies (password) SELECT password || '' FROM users",
+                "Key (password)=(<redacted>) already exists.",
+            ),
+            (
+                "function \"CAST\" failed on \"users\"",
+                cast,
+                "function \"CAST\" failed on \"users\"",
+            ),
+        ] {
+            assert_eq!(withheld(error, query), expected);
+        }
+    }
 
     #[test]
     fn a_renamed_sensitive_column_leaves_only_the_numbers() {

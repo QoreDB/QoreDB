@@ -55,7 +55,7 @@ Two principals reach the API:
 Web auth flow:
 
 - `GET  /api/auth/status` → `{ "setupRequired": bool, "setupTokenRequired": bool }` — `setupRequired` is `true` while no user exists, so the UI routes to register vs login.
-- `POST /api/auth/register` `{ email, password }` — creates the **first admin**. Needs `Authorization: Bearer <QORE_SERVER_TOKEN>`; without a configured token, it is only open when the server listens on the loopback address. Allowed only while the instance has zero users; returns `403` afterwards (further users come from `POST /api/admin/users`).
+- `POST /api/auth/register` `{ email, password }` — creates the **first admin**. Needs `Authorization: Bearer <QORE_SERVER_TOKEN>`; without a configured token, it is only open when the server listens on the loopback address and is opened from the same machine. Behind a reverse proxy, set `QORE_SERVER_TOKEN`. Allowed only while the instance has zero users; returns `403` afterwards (further users come from `POST /api/admin/users`).
 - `POST /api/auth/login` `{ email, password }` → `{ token, email, isAdmin }`. The JWT is sent as `Authorization: Bearer <token>` on subsequent calls.
 
 RBAC: a user only sees and connects to the connections granted to its roles; a `read` grant forces the connection read-only. Admin provisioning: `POST /api/admin/{users,roles,assign,grants}`, `GET /api/admin/users` (admin only).

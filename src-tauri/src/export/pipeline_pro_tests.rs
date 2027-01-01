@@ -352,6 +352,71 @@ async fn a_filtered_grid_exports_its_rows_in_its_order() {
     }
 }
 
+/// Rows that compare equal change places from one page to the next.
+#[tokio::test]
+async fn a_sorted_grid_without_a_key_is_read_at_once_or_not_at_all() {
+    use crate::engine::types::{MAX_PAGE_SIZE, QueryId, SortDirection, TableQueryOptions};
+    use crate::export::types::TableView;
+    use qore_core::types::Namespace;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (driver, session) = database(&dir.path().join("source.db")).await;
+    for (table, rows) in [("fits", 7_000), ("exceeds", MAX_PAGE_SIZE + 1)] {
+        for sql in [
+            format!("CREATE TABLE {table} (v INTEGER)"),
+            format!(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {rows}) \
+                 INSERT INTO {table} SELECT i % 3 FROM n"
+            ),
+        ] {
+            driver.execute(session, &sql, QueryId::new()).await.unwrap();
+        }
+        let path = dir.path().join(format!("{table}.csv"));
+        let config = ExportConfig {
+            query: format!("SELECT * FROM {table}"),
+            namespace: Some(Namespace::new("main")),
+            output_path: path.to_string_lossy().into_owned(),
+            format: ExportFormat::Csv,
+            table_name: None,
+            include_headers: false,
+            batch_size: None,
+            limit: None,
+            table_view: Some(TableView {
+                table: table.into(),
+                options: TableQueryOptions {
+                    sort_column: Some("v".into()),
+                    sort_direction: Some(SortDirection::Desc),
+                    ..Default::default()
+                },
+            }),
+        };
+        let mut last = None;
+        let _ = run_export_task(
+            driver.clone(),
+            "sqlite".into(),
+            None,
+            session,
+            config,
+            "grid".into(),
+            CancellationToken::new(),
+            |event| last = Some(event),
+        )
+        .await;
+        let last = last.unwrap();
+        if table == "fits" {
+            assert_eq!(last.state, ExportState::Completed, "{:?}", last.error);
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap().lines().count(),
+                7_000
+            );
+        } else {
+            assert_eq!(last.state, ExportState::Failed);
+            assert!(last.error.unwrap().contains("primary key"));
+            assert!(!path.exists());
+        }
+    }
+}
+
 #[tokio::test]
 async fn columns_of_the_same_name_all_reach_the_json() {
     let dir = tempfile::tempdir().unwrap();

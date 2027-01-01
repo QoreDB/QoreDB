@@ -22,7 +22,9 @@ pub struct ServerConfig {
 impl ServerConfig {
     /// Whoever creates the first administrator owns the instance. Nobody can know
     /// a generated token, so without a chosen one only this machine is trusted.
-    pub fn may_register(&self, bearer: Option<&str>) -> Result<(), &'static str> {
+    /// `is_local` tells whether the request was made from it, which a page of
+    /// another site, or a proxy in front, can usurp.
+    pub fn may_register(&self, bearer: Option<&str>, is_local: bool) -> Result<(), &'static str> {
         if !self.token_generated {
             let is_known = bearer.is_some_and(|token| {
                 crate::auth::constant_time_eq(token.as_bytes(), self.token.as_bytes())
@@ -32,7 +34,7 @@ impl ServerConfig {
                 false => Err("the server token (QORE_SERVER_TOKEN) is required"),
             };
         }
-        match self.addr.ip().is_loopback() {
+        match self.addr.ip().is_loopback() && is_local {
             true => Ok(()),
             false => Err("set QORE_SERVER_TOKEN to create the first administrator"),
         }
@@ -102,10 +104,12 @@ mod tests {
     #[test]
     fn the_first_administrator_holds_the_token_or_the_machine() {
         let exposed = config([0, 0, 0, 0], false);
-        assert!(exposed.may_register(None).is_err());
-        assert!(exposed.may_register(Some("other")).is_err());
-        assert!(exposed.may_register(Some("chosen")).is_ok());
-        assert!(config([0, 0, 0, 0], true).may_register(None).is_err());
-        assert!(config([127, 0, 0, 1], true).may_register(None).is_ok());
+        assert!(exposed.may_register(None, true).is_err());
+        assert!(exposed.may_register(Some("other"), true).is_err());
+        assert!(exposed.may_register(Some("chosen"), false).is_ok());
+        assert!(config([0, 0, 0, 0], true).may_register(None, true).is_err());
+        let local = config([127, 0, 0, 1], true);
+        assert!(local.may_register(None, true).is_ok());
+        assert!(local.may_register(None, false).is_err());
     }
 }

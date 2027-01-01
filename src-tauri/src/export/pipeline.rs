@@ -13,7 +13,8 @@ use crate::engine::SessionManager;
 use crate::engine::error::{EngineError, EngineResult};
 use crate::engine::traits::{DataEngine, StreamEvent, StreamSender};
 use crate::engine::types::{
-    ColumnInfo, CountMode, Namespace, QueryId, SessionId, TableQueryOptions,
+    ColumnInfo, CountMode, MAX_PAGE_SIZE, Namespace, OrderingGuarantee, QueryId, SessionId,
+    TableQueryOptions,
 };
 use crate::export::types::{ExportConfig, ExportFormat, ExportProgress, ExportState, TableView};
 use crate::export::writers::create_writer;
@@ -158,9 +159,23 @@ async fn stream_table_view(
             )));
         }
         options.page = Some(page);
-        let read = driver
+        let mut read = driver
             .query_table(session, namespace, &view.table, options.clone())
             .await?;
+        let is_unordered = read.ordering_guarantee == OrderingGuarantee::None;
+        if page == 1 && read.has_more && is_unordered && window.is_none() {
+            // Without a total order, rows repeat or go missing across pages.
+            options.page_size = Some(MAX_PAGE_SIZE);
+            read = driver
+                .query_table(session, namespace, &view.table, options.clone())
+                .await?;
+            if read.has_more {
+                return Err(EngineError::not_supported(format!(
+                    "Without a primary key, a sorted or filtered list is exported up to \
+                     {MAX_PAGE_SIZE} rows. Export it from a query instead"
+                )));
+            }
+        }
         if page == 1 {
             let columns = StreamEvent::Columns(read.result.columns);
             if sender.send(columns).await.is_err() {

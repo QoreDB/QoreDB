@@ -6,6 +6,7 @@ import {
   areAllQueryParametersFilled,
   extractQueryParameters,
   formatQueryParameter,
+  replaceValues,
   substituteQueryParameters,
 } from './queryParameters';
 
@@ -62,6 +63,7 @@ describe('substituteQueryParameters', () => {
   it('does not turn a negative number into a comment', () => {
     const params = { ':n': { value: '-1', type: 'number' as const } };
     expect(substituteQueryParameters('SELECT 5-:n', params)).toBe('SELECT 5- -1');
+    expect(replaceValues('SELECT 5-{{n}}', /\{\{n\}\}/g, () => '-1')).toBe('SELECT 5- -1');
   });
 
   it('leaves unfilled or invalid parameters untouched without injecting', () => {

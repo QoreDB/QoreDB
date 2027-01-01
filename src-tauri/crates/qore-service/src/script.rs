@@ -169,6 +169,10 @@ impl Script {
             .await
     }
 
+    pub fn is_in_transaction(&self) -> bool {
+        self.is_open.load(Ordering::SeqCst)
+    }
+
     /// Cancels the transaction that the script left open, if any.
     pub async fn abandon(&self) -> bool {
         let was_open = self.is_open.swap(false, Ordering::SeqCst);

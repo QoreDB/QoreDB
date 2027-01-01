@@ -516,7 +516,7 @@ fn build_mongo_dump_args(
 
 /// The databases an archive of `mongodump` holds, from its table of contents.
 fn archive_databases(path: &std::path::Path) -> std::io::Result<BTreeSet<String>> {
-    use std::io::{BufRead, Error, ErrorKind, Read};
+    use std::io::{Error, ErrorKind, Read};
     let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);
     let mut magic = [0u8; 4];
     reader.read_exact(&mut magic)?;
@@ -530,8 +530,14 @@ fn archive_databases(path: &std::path::Path) -> std::io::Result<BTreeSet<String>
     // A header, then one document for each collection, then a terminator.
     Document::from_reader(&mut reader).map_err(invalid)?;
     let mut databases = BTreeSet::new();
-    while !reader.fill_buf()?.starts_with(&[0xff]) {
-        let collection = Document::from_reader(&mut reader).map_err(invalid)?;
+    loop {
+        let mut length = [0u8; 4];
+        reader.read_exact(&mut length)?;
+        if length == [0xff; 4] {
+            break;
+        }
+        let document = (&length[..]).chain(&mut reader);
+        let collection = Document::from_reader(document).map_err(invalid)?;
         if let Ok(database) = collection.get_str("db") {
             databases.insert(database.to_string());
         }
@@ -696,6 +702,31 @@ pub fn safe_identifier(value: &str) -> Result<String, String> {
 mod tests {
     use super::*;
     use mongodb::bson::doc;
+
+    /// The length of a document starts with its lowest byte.
+    #[test]
+    fn a_document_whose_length_starts_like_the_end_is_read() {
+        let collection = |length: usize| {
+            let sized = |pad: usize| {
+                let document = doc! { "db": "shop", "metadata": "x".repeat(pad) };
+                mongodb::bson::to_vec(&document).unwrap()
+            };
+            let document = sized(length - sized(0).len());
+            assert_eq!(document.len(), length);
+            document
+        };
+        let mut archive = 0x8199_e26du32.to_le_bytes().to_vec();
+        archive.extend(mongodb::bson::to_vec(&doc! { "version": "0.1" }).unwrap());
+        archive.extend(collection(255));
+        archive.extend(collection(511));
+        archive.extend(mongodb::bson::to_vec(&doc! { "db": "other", "collection": "c" }).unwrap());
+        archive.extend([0xff; 4]);
+        archive.extend([1, 2, 3]);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), archive).unwrap();
+        let databases = archive_databases(file.path()).unwrap();
+        assert_eq!(Vec::from_iter(databases), ["other", "shop"]);
+    }
 
     fn config(driver: &str) -> ConnectionConfig {
         ConnectionConfig {

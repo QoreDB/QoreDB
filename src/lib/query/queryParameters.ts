@@ -144,6 +144,11 @@ export function skipLiteral(sql: string, i: number, backslashEscapes: boolean): 
   return i;
 }
 
+/** `5-:n` with -1 would otherwise start a comment. */
+function separatorFor(before: string, value: string): string {
+  return value.startsWith('-') && before.endsWith('-') ? ' ' : '';
+}
+
 /**
  * Replaces what `pattern` finds, `replacement` giving the SQL of a value. Inside
  * a literal or a comment a quoted value would end it, so only a number is written.
@@ -167,7 +172,8 @@ export function replaceValues(
     const value = replacement(match);
     const isInside = literals.some(([start, end]) => start <= match.index && match.index < end);
     if (value === null || (isInside && !NUMBER_LITERAL_RE.test(value))) continue;
-    out += sql.slice(cursor, match.index) + value;
+    out += sql.slice(cursor, match.index);
+    out += separatorFor(out, value) + value;
     cursor = match.index + match[0].length;
   }
   return out + sql.slice(cursor);
@@ -310,8 +316,7 @@ export function substituteQueryParameters(
     // biome-ignore lint/suspicious/noPrototypeBuiltins: the TypeScript target predates ES2022
     const hasParam = Object.prototype.hasOwnProperty.call(params, match.key);
     const formatted = hasParam ? formatQueryParameter(params[match.key], driver) : null;
-    // `5-:n` with -1 would otherwise start a comment.
-    if (formatted?.startsWith('-') && out.endsWith('-')) out += ' ';
+    if (formatted !== null) out += separatorFor(out, formatted);
     out += formatted ?? sql.slice(match.start, match.end);
     cursor = match.end;
   }

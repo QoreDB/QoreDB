@@ -15,13 +15,16 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { notify } from '@/lib/notify';
-import type { Namespace, QueryResult } from '@/lib/tauri';
+import type { Namespace, QueryResult, SnapshotRows } from '@/lib/tauri';
 import { saveSnapshot } from '@/lib/tauri';
 
 interface SaveSnapshotDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   result: QueryResult;
+  isPartial?: boolean;
+  /** Reads every row, when `result` holds the ones loaded so far. */
+  onReadAll?: () => Promise<SnapshotRows>;
   source: string;
   sourceType: 'query' | 'table';
   connectionName?: string;
@@ -34,6 +37,8 @@ export function SaveSnapshotDialog({
   open,
   onOpenChange,
   result,
+  isPartial = false,
+  onReadAll,
   source,
   sourceType,
   connectionName,
@@ -50,6 +55,7 @@ export function SaveSnapshotDialog({
     if (!name.trim()) return;
     setSaving(true);
     try {
+      const rows = (await onReadAll?.()) ?? { result, isPartial };
       const response = await saveSnapshot({
         name: name.trim(),
         description: description.trim() || undefined,
@@ -58,18 +64,20 @@ export function SaveSnapshotDialog({
         connection_name: connectionName,
         driver,
         namespace,
-        result,
+        result: rows.result,
+        partial: rows.isPartial,
       });
       if (response.success) {
-        notify.success(t('snapshots.saveSuccess'));
+        if (rows.isPartial) notify.warning(t('snapshots.savedPartial'));
+        else notify.success(t('snapshots.saveSuccess'));
         onOpenChange(false);
         setName('');
         setDescription('');
       } else {
         notify.error(response.error ?? t('snapshots.saveError'));
       }
-    } catch {
-      notify.error(t('snapshots.saveError'));
+    } catch (err) {
+      notify.error(t('snapshots.saveError'), err);
     } finally {
       setSaving(false);
     }
@@ -120,8 +128,10 @@ export function SaveSnapshotDialog({
               </span>
             </div>
             <div>
-              {t('snapshots.rows', { count: result.rows.length })} &middot; {result.columns.length}{' '}
-              {t('snapshots.columns').toLowerCase()}
+              {onReadAll
+                ? t('snapshots.readOnSave')
+                : t('snapshots.rows', { count: result.rows.length })}{' '}
+              &middot; {result.columns.length} {t('snapshots.columns').toLowerCase()}
             </div>
             {connectionName && (
               <div>

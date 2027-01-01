@@ -7,6 +7,9 @@
 //! time, not at instantiation. A revoked capability returns an error code;
 //! the plugin keeps running.
 
+use std::io::Read;
+use std::sync::Arc;
+
 use wasmi::{Caller, Linker};
 
 use super::wasmi_host::StoreData;
@@ -223,60 +226,19 @@ fn register_http(linker: &mut Linker<StoreData>) -> Result<(), wasmi::errors::Li
                     Ok(u) => u,
                     Err(_) => return 0,
                 };
-                if !matches!(parsed.scheme(), "http" | "https") {
-                    return 0;
-                }
-                let Some(host) = parsed.host_str() else {
-                    return 0;
+                let services = &caller.data().services;
+                let destinations = Destinations {
+                    plugin_id: services.plugin_id.clone(),
+                    allowed_hosts: services.http_allowed_hosts.clone(),
+                    allow_private: services.http_allow_private_networks,
                 };
-                let allowed = caller
-                    .data()
-                    .services
-                    .http_allowed_hosts
-                    .iter()
-                    .any(|h| h.eq_ignore_ascii_case(host));
-                if !allowed {
+                if !destinations.accepts(&parsed) {
                     return 0;
-                }
-
-                // SSRF guard: a name-based allowlist alone lets an attacker
-                // who controls DNS for an allowed host pivot through the
-                // plugin into the user's internal network.
-                if !caller.data().services.http_allow_private_networks {
-                    let port = parsed.port_or_known_default().unwrap_or(0);
-                    let resolved: Vec<std::net::SocketAddr> =
-                        match std::net::ToSocketAddrs::to_socket_addrs(&(host, port)) {
-                            Ok(iter) => iter.collect(),
-                            Err(_) => {
-                                tracing::warn!(
-                                    target: "plugins",
-                                    plugin = %caller.data().services.plugin_id,
-                                    host = %host,
-                                    "DNS resolution failed for plugin HTTP request"
-                                );
-                                return 0;
-                            }
-                        };
-                    if let Some(blocked) =
-                        resolved.iter().map(|a| a.ip()).find(is_private_destination)
-                    {
-                        tracing::warn!(
-                            target: "plugins",
-                            plugin = %caller.data().services.plugin_id,
-                            host = %host,
-                            address = %blocked,
-                            "blocked plugin HTTP request to private / loopback / metadata address"
-                        );
-                        return 0;
-                    }
                 }
 
                 // Blocking client is fine: wasmi is sync and already runs
                 // through `spawn_blocking`.
-                let client = match reqwest::blocking::Client::builder()
-                    .timeout(HTTP_TIMEOUT)
-                    .build()
-                {
+                let client = match destinations.client() {
                     Ok(c) => c,
                     Err(_) => return 0,
                 };
@@ -291,11 +253,11 @@ fn register_http(linker: &mut Linker<StoreData>) -> Result<(), wasmi::errors::Li
                 };
 
                 let status = resp.status().as_u16();
-                let body_bytes = match resp.bytes() {
-                    Ok(b) => b,
-                    Err(_) => return 0,
-                };
-                if body_bytes.len() > HTTP_MAX_BODY_BYTES {
+                let mut body_bytes = Vec::new();
+                let mut limited = resp.take(HTTP_MAX_BODY_BYTES as u64 + 1);
+                if limited.read_to_end(&mut body_bytes).is_err()
+                    || body_bytes.len() > HTTP_MAX_BODY_BYTES
+                {
                     return 0;
                 }
                 let body_str = String::from_utf8_lossy(&body_bytes).into_owned();
@@ -449,6 +411,96 @@ fn register_secrets(linker: &mut Linker<StoreData>) -> Result<(), wasmi::errors:
 /// SSRF-target ranges: IPv4 loopback / RFC1918 / link-local / unspecified
 /// / broadcast / multicast / CGNAT, and IPv6 loopback / ULA / link-local /
 /// IPv4-mapped (inheriting the v4 verdict).
+/// Where a plugin may send a request: the hosts the user approved and, unless
+/// they also agreed to it, no address of the internal network.
+#[derive(Clone)]
+struct Destinations {
+    plugin_id: String,
+    allowed_hosts: Arc<Vec<String>>,
+    allow_private: bool,
+}
+
+const MAX_REDIRECTS: usize = 5;
+
+impl Destinations {
+    fn accepts(&self, url: &url::Url) -> bool {
+        let (true, Some(host)) = (matches!(url.scheme(), "http" | "https"), url.host_str()) else {
+            return false;
+        };
+        if !self.is_approved(host) {
+            tracing::warn!(
+                target: "plugins",
+                plugin = %self.plugin_id,
+                host = %host,
+                "blocked plugin HTTP request to a host the user did not approve"
+            );
+            return false;
+        }
+        let port = url.port_or_known_default().unwrap_or(0);
+        self.allow_private || self.resolve(host.trim_matches(['[', ']']), port).is_ok()
+    }
+
+    fn is_approved(&self, host: &str) -> bool {
+        self.allowed_hosts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(host))
+    }
+
+    /// A name-based allowlist alone lets whoever controls the DNS of an allowed
+    /// host pivot through the plugin into the user's internal network.
+    fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<std::net::SocketAddr>> {
+        let resolved: Vec<_> = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?.collect();
+        let blocked = resolved.iter().map(|a| a.ip()).find(is_private_destination);
+        match blocked {
+            Some(address) if !self.allow_private => {
+                tracing::warn!(
+                    target: "plugins",
+                    plugin = %self.plugin_id,
+                    host = %host,
+                    address = %address,
+                    "blocked plugin HTTP request to private / loopback / metadata address"
+                );
+                Err(std::io::Error::other("private address"))
+            }
+            _ => Ok(resolved),
+        }
+    }
+
+    fn client(&self) -> reqwest::Result<reqwest::blocking::Client> {
+        let hops = self.clone();
+        reqwest::blocking::Client::builder()
+            .timeout(HTTP_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if attempt.previous().len() > MAX_REDIRECTS || !hops.accepts(attempt.url()) {
+                    return attempt.error("redirect refused");
+                }
+                attempt.follow()
+            }))
+            // The address that was checked is the one connected to: asked again,
+            // the DNS could answer another one.
+            .dns_resolver(Arc::new(self.clone()))
+            .build()
+    }
+}
+
+impl reqwest::dns::Resolve for Destinations {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let destinations = self.clone();
+        Box::pin(async move {
+            let addresses = tokio::task::spawn_blocking(move || {
+                // Any other name is that of the proxy of the user.
+                match destinations.is_approved(name.as_str()) {
+                    true => Destinations::resolve(&destinations, name.as_str(), 0),
+                    false => std::net::ToSocketAddrs::to_socket_addrs(&(name.as_str(), 0))
+                        .map(Iterator::collect),
+                }
+            })
+            .await??;
+            Ok(Box::new(addresses.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
 fn is_private_destination(ip: &std::net::IpAddr) -> bool {
     use std::net::IpAddr;
     match ip {
@@ -630,5 +682,67 @@ mod tests {
         assert!(is_private_destination(&mapped_loop));
         let mapped_public = IpAddr::V6(Ipv4Addr::new(8, 8, 8, 8).to_ipv6_mapped());
         assert!(!is_private_destination(&mapped_public));
+    }
+
+    fn redirecting_server(location: &'static str) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut request = [0u8; 1024];
+                let read = stream.read(&mut request).unwrap_or(0);
+                let answer = match request[..read].starts_with(b"GET /start ") {
+                    true => format!(
+                        "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        location.replace("PORT", &port.to_string())
+                    ),
+                    false => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                        .to_string(),
+                };
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn a_redirect_only_leads_to_an_approved_host() {
+        let destinations = |hosts: &[&str], allow_private| Destinations {
+            plugin_id: "acme.pack".to_string(),
+            allowed_hosts: Arc::new(hosts.iter().map(|h| h.to_string()).collect()),
+            allow_private,
+        };
+        let get = |destinations: &Destinations, port: u16| {
+            let client = destinations.client().unwrap();
+            client.get(format!("http://127.0.0.1:{port}/start")).send()
+        };
+        let here = destinations(&["127.0.0.1"], true);
+        let inside = redirecting_server("/end");
+        assert_eq!(get(&here, inside).unwrap().text().unwrap(), "ok");
+        let elsewhere = redirecting_server("http://localhost:PORT/end");
+        assert!(get(&here, elsewhere).is_err());
+        assert!(get(&destinations(&["127.0.0.1", "localhost"], true), elsewhere).is_ok());
+
+        let public_only = destinations(&["localhost", "127.0.0.1"], false);
+        for url in [
+            "http://localhost/",
+            "http://127.0.0.1/",
+            "file:///etc/passwd",
+        ] {
+            assert!(
+                !public_only.accepts(&url::Url::parse(url).unwrap()),
+                "{url}"
+            );
+        }
+        // Same answer when the name is resolved again, to connect.
+        let client = public_only.client().unwrap();
+        assert!(
+            client
+                .get(format!("http://localhost:{inside}/end"))
+                .send()
+                .is_err()
+        );
     }
 }

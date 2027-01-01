@@ -10,12 +10,12 @@ import {
   ExternalLink,
   EyeOff,
   FileSpreadsheet,
+  GitBranch,
   GitCompare,
   History,
   Layers,
   Library,
   Lightbulb,
-  Link2,
   Network,
   Repeat2,
   ShieldCheck,
@@ -44,7 +44,6 @@ const ACCENT_GRADIENT =
 const FEATURE_ICONS: Record<ProFeature, LucideIcon> = {
   sandbox: Box,
   visual_diff: GitCompare,
-  er_diagram: Network,
   audit_advanced: ShieldCheck,
   profiling: BarChart3,
   ai: Sparkles,
@@ -52,8 +51,8 @@ const FEATURE_ICONS: Record<ProFeature, LucideIcon> = {
   export_parquet: FileSpreadsheet,
   custom_safety_rules: ShieldCheck,
   query_library_advanced: Library,
-  virtual_relations_auto_suggest: Link2,
   data_time_travel: History,
+  federation: Network,
   bulk_edit_unlimited: Table2,
   data_contracts: Braces,
   instant_api: Layers,
@@ -62,6 +61,7 @@ const FEATURE_ICONS: Record<ProFeature, LucideIcon> = {
   schema_diff: GitCompare,
   query_replay: Repeat2,
   column_masking: EyeOff,
+  branches: GitBranch,
 };
 
 const FEATURE_FALLBACK_ICON: LucideIcon = Bug;

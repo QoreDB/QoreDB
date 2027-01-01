@@ -7,39 +7,41 @@ interface TransactionState {
   statementCount: number;
 }
 
-let state: TransactionState = {
-  active: false,
-  statementCount: 0,
-};
+const INACTIVE: TransactionState = { active: false, statementCount: 0 };
 
+// The backend keeps the transaction of a session open whichever tab or
+// connection is shown, so it is known by session.
+const open = new Map<string, TransactionState>();
 const listeners = new Set<() => void>();
 
 function emit() {
   for (const l of listeners) l();
 }
 
-export function setTransactionActive(active: boolean) {
-  state = { active, statementCount: active ? 0 : 0 };
+export function setTransactionActive(sessionId: string, active: boolean) {
+  if (active === open.has(sessionId)) return;
+  if (active) open.set(sessionId, { active: true, statementCount: 0 });
+  else open.delete(sessionId);
   emit();
 }
 
-export function incrementTransactionStatements() {
-  if (!state.active) return;
-  state = { ...state, statementCount: state.statementCount + 1 };
+export function incrementTransactionStatements(sessionId: string) {
+  const state = open.get(sessionId);
+  if (!state) return;
+  open.set(sessionId, { ...state, statementCount: state.statementCount + 1 });
   emit();
 }
 
-export function resetTransactionState() {
-  state = { active: false, statementCount: 0 };
-  emit();
+export function getTransactionState(sessionId: string | null | undefined): TransactionState {
+  return (sessionId && open.get(sessionId)) || INACTIVE;
 }
 
-export function useTransactionStore(): TransactionState {
+export function useTransactionStore(sessionId: string | null | undefined): TransactionState {
   return useSyncExternalStore(
     cb => {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
-    () => state
+    () => getTransactionState(sessionId)
   );
 }

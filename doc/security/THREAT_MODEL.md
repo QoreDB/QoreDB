@@ -17,8 +17,10 @@ QoreDB is a desktop application (Tauri/Rust) that connects to user databases. Th
 
 - **Threat**: Malware on the user's machine stealing saved passwords.
 - **Mitigation**:
-  - Credentials are stored in the OS Keychain (via `keyring` crate) or inside `vault.enc` (encrypted at rest with Argon2id key derivation and AES-256-GCM when a master password is configured), never in plain text files.
+  - Credentials are stored in the OS Keychain (via `keyring` crate) or, on a server without one, inside `vault.enc` (`XChaCha20-Poly1305`, key derived from `QORE_VAULT_KEY` with Argon2id), never in plain text files.
   - Access to OS Keychain entries is governed by the operating system's unlocked login keychain policy; QoreDB does not enforce a separate biometric/TouchID prompt on every read.
+  - **App lock** (optional, Settings > Security): a password is asked at startup, on demand and after a chosen time without activity. Locking covers the window, refuses the commands that read a stored secret, open a connection or start a backup, and stops the Instant Data API. Open sessions, their transactions and the queries that run are kept. Editing a connection more than five minutes after the last unlock asks for the password again.
+  - **Limit of the app lock**: it protects an unattended window. Only the Argon2id hash of the password is stored, in the OS keychain; the credentials are not encrypted with it, so someone who controls the unlocked OS session can still read or remove keychain entries. A forgotten password cannot be recovered from the application; removing the entry `qoredb` / `__master_password_hash__` from the keychain and restarting removes the lock. If the keychain does not answer at startup, a window that had a password stays covered until it does.
   - Internal memory uses `Sensitive<String>` to redact passwords in logs/debug output.
 
 ### 2. Accidental Data Destruction
@@ -26,7 +28,7 @@ QoreDB is a desktop application (Tauri/Rust) that connects to user databases. Th
 - **Threat**: User running `DROP TABLE users` on production instead of staging.
 - **Mitigation**:
   - **Environment classification**: Connections marked as `Production` or `Development`.
-  - **Read-Only Mode**: Enforced on the main query and mutation paths.
+  - **Read-Only Mode**: Enforced on the main query and mutation paths, from the text of the statements. PostgreSQL, MySQL, MariaDB, CockroachDB, SQLite and DuckDB connections also ask the server or the engine to refuse writes, which covers what the text does not show, such as a function that writes. SQL Server and ClickHouse have no such second barrier: use a database account without write access.
   - **Dangerous Query Blocking**: `DELETE` / `UPDATE` without `WHERE` are blocked or require explicit confirmation in production.
   - **Current limitation**: Read-only and governance protections are not yet applied uniformly to every specialized command path (for example some create/drop helpers and some browser endpoints must still be hardened individually).
 
@@ -71,7 +73,13 @@ QoreDB is a desktop application (Tauri/Rust) that connects to user databases. Th
   - CSP restricts network origins for the webview itself.
   - **Current limitation**: Custom share providers currently accept both `http` and `https`; deployments should prefer HTTPS-only endpoints.
 
-### 7. Agent Surfaces (MCP Server and CLI)
+### 7. Shared Workspaces
+
+- **Threat**: The connection files of a `.qoredb` workspace are versioned with the project. Whoever can edit them could point a connection at their own server, and receive the password a teammate saved for it.
+- **Mitigation**: The keyring entry records where its secrets may be sent (driver, host, port, TLS, tunnel, proxy and driver options). When the file no longer matches, every surface refuses to use them until the user enters the password again. Entries of older versions are recorded at their first use.
+- **Current limitation**: The other fields (read-only, environment, masking, agent exposure) are followed as they stand in the file: review them like any other change.
+
+### 8. Agent Surfaces (MCP Server and CLI)
 
 - **Threat**: An AI agent, or any local process able to launch `qore-mcp` or `qore`, reads data it should not, or is steered by hostile data into damaging queries.
 - **Mitigation**:
@@ -84,13 +92,15 @@ QoreDB is a desktop application (Tauri/Rust) that connects to user databases. Th
   - **Store scoping**: the server reads the default vault, or the `.qoredb` workspace it was pointed at or detected from its working directory, never both.
   - **Federation (Pro)**: `run_federated_query` checks the license on every call and only joins exposed connections. The join runs in an in-memory DuckDB whose external access (files, URLs, extensions) is switched off and locked once the source rows are loaded, so a query cannot read `read_csv('/etc/passwd')`. The call is audited under the strictest environment of its sources and truncated to the policy row cap.
   - **Saved queries**: `run_saved_query` reads the library of the selected workspace only. Declared variables are substituted as literals (numbers and dates validated, text quoted) and the statement goes through the same read-only preflight as `run_query`.
-  - **Column masking (Pro)**: masking rules are bound to the session when a saved connection opens it and applied before rows leave QoreDB (streamed and buffered results, table pages, exports, federated sources before DuckDB, Data API, mutations, AI and contract samples, full-text hits, MCP and CLI). MCP refreshes the rules before reusing a cached session and closes it if exposure is revoked or its saved connection disappears. On a connection with masking, an agent query may only name a masked column as a bare projection: aliases, expressions, filters, sorts, join conditions, set operations and whole-row serialisation are refused. Positional column alias lists on CTEs and table references are also refused, including when the inner projection uses `*`.
+  - **DuckDB files**: a `SELECT` in DuckDB can read local files and URLs. An agent query (MCP or in-app) that does is refused, by the text of the query; the views of the database keep reading theirs. On qore-server, a connection granted for reading only is opened with external access switched off, views included.
+  - **Column masking (Pro)**: masking rules are bound to the session when a saved connection opens it and applied before rows leave QoreDB (streamed and buffered results, table pages, exports, federated sources before DuckDB, Data API, mutations, AI and contract samples, full-text hits, MCP and CLI). MCP refreshes the rules before reusing a cached session and closes it if exposure is revoked or its saved connection disappears. On a connection with masking, an agent query may only name a masked column as a bare projection: aliases, expressions, filters, sorts (by position too), join conditions, set operations and whole rows used as a value are refused, as is `*` where the names of the columns are lost (set operation, subquery used as a value, write). So are column alias lists on CTEs and table references, functions that run SQL given as text, and planner statistics. A query that cannot be parsed is refused. A view, or a function of the database, that renames a masked column is not detected.
   - Time Travel captures apply the connection's current masking rules and the changelog's sensitive-column list to keys and nested JSON before storage. Every historical read/export applies the current rules again; key searches and counts operate on protected values. Redacted keys cannot identify rows or generate rollback SQL. Rollback also refuses nested unavailable values. Existing plaintext journal files and backups are not retroactively scrubbed; this is masking, not encryption. See the [dated validation and limits](../tests/V0_1_40_TIME_TRAVEL_PRIVACY_2026-10-03.md).
   - **Masked edits and exports**: row/document editors submit only changed fields. Desktop structured updates reject masked fields and masked primary keys in the backend, including nested document keys and dotted paths. Replacing a whole object containing masked children is refused; editing a different top-level field remains possible. Parquet represents masked columns as text while preserving nulls.
 - **Current limitation**:
+  - **Backups are not masked**: the database's own tools write them (`pg_dump`, `mysqldump`, …), outside the masking layer, so the file holds the real values. The dialog warns when the connection has masking rules.
   - Masking is hygiene against accidental exposure, not an access control for someone writing SQL in the editor: free queries match rules by column name only, so `SELECT email AS e` shows the value to the user. Database grants and views remain the boundary. Keyset pagination cursors carry the values of their ordering columns, a masked primary key included.
   - Source fetches of a federated query run the planner's generated `SELECT` directly on each session: the audit log holds one entry for the federated query, not one per source.
-  - The app's master-password lock is not shared: the server reads secrets from the OS keyring directly, so a vault locked in the app stays readable by an agent as long as the keyring is unlocked. The exposure flag is the effective gate.
+  - The app lock is not shared: the server reads secrets from the OS keyring directly, so a vault locked in the app stays readable by an agent as long as the keyring is unlocked. The exposure flag is the effective gate.
   - Query results are returned to the agent and may be sent to a remote model by the client; only columns covered by masking rules are hidden.
 
 ## Local Data Directory (`app_data_dir`) Governance
@@ -99,8 +109,8 @@ All persistent application files live under `paths::app_data_dir()` (`com.qoredb
 
 | Subpath | Purpose | Encrypted at rest | Redaction & Retention Guarantees |
 | --- | --- | --- | --- |
-| `vault.enc` | Connection metadata & encrypted credentials when master password is set | Yes (`AES-256-GCM` + `Argon2id`) | Secrets stored in OS Keychain or encrypted vault |
-| `share/` | Temporary prepared encrypted exports | Yes (`AES-256-GCM`) | Cleaned up after upload or cancellation |
+| `vault.enc` | Credentials, only when `QORE_VAULT_KEY` replaces the OS keychain (server, headless) | Yes (`XChaCha20-Poly1305` + `Argon2id`) | Otherwise secrets are stored in the OS keychain |
+| `share/` | Temporary prepared exports | No | Cleaned up after upload or cancellation |
 | `time-travel/` | Local before/after mutation changelog (`*.jsonl`) | No | Sensitive & masked columns redacted prior to capture; bounded by retention days, max entries, and max file size; purgeable from Settings |
 | `replays/` | Query Replay Lab captures and run reports | No | Scoped per workspace (`project_id`); configurable secret redaction policy (`redact` / `strip` / `raw`); purgeable from Settings |
 | `snapshots/` | Manually saved result-set snapshots (`*.json`) | No | Explicit user-initiated saves; purgeable individually or in bulk from Settings |

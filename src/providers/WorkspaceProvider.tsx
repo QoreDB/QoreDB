@@ -7,6 +7,7 @@ import { emitUiEvent, UI_EVENT_WORKSPACE_CHANGED } from '@/lib/events/uiEvents';
 import { loadMigrations } from '@/lib/migrations/migrationsStore';
 import { flushWorkspaceLibrary, syncWorkspaceLibrary } from '@/lib/query/queryLibrary';
 import {
+  mayChangeWorkspace,
   setActiveWorkspace,
   setRecentWorkspaces,
   setWorkspaceLoading,
@@ -85,6 +86,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const beginWorkspaceChange = useCallback(async () => {
     if (changingWorkspace.current) return false;
     changingWorkspace.current = true;
+    if (!(await mayChangeWorkspace())) {
+      changingWorkspace.current = false;
+      return false;
+    }
     setWorkspaceLoading(true);
     try {
       await flushWorkspaceLibrary();

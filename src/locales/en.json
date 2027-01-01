@@ -16,7 +16,9 @@
     "ssoFailed": "SSO sign-in failed: {{error}}",
     "submitting": "Please wait…",
     "forgotPassword": "Forgot password?",
-    "forgotPasswordHelp": "Contact your administrator to reset your password."
+    "forgotPasswordHelp": "Contact your administrator to reset your password.",
+    "serverToken": "Server token",
+    "serverTokenHint": "The value of QORE_SERVER_TOKEN on the server."
   },
   "cache": {
     "title": "Query result cache",
@@ -246,7 +248,8 @@
     "discard": "Discard",
     "missingConnection": "Saved connection not found.",
     "restoreFailed": "Failed to restore session.",
-    "differentWorkspace": "The previous session belongs to a different workspace. Switch to that workspace to restore it."
+    "differentWorkspace": "The previous session belongs to a different workspace. Switch to that workspace to restore it.",
+    "notebookToReopen": "Notebook “{{name}}” could not be read again: reopen it from its file."
   },
   "updates": {
     "available": "Update {{version}} available",
@@ -311,6 +314,7 @@
     "updateSuccess": "Connection updated",
     "failedRetrieveCredentials": "Failed to retrieve credentials",
     "failedRetrieveCredentialsEdit": "Failed to retrieve credentials for editing",
+    "destinationChanged": "The server of this connection changed since its password was saved. Check it, then enter its passwords again, including those of SSH and the proxy.",
     "menu": {
       "testConnection": "Test Connection",
       "edit": "Edit",
@@ -487,6 +491,15 @@
       "clientCertHint": "PEM certificate presented to the server (sslcert).",
       "clientKey": "Client private key",
       "clientKeyHint": "Unencrypted PEM key matching the client certificate (sslkey)."
+    },
+    "createFile": "Create a new database file",
+    "unavailable": {
+      "connecting": "Connecting to {{name}}…",
+      "title": "{{name}} is not connected",
+      "description": "This tab stays closed to avoid showing the data of another connection.",
+      "retry": "Reconnect",
+      "copyQuery": "Copy the query",
+      "unknown": "The connection of this tab"
     }
   },
   "sidebar": {
@@ -662,10 +675,6 @@
     "notebooks": {
       "name": "Notebooks",
       "description": "Combine SQL queries and Markdown documentation in a single document"
-    },
-    "virtualRelations": {
-      "name": "Virtual Relations",
-      "description": "Define custom foreign key relationships for tables without constraints"
     },
     "sandbox": {
       "name": "Sandbox Mode",
@@ -984,7 +993,6 @@
       "featureNames": {
         "sandbox": "SQL Sandbox",
         "visual_diff": "Visual Data Diff",
-        "er_diagram": "ER Diagram",
         "profiling": "Query Profiling",
         "custom_safety_rules": "Custom Safety Rules",
         "audit_advanced": "Advanced Audit Log",
@@ -992,7 +1000,6 @@
         "export_xlsx": "XLSX Export",
         "export_parquet": "Parquet Export",
         "query_library_advanced": "Advanced Query Library",
-        "virtual_relations_auto_suggest": "Auto-suggest Virtual Relations",
         "data_time_travel": "Data Time Travel",
         "bulk_edit_unlimited": "Unlimited Bulk Edit",
         "data_contracts": "Data Contracts",
@@ -1001,7 +1008,9 @@
         "index_suggestions": "Index Suggestions",
         "schema_diff": "Schema Diff",
         "query_replay": "Query Replay Lab",
-        "column_masking": "Column masking"
+        "column_masking": "Column masking",
+        "branches": "Unlimited local branches",
+        "federation": "Cross-database federation"
       },
       "devOverrideTitle": "Dev License Override",
       "devOverrideDescription": "Override license tier for development testing. Resets on app restart.",
@@ -1196,7 +1205,7 @@
     "localData": {
       "title": "Local Data & Disk Storage",
       "description": "Inspect disk usage in app_data_dir by category and purge local data granularly.",
-      "securityNotice": "Credentials in vault.enc and shared exports are encrypted at rest (AES-256-GCM). Categories below are stored as local files with secret redaction on logs/replays and configurable retention caps.",
+      "securityNotice": "Passwords are kept in your system's keychain, never in these files. The categories below are local, unencrypted files; logs are stored without secrets and have retention limits.",
       "totalUsage": "Total local storage: {{size}}",
       "fileCount": "{{count}} files",
       "purge": "Purge",
@@ -1225,6 +1234,10 @@
         "ai_models": {
           "title": "Local AI Runtime & Models",
           "description": "Downloaded Qore AI Local runtime binaries and GGUF weights (ai-local/) verified by SHA-256."
+        },
+        "branches": {
+          "title": "Local branches",
+          "description": "Copies of SQLite and DuckDB databases (branches/), kept until you delete them. Purging deletes every branch of every project."
         }
       }
     }
@@ -1417,7 +1430,13 @@
         "date": "Date",
         "null": "NULL"
       }
-    }
+    },
+    "success": "Query executed in {{time}} ms",
+    "explainOneStatement": "Explain covers one statement at a time: select it or place the cursor in it.",
+    "redactedTitle": "Missing values",
+    "redactedText": "The history replaced the values of this query with [REDACTED]. Run as it is, the query uses that text instead of the original values.",
+    "redactedRun": "Run anyway",
+    "cancelFailed": "The query could not be cancelled"
   },
   "results": {
     "affectedRows": "{{count}} row(s) affected in {{time}}ms",
@@ -1532,6 +1551,7 @@
     "updateConfirmDescription": "You are about to update {{column}} in {{table}}.",
     "updateConfirmLabel": "Update value",
     "updateSuccess": "Row updated successfully",
+    "rowNotFound": "No row was changed: it no longer exists, its key has changed, or a trigger replaced the operation. Refresh the table.",
     "updateReloaded": "Change saved. Reloading the table to keep the view consistent.",
     "updateError": "Failed to update row",
     "updateNoPrimaryKey": "Inline edit requires a primary key",
@@ -1578,7 +1598,8 @@
       "order_changedTooltip": "Sort column value changed; row kept anchored at its current position until next reload.",
       "inserted": "Inserted",
       "insertedTooltip": "Locally inserted row anchored at the top of loaded pages until next reload."
-    }
+    },
+    "copySuccess": "Copied to clipboard"
   },
   "export": {
     "dialogTitle": "Streaming export",
@@ -1686,7 +1707,9 @@
     "addCustomField": "Add custom field",
     "fieldName": "Field name",
     "fieldType": "Field type",
-    "fieldNamePlaceholder": "My new field"
+    "fieldNamePlaceholder": "My new field",
+    "customFields": "Custom fields",
+    "fieldExists": "A field with this name already exists."
   },
   "database": {
     "newTitle": "New Database",
@@ -1713,7 +1736,9 @@
     "charsetPlaceholder": "Server default",
     "collationLabel": "Collation",
     "collationPlaceholder": "Default for charset",
-    "loadingOptions": "Loading options..."
+    "loadingOptions": "Loading options...",
+    "permissionDenied": "Permission denied",
+    "permissionDeniedHint": "The database user needs the right to create databases. Ask an administrator for it, or connect as another user."
   },
   "common": {
     "contextChanged": "The context changed. Please try the action again.",
@@ -1748,7 +1773,12 @@
     "noResults": "No results found",
     "copied": "Copied",
     "none": "None",
-    "remove": "Remove"
+    "remove": "Remove",
+    "edit": "Edit",
+    "refresh": "Refresh",
+    "retry": "Retry",
+    "search": "Search",
+    "next": "Next"
   },
   "environment": {
     "label": "Environment",
@@ -1779,7 +1809,11 @@
     "session": "Session",
     "noSession": "No active session",
     "transactionActive": "Transaction active",
-    "transactionStatements": "{{count}} statement(s) pending"
+    "transactionStatements": "{{count}} statement(s) pending",
+    "disconnectTitle": "Disconnect?",
+    "disconnectConfirm": "Disconnect",
+    "disconnectTransaction": "A transaction is open on this connection. Its changes will be lost.",
+    "disconnectWorking": "A query, an import or an export is still running on this connection. It will be interrupted."
   },
   "help": {
     "keepResults": "When enabled, previous query results are preserved in separate tabs below the editor. Useful for comparing results across multiple queries.",
@@ -1877,7 +1911,8 @@
     "toggleSandbox": "Toggle Sandbox Mode",
     "pressToClose": "Press ? or Esc to close",
     "exitZenMode": "Exit Zen Mode",
-    "aiInlineEdit": "Inline AI edit"
+    "aiInlineEdit": "Inline AI edit",
+    "toggleSidebar": "Show or hide the sidebar"
   },
   "toolbar": {
     "moreActions": "More actions",
@@ -1994,7 +2029,8 @@
       "empty": "No mapped fields",
       "failed": "Could not load the mapping",
       "subfield": "{{type}} sub-field"
-    }
+    },
+    "sequences": "Sequences"
   },
   "createTable": {
     "title": "Create Table",
@@ -2140,20 +2176,21 @@
     "updateSuccess": "Document updated successfully",
     "deleteConfirm": "Are you sure you want to delete this document?",
     "idLabel": "Document ID (_id)",
-    "jsonLabel": "JSON Document"
+    "jsonLabel": "JSON Document",
+    "noTarget": "Name the database and the collection in the query first."
   },
   "onboarding": {
     "skip": "Skip",
     "welcome": {
       "title": "Welcome to QoreDB",
       "subtitle": "A modern, local-first database client built for developers who want a tool they actually enjoy opening every morning.",
-      "tagline": "16 drivers · SQL + NoSQL · Rust-fast · Local-first",
+      "tagline": "34 drivers · SQL + NoSQL · Rust-fast · Local-first",
       "next": "Get started"
     },
     "capabilities": {
       "title": "What you can do with QoreDB",
       "subtitle": "One app for your whole database workflow — no juggling between tools.",
-      "driversTitle": "16 native drivers",
+      "driversTitle": "34 native drivers",
       "driversDesc": "PostgreSQL, MySQL, SQL Server, SQLite, DuckDB, CockroachDB, ClickHouse, MongoDB, Redis — and more.",
       "aiTitle": "AI assistant",
       "aiDesc": "Generate, fix and explain SQL/MQL with full schema context. Bring your own OpenAI, Anthropic or local Ollama keys.",
@@ -2166,7 +2203,7 @@
       "title": "Local-first and safe by default",
       "subtitle": "Production data deserves a careful tool. Here's how QoreDB protects it.",
       "vaultTitle": "Credentials in your OS keychain",
-      "vaultDesc": "Passwords are encrypted with Argon2 and stored in the system vault — never in plaintext on disk.",
+      "vaultDesc": "Passwords are stored in your system's keychain — never in plaintext on disk.",
       "guardsTitle": "Production safety rules",
       "guardsDesc": "Dangerous queries are detected and confirmed twice on prod. Read-only mode for any connection in one toggle.",
       "sandboxTitle": "Sandbox mode",
@@ -2179,14 +2216,14 @@
       "subtitle": "QoreDB is open-source. Pro is for the workloads that pay for themselves.",
       "freeLabel": "Free",
       "freeFor": "Solo projects & exploration",
-      "freeBullet1": "All 16 database drivers",
+      "freeBullet1": "All 34 database drivers",
       "freeBullet2": "Query editor, notebooks, ER diagrams",
-      "freeBullet3": "Bring your own AI keys",
+      "freeBullet3": "Migrations, query library and global search",
       "proLabel": "Pro",
       "proFor": "For your professional work",
       "proBullet1": "Sandbox mode, data time travel, visual diff",
       "proBullet2": "Advanced audit log, profiling, custom safety rules",
-      "proBullet3": "Data contracts, Instant Data API, advanced exports",
+      "proBullet3": "AI with your own keys, cross-database queries, Instant Data API",
       "footnote": "Pro is a one-time payment, perpetual licence. Team is a per-seat subscription."
     },
     "workspace": {
@@ -2601,7 +2638,6 @@
       "file": {
         "label": "File",
         "newConnection": "New Connection",
-        "newWindow": "New Window",
         "openNotebook": "Open Notebook...",
         "settings": "Settings",
         "quit": "Quit"
@@ -2616,9 +2652,7 @@
       "data": {
         "label": "Data",
         "refresh": "Refresh Table",
-        "import": "Import...",
-        "export": "Export...",
-        "commit": "Commit Transaction"
+        "export": "Export..."
       },
       "tools": {
         "label": "Tools",
@@ -2839,26 +2873,19 @@
           "bullet2": "Detects additions, deletions, and modified cells",
           "bullet3": "Export the diff as CSV, JSON, or an SQL patch"
         },
-        "er_diagram": {
-          "title": "ER Diagram",
-          "description": "Visualize tables, foreign keys, and relations as an interactive diagram.",
-          "bullet1": "Auto-layout for any schema size",
-          "bullet2": "Click to jump to a table",
-          "bullet3": "Export as PNG or SVG"
-        },
         "audit_advanced": {
           "title": "Advanced audit log",
-          "description": "Track every query, mutation and connection across your workspace.",
-          "bullet1": "Unlimited history (Core caps at 50 entries)",
-          "bullet2": "Filter by user, driver, severity",
+          "description": "Every query and change run from QoreDB, kept searchable.",
+          "bullet1": "Find every run of the same query",
+          "bullet2": "Filter by environment, status and text",
           "bullet3": "Export to CSV or JSON"
         },
         "profiling": {
           "title": "Query profiling",
-          "description": "Per-query timing, execution plan, and resource hints.",
-          "bullet1": "EXPLAIN ANALYZE side-by-side",
+          "description": "Response times, slow queries and trends of what you run.",
+          "bullet1": "Latency percentiles and slow queries",
           "bullet2": "Detect missing indexes",
-          "bullet3": "Compare runs over time"
+          "bullet3": "Queries that became slower are flagged"
         },
         "ai": {
           "title": "AI assistant",
@@ -2870,14 +2897,14 @@
         "export_xlsx": {
           "title": "Excel export",
           "description": "Export results directly to native .xlsx with formatting.",
-          "bullet1": "Multi-sheet exports",
+          "bullet1": "Opens directly in Excel and LibreOffice",
           "bullet2": "Type-aware columns",
           "bullet3": "Streams large result sets"
         },
         "export_parquet": {
           "title": "Parquet export",
           "description": "Export to columnar Parquet for analytics pipelines.",
-          "bullet1": "Snappy, gzip, zstd compression",
+          "bullet1": "Snappy compression",
           "bullet2": "Schema preserved with types",
           "bullet3": "Streams in chunks"
         },
@@ -2890,43 +2917,36 @@
         },
         "query_library_advanced": {
           "title": "Advanced query library",
-          "description": "Organize, search and parameterize your saved queries.",
-          "bullet1": "Folders, tags, snippets",
-          "bullet2": "Variables and prompts",
-          "bullet3": "Shareable inside your team"
-        },
-        "virtual_relations_auto_suggest": {
-          "title": "Auto-suggest relations",
-          "description": "Detect likely foreign keys when the schema doesn’t declare them.",
-          "bullet1": "Heuristic matching across tables",
-          "bullet2": "Confirm and persist as virtual",
-          "bullet3": "Boosts ER and join workflows"
+          "description": "Organize and parameterize your saved queries.",
+          "bullet1": "Folders and tags",
+          "bullet2": "Variables with a type and a default value",
+          "bullet3": "Import and export to share them"
         },
         "data_time_travel": {
           "title": "Data time travel",
-          "description": "Inspect, diff and restore historical states of your tables.",
-          "bullet1": "Snapshot on demand",
-          "bullet2": "Point-in-time browsing",
-          "bullet3": "Restore rows or whole tables"
+          "description": "History of the rows you change in QoreDB, with their values before and after.",
+          "bullet1": "Timeline by table and by row",
+          "bullet2": "Rollback SQL to review before running it",
+          "bullet3": "For PostgreSQL, compatible databases and SQLite"
         },
         "bulk_edit_unlimited": {
           "title": "Unlimited bulk edit",
           "description": "Edit hundreds of rows in one batch — Core caps at 5 rows.",
           "bullet1": "Batch updates safely",
           "bullet2": "Preview before commit",
-          "bullet3": "Rollback in one click"
+          "bullet3": "One value for the whole selection"
         },
         "data_contracts": {
           "title": "Data contracts",
-          "description": "Define and enforce schema invariants across your databases.",
-          "bullet1": "Catch breaking changes early",
-          "bullet2": "Run checks on every connect",
-          "bullet3": "Versioned across releases"
+          "description": "Write the rules your data must follow, and check them.",
+          "bullet1": "Uniqueness, ranges, foreign keys, custom SQL",
+          "bullet2": "Checked again after an edit in the grid",
+          "bullet3": "YAML files, shared through Git"
         },
         "instant_api": {
           "title": "Instant Data API",
-          "description": "Expose any table as a REST or GraphQL endpoint, locally.",
-          "bullet1": "Zero config",
+          "description": "Expose your queries as REST endpoints, locally.",
+          "bullet1": "A token per endpoint and an OpenAPI document",
           "bullet2": "Read-only by default",
           "bullet3": "Great for prototypes and demos"
         },
@@ -2943,13 +2963,26 @@
           "bullet1": "Hidden, partial or hashed values, with automatic detection of sensitive column names",
           "bullet2": "Applied on every path that returns rows, including MCP and the CLI",
           "bullet3": "Agents cannot filter, sort or alias a masked column to read it back"
+        },
+        "branches": {
+          "title": "Go further with branches",
+          "description": "Keep as many branches as you need, choose what they mask, and bring their changes back to the original database.",
+          "bullet1": "Unlimited branches of SQLite and DuckDB databases",
+          "bullet2": "Masking rules column by column",
+          "bullet3": "A migration and a data script, without conflicts or masked values"
+        },
+        "federation": {
+          "title": "Cross-database queries",
+          "description": "Join tables from several connections in a single SQL query.",
+          "bullet1": "PostgreSQL, MySQL, SQL Server, SQLite, MongoDB and more",
+          "bullet2": "Reads only the columns that the query uses",
+          "bullet3": "Masked columns stay masked"
         }
       }
     },
     "features": {
       "sandbox": "Sandbox mode requires a Pro license.",
       "visual_diff": "Visual Data Diff requires a Pro license.",
-      "er_diagram": "ER Diagram requires a Pro license.",
       "audit_advanced": "Advanced audit log requires a Pro license.",
       "profiling": "Query profiling requires a Pro license.",
       "ai": "AI assistant requires a Pro license.",
@@ -2957,10 +2990,10 @@
       "export_parquet": "Parquet export requires a Pro license.",
       "custom_safety_rules": "Custom safety rules require a Pro license.",
       "query_library_advanced": "Advanced query library requires a Pro license.",
-      "virtual_relations_auto_suggest": "Auto-suggest virtual relations requires a Pro license.",
       "federation": "Cross-database federation requires a Pro license.",
       "query_replay": "Query Replay Lab requires a Pro license.",
-      "column_masking": "Column masking requires a Pro license."
+      "column_masking": "Column masking requires a Pro license.",
+      "branches": "More than one branch at a time requires a Pro license."
     }
   },
   "proDiscovery": {
@@ -3083,7 +3116,7 @@
       "dataTitle": "Data shared with AI",
       "dataDescription": "Control which database context may be included in AI requests.",
       "localDataNotice": "{{provider}} processes requests locally. Nothing is sent to a cloud AI provider.",
-      "cloudDataNotice": "Schema context and enabled sample data may be sent to {{provider}}.",
+      "cloudDataNotice": "Schema context, your most frequent queries without their values, and enabled sample data may be sent to {{provider}}.",
       "local": "Local",
       "configured": "Configured",
       "notConfigured": "Not configured",
@@ -3314,6 +3347,8 @@
     "disable": "Disable",
     "dropTitle": "Drop Trigger",
     "dropConfirm": "Are you sure you want to drop trigger \"{{name}}\" on table \"{{table}}\"? This action cannot be undone.",
+    "disableConfirm": "The trigger \"{{name}}\" will no longer run on \"{{table}}\".",
+    "enableConfirm": "The trigger \"{{name}}\" will run on \"{{table}}\" again.",
     "dropSuccess": "Trigger \"{{name}}\" dropped successfully",
     "dropFailed": "Failed to drop trigger \"{{name}}\"",
     "enableSuccess": "Trigger \"{{name}}\" enabled successfully",
@@ -3354,6 +3389,170 @@
     "incomplete": "Some tables could not be described; the diff may be incomplete.",
     "identical": "Schemas are identical."
   },
+  "branches": {
+    "menuItem": "Create a branch…",
+    "orphans": "Branches without a connection",
+    "createTitle": "New branch of {{name}}",
+    "createDescription": "A branch is a local copy of the database in which you can change anything. The original is only read.",
+    "dataDescription": "Sensitive values are replaced while copying: they are never written to the branch.",
+    "name": "Name",
+    "duration": "Expires",
+    "durationNever": "Never",
+    "durationDays_one": "After {{count}} day",
+    "durationDays_other": "After {{count}} days",
+    "durationHint": "An expired branch is only marked as such. It is never deleted without you.",
+    "next": "Next",
+    "create": "Create the branch",
+    "retry": "Retry",
+    "creating": "Preparing the copy…",
+    "copying": "Copying {{table}} ({{done}} of {{total}} tables done)",
+    "createdPartially": "{{name}} was created without some objects",
+    "analyzing": "Looking for sensitive columns…",
+    "maskedColumns": "Sensitive columns",
+    "nothingDetected": "No column name looks sensitive. Check the columns copied as they are.",
+    "clearColumns": "Columns copied as they are ({{count}})",
+    "filterColumns": "Filter columns",
+    "linkedColumns": "linked by a foreign key, treated together",
+    "acknowledgeClear": "I agree that the real values of the detected columns set to “As it is” are written to this branch.",
+    "treatmentOf": "What to do with {{column}}",
+    "treatment": {
+      "substitute": "Replace",
+      "null": "Empty",
+      "clear": "As it is"
+    },
+    "reason": {
+      "detected": "Detected from its name",
+      "rule": "Your choice",
+      "connection": "Masked by the connection"
+    },
+    "problem": {
+      "unsupported": "This type cannot be replaced and the column cannot be empty. Copy it as it is, or do not create the branch.",
+      "computed": "This column is computed from others copied as they are. Mask those instead."
+    },
+    "createdOn": "Created {{date}}",
+    "expiresOn": "expires {{date}}",
+    "expired": "Expired",
+    "actionsOf": "Actions for {{name}}",
+    "showChanges": "Show changes",
+    "changesTitle": "Changes: {{name}}",
+    "reset": "Reset…",
+    "resetTitle": "Reset the branch",
+    "resetDescription": "{{name}} goes back to its state at creation. Every change made in it is lost.",
+    "resetDone": "{{name}} was reset",
+    "resetFailed": "The branch could not be reset",
+    "deleteTitle": "Delete the branch",
+    "deleteDescription": "{{name}} and every change made in it are deleted. The original database is not touched.",
+    "deleteDone": "{{name}} was deleted",
+    "deleteFailed": "The branch could not be deleted",
+    "changesSince": "Compared with {{source}} as it was copied on {{date}}",
+    "refresh": "Refresh",
+    "comparing": "Comparing…",
+    "sections": {
+      "rows": "Rows",
+      "schema": "Schema",
+      "return": "Bring back"
+    },
+    "noRowChange": "No row changed in this branch.",
+    "noSchemaChange": "The schema did not change in this branch.",
+    "tables": "Tables",
+    "change": "Change",
+    "kind": {
+      "inserted": "Added",
+      "updated": "Modified",
+      "deleted": "Deleted"
+    },
+    "keyColumn": "Key",
+    "maskedColumn": "Masked in this branch",
+    "conflict": {
+      "changedInSource": "Also changed in the original",
+      "deletedInSource": "Deleted in the original",
+      "keyTaken": "Key already used in the original",
+      "alreadyApplied": "Already in the original"
+    },
+    "tableRemoved": "This table no longer exists in the branch.",
+    "keyless": {
+      "noKey": "Without a primary key, the rows of this table cannot be told apart.",
+      "keyChanged": "The key of this table changed in the branch: its rows are not compared.",
+      "virtual": "This table is managed by an extension: its rows are not compared."
+    },
+    "contentDiffers": "Its content changed.",
+    "uncomparedColumns": "Not compared, because their type changed: {{columns}}",
+    "source": {
+      "newTable": "This table is new: the original has nothing to compare.",
+      "unreachable": "The original database could not be opened: conflicts are not shown.",
+      "schemaChanged": "This table changed in the original database: conflicts are not shown.",
+      "keyMasked": "The key of this table is masked: its rows cannot be found in the original."
+    },
+    "shownRows": "{{shown}} of {{total}} changed rows",
+    "loadMore": "Load more",
+    "return": {
+      "description": "QoreDB writes the scripts that bring this branch back to the original database. Nothing is run: read them, then run the migration before the data.",
+      "write": "Write the scripts",
+      "rewrite": "Write again",
+      "migration": "Migration",
+      "data": "Data",
+      "copy": "Copy",
+      "saveMigration": "Save as migration",
+      "saveData": "Save the file",
+      "saved": "Script saved",
+      "noData": "No row to bring back.",
+      "included": "Added: {{inserted}} · Modified: {{updated}} · Deleted: {{deleted}}",
+      "alreadyApplied": "· Already in the original: {{count}}",
+      "sourceSchemaChanged": "The schema of the original changed since the branch was created. Check that the migration still applies to it.",
+      "unmarkedMasks": "QoreDB leaves out the masked values that it recognises. A short number, or an emptied column, copied by hand to another column may get through: check the script.",
+      "triggers": "These tables have triggers in the original: {{tables}}. They will run too, although the branch already holds what its own wrote.",
+      "excluded": "Left out",
+      "typeChanged": "Type changed: not compared",
+      "moreRows": "and {{count}} more",
+      "table": {
+        "noKey": "No primary key",
+        "keyChanged": "Its key changed",
+        "keyMasked": "Its key is masked",
+        "sourceSchemaChanged": "It changed in the original",
+        "maskRenamed": "A masked column or table was renamed or replaced",
+        "virtual": "Virtual table: not compared"
+      },
+      "row": {
+        "changedInSource": "also changed in the original",
+        "deletedInSource": "deleted in the original",
+        "keyTaken": "key already used in the original",
+        "maskedValue": "contains a masked value",
+        "unwritable": "contains a value that SQL cannot express",
+        "emptyKey": "its key is empty",
+        "keyChanged": "its key changed, and its masked values would be lost",
+        "referenced": "other rows of the original still reference it",
+        "referenceExcluded": "references a row that was left out"
+      },
+      "maskedLost": "A masked column or table was renamed or replaced. The migration would delete its real values in the original, so it is not offered: make this change directly in the original."
+    },
+    "errors": {
+      "branch_busy": "The branch is in use. Close its tabs or wait for the running query, then try again.",
+      "branch_cancelled": "The creation was cancelled.",
+      "branch_creation_running": "Another branch is being created. Wait for it to finish.",
+      "branch_disk_full": "There is not enough disk space for the branch.",
+      "branch_key_missing": "The masking key of this branch is no longer in the system keychain. Recreate the branch.",
+      "branch_keyring": "The masking key could not be saved in the system keychain.",
+      "branch_limit_reached": "The free version keeps one branch at a time, across all your projects. Delete it to create another.",
+      "branch_mask_refused": "A constraint of the database refuses the replacement values",
+      "branch_mask_required": "The masking rules of the connection cannot be lifted here. Change them in the connection.",
+      "branch_name_invalid": "Choose a name of 1 to 80 characters.",
+      "branch_name_taken": "This connection already has a branch with this name.",
+      "branch_not_found": "This branch no longer exists.",
+      "branch_other_databases": "Other databases are attached to this connection. Detach them, then try again.",
+      "branch_plan_blocked": "Some columns can be neither replaced nor emptied. Choose what to do with them.",
+      "branch_plan_changed": "The schema changed in the meantime. Check the columns again.",
+      "branch_pro_required": "This action requires a Pro license.",
+      "branch_return_masked": "A masked value appears in the definition of the schema. The scripts were not written.",
+      "branch_return_too_large": "Too many rows changed: a script can hold 50,000 of them.",
+      "branch_source_missing": "The original database file cannot be found.",
+      "branch_table_keyless": "Without a key, the rows of this table cannot be listed.",
+      "branch_table_missing": "This table no longer exists. Refresh the changes.",
+      "branch_transaction_open": "A transaction is open on this connection. Commit it or roll it back, then try again.",
+      "branch_unreadable": "The files of this branch are damaged, or come from a newer version of QoreDB.",
+      "branch_unsupported": "Branches are available for SQLite and DuckDB files.",
+      "schema_capture_incomplete": "Some tables could not be read. Nothing was compared."
+    }
+  },
   "migrations": {
     "title": "Migrations",
     "description": "Versioned schema migrations, shared via Git.",
@@ -3392,6 +3591,7 @@
     "generate": "Generate",
     "generateHint": "Generate a migration from schema changes since the baseline.",
     "baselineCaptured": "Baseline captured",
+    "baselineUnreadable": "The baseline file cannot be read, so it was not replaced. Repair or remove it in .qoredb/baselines.",
     "baselineInfo": "Baseline: {{count}} tables · {{time}}",
     "noChanges": "No schema changes since the baseline",
     "generated": "Migration generated",
@@ -3483,13 +3683,16 @@
     "checkLabel": "CHECK",
     "commentLabel": "comment",
     "expressionLabel": "expression",
-    "notCompared": "Not compared, because QoreDB does not read their definition:",
+    "notCompared": "Not compared, or different in a way that no migration writes:",
+    "onlyTables": "Views, routines and sequences are not compared.",
     "legacyBaseline": "This baseline comes from an older version of QoreDB: changes to lengths, checks and comments are not detected. Recapture it for a full comparison."
   },
   "snapshots": {
     "title": "Snapshots",
     "save": "Save as snapshot",
     "saving": "Saving...",
+    "savedPartial": "Partial snapshot saved: rows of the table are missing, so no SQL patch can be made from it",
+    "readOnSave": "All rows are read when you save",
     "saveSuccess": "Snapshot saved",
     "saveError": "Failed to save snapshot",
     "name": "Name",
@@ -3605,6 +3808,8 @@
     "success": "{{count}} rows imported successfully",
     "partial": "{{imported}} imported, {{failed}} failed",
     "failed": "Import failed",
+    "errors": "Rows not imported",
+    "nothingImported": "No row was imported",
     "noFile": "Please select a file",
     "noMapping": "No columns mapped",
     "previewError": "Failed to preview file",
@@ -3652,7 +3857,8 @@
     "revealFolder": "Open folder",
     "revealFolderFailed": "Couldn't open the workspace folder.",
     "renamePrompt": "New workspace name:",
-    "leave": "Leave workspace"
+    "leave": "Leave workspace",
+    "switchCloses": "The open tabs will be closed, and text that is not saved will be lost."
   },
   "timeTravel": {
     "rollbackIncompleteCapture": "Incomplete capture: the row or its primary key could not be verified. Rollback skipped.",
@@ -3729,7 +3935,7 @@
       "enabledDescription": "Record before/after state for every row you edit, insert or delete.",
       "dataWarning": "When enabled, QoreDB records the before/after values of every row you modify. This data is stored locally on your machine. Adjust retention to match your data policy.",
       "disabled": "Time-Travel is disabled",
-      "disabledDescription": "Enable it in Settings > Data > Time-Travel to start tracking changes.",
+      "disabledDescription": "Enable it in Settings > Privacy > Time-Travel to start tracking changes.",
       "retentionDays": "Retention period (days)",
       "retentionDaysDescription": "How long to keep change history. Set 0 for unlimited.",
       "maxEntries": "Maximum entries",
@@ -3903,6 +4109,9 @@
     },
     "schema": {
       "notWritten": "\"{{table}}\" also has this, which the script does not contain: {{objects}}"
+    },
+    "data": {
+      "deleted": "Deletes \"{{name}}\" and its data. If you renamed it, rename it on the target instead."
     }
   },
   "backup": {
@@ -3928,7 +4137,27 @@
     "cancel": "Cancel",
     "cancelling": "Cancelling…",
     "outputDir": "Output directory",
-    "duckdbHint": "DuckDB EXPORT DATABASE writes a directory containing schema.sql and one file per table."
+    "duckdbHint": "DuckDB EXPORT DATABASE writes a directory containing schema.sql and one file per table.",
+    "maskingWarning": "This connection has masking rules. The backup will still contain the real values.",
+    "leftOut": {
+      "routines": "The backup has no procedures or functions: this account may not read them.",
+      "events": "The backup has no scheduled events: this account may not read them."
+    },
+    "errors": {
+      "backup_blocked_by_policy": "Restore blocked by the safety rules.",
+      "backup_confirmation_required": "Restoring into this connection requires a confirmation.",
+      "backup_database_required": "This connection has no database set. Edit it and choose one.",
+      "backup_file_unreadable": "The file is missing, empty or unreadable.",
+      "backup_in_memory": "An in-memory database cannot be backed up or restored.",
+      "backup_incomplete": "The database could not be read in full. The previous backup was kept.",
+      "backup_read_only": "This connection is read-only: restore refused.",
+      "backup_tls_not_offered": "This connection requires TLS, but the server does not offer it.",
+      "backup_tls_unsupported": "The backup tool cannot apply this connection's TLS setting.",
+      "backup_tool_missing": "Backup tool not found. Install it or set its path in Settings.",
+      "backup_truncated": "This backup is incomplete. Nothing was restored.",
+      "backup_secret_option": "This connection option holds a secret that the backup tool would expose to other programs.",
+      "backup_other_databases": "The file does not contain this database."
+    }
   },
   "contracts": {
     "title": "Data Contracts",
@@ -4031,7 +4260,8 @@
     "confirm": {
       "deleteTitle": "Delete contract \"{{name}}\"?",
       "deleteBody": "This will permanently delete the contract file and its history."
-    }
+    },
+    "alert": "This change breaks the contract “{{name}}”"
   },
   "instantApi": {
     "title": "Instant Data API",
@@ -4145,7 +4375,8 @@
     "confirmLabel": "Type \"{{name}}\" to confirm",
     "start": "Start restore",
     "completed": "Restore completed successfully.",
-    "duckdbHint": "Pick the directory previously produced by EXPORT DATABASE."
+    "duckdbHint": "Pick the directory previously produced by EXPORT DATABASE.",
+    "failed": "Restore failed (code {{code}}). Statements run before the error may remain applied."
   },
   "pluginLauncher": {
     "tooltip": "Plugins",
@@ -4182,5 +4413,40 @@
     "noPolicy": "no policy",
     "chunks_one": "{{count}} chunk",
     "chunks_other": "{{count}} chunks"
+  },
+  "appLock": {
+    "title": "App lock",
+    "description": "Ask for a password at startup and after a period of inactivity.",
+    "scope": "The password protects the QoreDB window; your credentials stay in the system keychain. Locking stops the Instant Data API. QoreDB cannot recover a forgotten password.",
+    "delay": "Lock after inactivity",
+    "never": "Never",
+    "lockNow": "Lock now",
+    "set": "Set a password",
+    "change": "Change password",
+    "remove": "Remove password",
+    "removeDescription": "QoreDB will open without a password again.",
+    "rules": "At least 12 characters, with a digit and a symbol. Keep it safe: it cannot be recovered.",
+    "current": "Current password",
+    "new": "New password",
+    "confirm": "Confirm new password",
+    "password": "Password",
+    "tooShort": "The password must have at least 12 characters.",
+    "tooSimple": "The password needs at least one digit and one symbol.",
+    "mismatch": "The passwords do not match.",
+    "wrongPassword": "Wrong password.",
+    "checking": "Checking…",
+    "lockedTitle": "QoreDB is locked",
+    "unlock": "Unlock",
+    "confirmTitle": "Confirm your password",
+    "confirmDescription": "Editing this connection reads its saved password.",
+    "done": {
+      "set": "App lock enabled",
+      "change": "Password changed",
+      "remove": "App lock disabled"
+    },
+    "minutes_one": "{{count}} minute",
+    "minutes_other": "{{count}} minutes",
+    "keychainUnavailable": "The system keychain holds the password and does not answer. Unlock it or allow QoreDB to use it, then retry.",
+    "retry": "Retry"
   }
 }

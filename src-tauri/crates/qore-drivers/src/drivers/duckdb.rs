@@ -23,9 +23,10 @@
 //! Uses a simple `transaction_active` flag. Since all operations go through
 //! the same connection (via Mutex), transactions are serialized naturally.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use ::duckdb::{
@@ -38,8 +39,9 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, SecondsFormat, Utc};
 use tokio::sync::RwLock;
 
+use crate::bytes;
 use crate::create_table_sql::{self, IndexItem};
-use qore_core::cursor::KeysetPlan;
+use qore_core::cursor::{KeysetPlan, NullOrder};
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamEvent, StreamSender};
 use qore_core::types::{
@@ -68,6 +70,22 @@ pub struct DuckDbSession {
     pub db_path: String,
 }
 
+impl DuckDbSession {
+    /// A value that the client library cannot read makes it panic. The
+    /// connection itself is sound, and must not be lost with that query.
+    fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn in_transaction(&self) -> bool {
+        self.transaction_active.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn interrupt(&self) {
+        self.interrupt.interrupt();
+    }
+}
+
 pub struct DuckDbDriver {
     sessions: Arc<RwLock<HashMap<SessionId, Arc<DuckDbSession>>>>,
 }
@@ -79,7 +97,7 @@ impl DuckDbDriver {
         }
     }
 
-    async fn get_session(&self, session: SessionId) -> EngineResult<Arc<DuckDbSession>> {
+    pub(crate) async fn get_session(&self, session: SessionId) -> EngineResult<Arc<DuckDbSession>> {
         let sessions = self.sessions.read().await;
         sessions
             .get(&session)
@@ -105,7 +123,7 @@ impl DuckDbDriver {
                 EngineError::connection_failed(format!("Invalid DuckDB configuration: {e}"))
             })?;
 
-        if path == ":memory:" || path == "duckdb::memory:" {
+        if Self::is_in_memory(path) {
             if config.read_only {
                 return Err(EngineError::connection_failed(
                     "DuckDB in-memory databases cannot be opened in read-only mode",
@@ -124,10 +142,14 @@ impl DuckDbDriver {
         }
     }
 
+    fn is_in_memory(path: &str) -> bool {
+        matches!(path.trim(), ":memory:" | "duckdb::memory:")
+    }
+
     fn validate_path(path: &str) -> EngineResult<()> {
         let path = path.trim();
 
-        if path == ":memory:" || path == "duckdb::memory:" {
+        if Self::is_in_memory(path) {
             return Ok(());
         }
 
@@ -158,16 +180,14 @@ impl DuckDbDriver {
     }
 
     /// Runs a synchronous closure on the session's connection inside spawn_blocking.
-    async fn with_conn<F, R>(session: &Arc<DuckDbSession>, f: F) -> EngineResult<R>
+    pub(crate) async fn with_conn<F, R>(session: &Arc<DuckDbSession>, f: F) -> EngineResult<R>
     where
         F: FnOnce(&Connection) -> EngineResult<R> + Send + 'static,
         R: Send + 'static,
     {
         let session = Arc::clone(session);
         tokio::task::spawn_blocking(move || {
-            let conn = session.conn.lock().map_err(|e| {
-                EngineError::internal(format!("Failed to lock DuckDB connection: {e}"))
-            })?;
+            let conn = session.lock();
             f(&conn)
         })
         .await
@@ -188,9 +208,7 @@ impl DuckDbDriver {
     {
         let session = Arc::clone(session);
         tokio::task::spawn_blocking(move || {
-            let conn = session.conn.lock().map_err(|e| {
-                EngineError::internal(format!("Failed to lock DuckDB connection: {e}"))
-            })?;
+            let conn = session.lock();
             let _active_query = ActiveQueryGuard::start(Arc::clone(&session), query_id)?;
             f(&conn)
         })
@@ -229,6 +247,19 @@ impl Default for DuckDbDriver {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Names of the columns of a table that hold bytes.
+fn binary_columns(conn: &Connection, schema: &str, table: &str) -> HashSet<String> {
+    let names = || {
+        conn.prepare(
+            "SELECT column_name FROM information_schema.columns \
+             WHERE table_schema = ? AND table_name = ? AND data_type = 'BLOB'",
+        )?
+        .query_map([schema, table], |row| row.get(0))?
+        .collect::<::duckdb::Result<_>>()
+    };
+    names().unwrap_or_default()
 }
 
 /// Converts a QoreDB Value to a DuckDB Value for parameter binding.
@@ -557,10 +588,21 @@ impl DataEngine for DuckDbDriver {
         "DuckDB"
     }
 
+    fn branches(&self) -> Option<&dyn qore_core::branch::BranchEngine> {
+        Some(self)
+    }
+
     async fn test_connection(&self, config: &ConnectionConfig) -> EngineResult<()> {
         Self::validate_path(&config.host)?;
 
-        let config = config.clone();
+        let mut config = config.clone();
+        let path = Path::new(config.host.trim());
+        if !path.exists() && !Self::is_in_memory(&config.host) {
+            // A test leaves nothing behind.
+            super::sqlite::check_new_file(path, config.read_only)?;
+            config.host = ":memory:".into();
+            config.read_only = false;
+        }
         tokio::task::spawn_blocking(move || {
             let conn = Self::open_connection(&config)?;
             conn.execute("SELECT 1", [])
@@ -1152,6 +1194,7 @@ impl DataEngine for DuckDbDriver {
                 gaps.push(SchemaGap {
                     kind: SchemaGapKind::Unavailable,
                     name: table.clone(),
+                    detail: None,
                 });
             }
             let parsed = parsed.unwrap_or_default();
@@ -1180,11 +1223,9 @@ impl DataEngine for DuckDbDriver {
             for row in col_rows {
                 let (name, data_type, nullable, default_value, comment) =
                     row.map_err(|e| EngineError::execution_error(e.to_string()))?;
-                let generated = parsed
-                    .columns
-                    .iter()
-                    .find(|column| column.name == name)
-                    .and_then(|column| column.generated.clone());
+                let written = parsed.columns.iter().find(|column| column.name == name);
+                let generated = written.and_then(|column| column.generated.clone());
+                let collation = written.and_then(|column| column.collation.clone());
                 let default_value = default_value.filter(|_| generated.is_none());
                 columns.push(TableColumn {
                     name,
@@ -1195,6 +1236,7 @@ impl DataEngine for DuckDbDriver {
                         .is_some_and(|value| value.to_ascii_lowercase().contains("nextval(")),
                     default_value,
                     generated,
+                    collation,
                     comment,
                     ..Default::default()
                 });
@@ -1561,19 +1603,20 @@ impl DataEngine for DuckDbDriver {
         // Registers the statement so `cancel` can reach the interrupt handle;
         // without it an exact count would run to completion.
         let query_id = options.query_id.unwrap_or_default();
-        let keyset = options
-            .keyset_applies()
-            .then(|| {
-                KeysetPlan::new(
-                    options.sort_column.as_deref(),
-                    matches!(options.sort_direction, Some(SortDirection::Desc)),
-                    options.effective_keyset_columns(),
-                )
-            })
-            .flatten();
+        let keyset = KeysetPlan::new(
+            options.sort_column.as_deref(),
+            matches!(options.sort_direction, Some(SortDirection::Desc)),
+            options.effective_keyset_columns(),
+        )
+        .map(|plan| plan.with_nulls(NullOrder::Last));
 
         Self::with_query_conn(&duck_session, query_id, move |conn| {
             let start = Instant::now();
+            let mut options = options;
+            if bytes::may_filter(&options.filters) {
+                let binary = binary_columns(conn, &schema_name, &table);
+                bytes::restore_filters(&mut options.filters, &binary);
+            }
             let table_ref = format!(
                 "{}.{}",
                 Self::quote_ident(&schema_name),
@@ -1743,12 +1786,15 @@ impl DataEngine for DuckDbDriver {
             // above keeps counting the filtered set rather than the remainder.
             let mut cursor_sql = String::new();
             if let (Some(plan), Some(encoded)) = (keyset.as_ref(), options.cursor.as_deref()) {
-                cursor_sql = plan.predicate(|col| Self::quote_ident(col), |_| "?".to_string());
-                // `?` consumes one bound value per occurrence, and the expanded
-                // predicate names each earlier key again in every later branch.
-                for value in plan.positional_values(&plan.decode(encoded)?.values) {
-                    bind_values.push(value_to_duckdb(&value));
-                }
+                let boundary = plan.decode(encoded)?.values;
+                cursor_sql = plan.predicate(
+                    &boundary,
+                    |col| Self::quote_ident(col),
+                    |index| {
+                        bind_values.push(value_to_duckdb(&boundary[index]));
+                        "?".to_string()
+                    },
+                );
             }
 
             let data_sql = if let Some(plan) = keyset.as_ref() {
@@ -1758,11 +1804,12 @@ impl DataEngine for DuckDbDriver {
                     (false, false) => format!("{} AND {}", where_sql, cursor_sql),
                 };
                 format!(
-                    "SELECT * FROM {} {} ORDER BY {} LIMIT {}",
+                    "SELECT * FROM {} {} ORDER BY {} LIMIT {} OFFSET {}",
                     table_ref,
                     data_where,
                     plan.order_by(|col| Self::quote_ident(col)),
-                    fetch_size
+                    fetch_size,
+                    options.rows_to_skip()
                 )
             } else {
                 format!(
@@ -1806,12 +1853,18 @@ impl DataEngine for DuckDbDriver {
             let mut paginated =
                 PaginatedQueryResult::from_optional_total(result, total_rows, page, page_size);
 
-            if let Some(plan) = keyset.as_ref() {
+            if let Some(plan) = keyset.as_ref().filter(|_| options.keyset_applies()) {
                 // After truncation: the over-fetched row must never become the
                 // boundary, or one row is skipped per page.
                 let next_cursor = paginated
                     .has_more
                     .then(|| {
+                        // Sorted in the order of its declaration, compared as
+                        // the text shown.
+                        let mut types = plan.boundary_types(&paginated.result);
+                        if types.any(|(data_type, _)| data_type.starts_with("ENUM")) {
+                            return None;
+                        }
                         let last = paginated.result.rows.last()?;
                         let columns: Vec<String> = paginated
                             .result
@@ -1848,9 +1901,11 @@ impl DataEngine for DuckDbDriver {
         });
         let ref_table = foreign_key.referenced_table.clone();
         let ref_column = foreign_key.referenced_column.clone();
-        let duck_value = value_to_duckdb(value);
+        let value = value.clone();
 
         Self::with_conn(&duck_session, move |conn| {
+            let binary = binary_columns(conn, &schema_name, &ref_table);
+            let duck_value = value_to_duckdb(&bytes::restore_key(&value, &ref_column, &binary));
             let sql = format!(
                 "SELECT * FROM {}.{} WHERE {} IS NOT DISTINCT FROM ?1 LIMIT {}",
                 Self::quote_ident(&schema_name),
@@ -1927,6 +1982,16 @@ impl DataEngine for DuckDbDriver {
     }
 
     async fn begin_transaction(&self, session: SessionId) -> EngineResult<()> {
+        self.begin_transaction_with(session, "BEGIN TRANSACTION")
+            .await
+    }
+
+    async fn begin_transaction_with(
+        &self,
+        session: SessionId,
+        statement: &str,
+    ) -> EngineResult<()> {
+        let statement = statement.to_string();
         let duck_session = self.get_session(session).await?;
 
         if duck_session.transaction_active.load(Ordering::Acquire) {
@@ -1935,8 +2000,8 @@ impl DataEngine for DuckDbDriver {
             ));
         }
 
-        Self::with_conn(&duck_session, |conn| {
-            conn.execute("BEGIN TRANSACTION", []).map_err(|e| {
+        Self::with_conn(&duck_session, move |conn| {
+            conn.execute(&statement, []).map_err(|e| {
                 EngineError::execution_error(format!("Failed to begin transaction: {e}"))
             })?;
             Ok(())
@@ -1949,6 +2014,10 @@ impl DataEngine for DuckDbDriver {
         Ok(())
     }
 
+    async fn has_open_transaction(&self, session: SessionId) -> Option<bool> {
+        Some(self.get_session(session).await.ok()?.in_transaction())
+    }
+
     async fn commit(&self, session: SessionId) -> EngineResult<()> {
         let duck_session = self.get_session(session).await?;
 
@@ -1959,17 +2028,18 @@ impl DataEngine for DuckDbDriver {
         }
 
         Self::with_conn(&duck_session, |conn| {
-            conn.execute("COMMIT", []).map_err(|e| {
+            Ok(conn.execute("COMMIT", []).map(|_| ()).map_err(|e| {
+                // Nothing more can be done with it.
+                let _ = conn.execute("ROLLBACK", []);
                 EngineError::execution_error(format!("Failed to commit transaction: {e}"))
-            })?;
-            Ok(())
+            }))
         })
-        .await?;
-
-        duck_session
-            .transaction_active
-            .store(false, Ordering::Release);
-        Ok(())
+        .await
+        .inspect(|_| {
+            duck_session
+                .transaction_active
+                .store(false, Ordering::Release);
+        })?
     }
 
     async fn rollback(&self, session: SessionId) -> EngineResult<()> {
@@ -2022,6 +2092,8 @@ impl DataEngine for DuckDbDriver {
 
         Self::with_conn(&duck_session, move |conn| {
             let start = Instant::now();
+            let binary = binary_columns(conn, &schema_name, &table);
+            let data = bytes::restore(&data, &binary)?;
             let table_ref = format!(
                 "{}.{}",
                 Self::quote_ident(&schema_name),
@@ -2094,6 +2166,9 @@ impl DataEngine for DuckDbDriver {
 
         Self::with_conn(&duck_session, move |conn| {
             let start = Instant::now();
+            let binary = binary_columns(conn, &schema_name, &table);
+            let primary_key = bytes::restore(&primary_key, &binary)?;
+            let data = bytes::restore(&data, &binary)?;
             let table_ref = format!(
                 "{}.{}",
                 Self::quote_ident(&schema_name),
@@ -2173,6 +2248,8 @@ impl DataEngine for DuckDbDriver {
 
         Self::with_conn(&duck_session, move |conn| {
             let start = Instant::now();
+            let binary = binary_columns(conn, &schema_name, &table);
+            let primary_key = bytes::restore(&primary_key, &binary)?;
             let table_ref = format!(
                 "{}.{}",
                 Self::quote_ident(&schema_name),
@@ -2532,6 +2609,45 @@ mod tests {
             ssl_client_cert: None,
             ssl_client_key: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_value_that_cannot_be_read_leaves_the_session_usable() {
+        let driver = DuckDbDriver::new();
+        let session = driver
+            .connect(&test_config(":memory:", false))
+            .await
+            .unwrap();
+        let _ = driver
+            .execute(
+                session,
+                "SELECT TIME_NS '12:00:00.000000001'",
+                QueryId::new(),
+            )
+            .await;
+        driver.ping(session).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_test_creates_no_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let driver = DuckDbDriver::new();
+        let absent = folder.path().join("new.duckdb");
+        for read_only in [false, true] {
+            // Connecting would fail too when it cannot create the file.
+            let tested = driver
+                .test_connection(&test_config(&absent, read_only))
+                .await;
+            assert_eq!(tested.is_ok(), !read_only);
+            assert!(!absent.exists());
+        }
+        let lost = folder.path().join("absent").join("a.duckdb");
+        assert!(
+            driver
+                .test_connection(&test_config(lost, false))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

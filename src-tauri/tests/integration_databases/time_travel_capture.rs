@@ -958,3 +958,73 @@ async fn postgres_lost_capture_connection_cannot_fall_back_to_autocommit() -> En
     driver.disconnect(admin).await?;
     driver.disconnect(session).await
 }
+
+#[tokio::test]
+async fn postgres_takes_the_statements_that_undo_a_change() -> EngineResult<()> {
+    use qoredb_lib::time_travel::rollback::generate_rollback_statements;
+    use qoredb_lib::time_travel::{ChangeOperation, ChangelogEntry};
+
+    let Some((driver, session, config)) = connect_or_skip(
+        connect_postgres().await,
+        Service::Postgres,
+        "postgres_takes_the_statements_that_undo_a_change",
+    )?
+    else {
+        return Ok(());
+    };
+    let table = unique_name("undone");
+    let namespace = Namespace::with_schema(config.database.unwrap(), "public");
+    let run = async |sql: &str| {
+        let sql = sql.replace("{t}", &table);
+        driver.execute(session, &sql, QueryId::new()).await
+    };
+    run(
+        "CREATE TABLE {t} (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, tags text[], \
+         grid int[], doc jsonb, twice int GENERATED ALWAYS AS (cardinality(tags) * 2) STORED, \
+         price numeric(10,2), at timestamptz)",
+    )
+    .await?;
+    run(r#"INSERT INTO {t} (tags, grid, doc, price, at) VALUES
+        (ARRAY['a"b', 'it''s', NULL, 'c\d', ''], '{{1,2},{3,4}}', '"text"', 19.90, '2026-01-02 03:04:05+00')"#)
+    .await?;
+    let read = async || {
+        let result = run("SELECT * FROM {t}").await.unwrap();
+        let columns = result.columns.iter().map(|column| column.name.to_string());
+        columns
+            .zip(&result.rows[0].values)
+            .map(|(name, value)| (name, serde_json::to_value(value).unwrap()))
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    let row = read().await;
+    let schema = driver.describe_table(session, &namespace, &table).await?;
+    for (operation, change) in [
+        (ChangeOperation::Delete, "DELETE FROM {t}"),
+        (
+            ChangeOperation::Update,
+            "UPDATE {t} SET tags = '{}', grid = NULL, doc = '[1]', price = 0, at = now()",
+        ),
+    ] {
+        run(change).await?;
+        let entry: ChangelogEntry = serde_json::from_value(json!({
+            "id": Uuid::new_v4(), "timestamp": "2026-01-02T03:04:05Z", "session_id": "s",
+            "workspace_id": "w", "connection_id": null, "driver_id": "postgres",
+            "namespace": namespace, "table_name": table, "operation": operation,
+            "primary_key": { "id": 1 }, "before": row, "after": row,
+            "changed_columns": ["tags", "grid", "doc", "price", "at", "twice"],
+            "connection_name": null, "environment": "development",
+        }))
+        .unwrap();
+        let rollback = generate_rollback_statements(&[entry], "postgres", Some(&schema));
+        for statement in rollback
+            .sql
+            .split(";\n")
+            .filter(|sql| sql.contains("INSERT INTO") || sql.contains("UPDATE \""))
+        {
+            let statement = &statement[statement.find("-- Undo").unwrap()..];
+            run(statement).await?;
+        }
+        assert_eq!(read().await, row, "{}", rollback.sql);
+    }
+    run("DROP TABLE {t}").await?;
+    Ok(())
+}

@@ -16,7 +16,9 @@
     "ssoFailed": "SSO ログインに失敗しました：{{error}}",
     "submitting": "お待ちください…",
     "forgotPassword": "パスワードをお忘れですか？",
-    "forgotPasswordHelp": "パスワードを再設定するには管理者に連絡してください。"
+    "forgotPasswordHelp": "パスワードを再設定するには管理者に連絡してください。",
+    "serverToken": "サーバートークン",
+    "serverTokenHint": "サーバー上の QORE_SERVER_TOKEN の値です。"
   },
   "cache": {
     "title": "クエリ結果キャッシュ",
@@ -98,7 +100,9 @@
       "grantCta": "権限を付与",
       "cellActions": "セルアクション",
       "cellRenderers": "セルレンダラー",
-      "allColumns": "すべての列"
+      "allColumns": "すべての列",
+      "signed": "署名済み",
+      "unsigned": "署名なし"
     },
     "themes": {
       "title": "プラグインテーマ",
@@ -147,7 +151,8 @@
           "title": "プロビジョニング済みシークレットの読み取り",
           "description": "プラグイン詳細でプロビジョニングした名前付きシークレットを読み取ります。"
         }
-      }
+      },
+      "privateNetworksWarning": "⚠ このプラグインは内部アドレス（ループバック、プライベートネットワーク、クラウドのメタデータ）へのアクセスを求めています。"
     },
     "secrets": {
       "saved": "シークレットを保存しました",
@@ -218,7 +223,8 @@
     "discard": "破棄",
     "missingConnection": "保存された接続が見つかりません。",
     "restoreFailed": "セッションの復元に失敗しました。",
-    "differentWorkspace": "前回のセッションは別のワークスペースに属しています。復元するにはそのワークスペースに切り替えてください。"
+    "differentWorkspace": "前回のセッションは別のワークスペースに属しています。復元するにはそのワークスペースに切り替えてください。",
+    "notebookToReopen": "ノートブック「{{name}}」を再読み込みできませんでした。ファイルから開き直してください。"
   },
   "updates": {
     "available": "アップデート {{version}} が利用可能です",
@@ -283,6 +289,7 @@
     "updateSuccess": "接続を更新しました",
     "failedRetrieveCredentials": "認証情報の取得に失敗しました",
     "failedRetrieveCredentialsEdit": "編集用の認証情報の取得に失敗しました",
+    "destinationChanged": "パスワードの保存後に、この接続のサーバーが変更されました。確認してから、SSH とプロキシを含むパスワードを再入力してください。",
     "menu": {
       "testConnection": "接続テスト",
       "edit": "編集",
@@ -299,7 +306,8 @@
       "backup": "データベースをバックアップ…",
       "restore": "バックアップから復元…",
       "credentialLoadFail": "接続情報の読み込みに失敗しました",
-      "testTitleSuccess": "{{name}} への接続に成功しました！"
+      "testTitleSuccess": "{{name}} への接続に成功しました！",
+      "disconnect": "切断"
     },
     "url": {
       "useUrl": "URL/DSN で接続",
@@ -458,6 +466,15 @@
       "clientCertHint": "サーバーに提示する PEM 証明書（sslcert）。",
       "clientKey": "クライアント秘密鍵",
       "clientKeyHint": "クライアント証明書に対応する暗号化されていない PEM 鍵（sslkey）。"
+    },
+    "createFile": "新しいデータベースファイルを作成",
+    "unavailable": {
+      "connecting": "{{name}} に接続中…",
+      "title": "{{name}} に接続していません",
+      "description": "別の接続のデータを表示しないよう、このタブは非表示になっています。",
+      "retry": "再接続",
+      "copyQuery": "クエリをコピー",
+      "unknown": "このタブの接続"
     }
   },
   "sidebar": {
@@ -631,10 +648,6 @@
     "notebooks": {
       "name": "ノートブック",
       "description": "SQL クエリと Markdown ドキュメントを1つのファイルにまとめます"
-    },
-    "virtualRelations": {
-      "name": "仮想リレーション",
-      "description": "制約のないテーブルにカスタム外部キー関係を定義します"
     },
     "sandbox": {
       "name": "サンドボックスモード",
@@ -944,7 +957,6 @@
       "featureNames": {
         "sandbox": "SQL サンドボックス",
         "visual_diff": "ビジュアルデータ差分",
-        "er_diagram": "ER 図",
         "profiling": "クエリプロファイリング",
         "custom_safety_rules": "カスタム安全ルール",
         "audit_advanced": "高度な監査ログ",
@@ -952,7 +964,6 @@
         "export_xlsx": "XLSX エクスポート",
         "export_parquet": "Parquet エクスポート",
         "query_library_advanced": "高度なクエリライブラリ",
-        "virtual_relations_auto_suggest": "仮想リレーション自動提案",
         "data_time_travel": "データタイムトラベル",
         "bulk_edit_unlimited": "無制限の一括編集",
         "data_contracts": "データコントラクト",
@@ -961,7 +972,9 @@
         "index_suggestions": "インデックスの提案",
         "schema_diff": "スキーマ差分",
         "query_replay": "クエリリプレイ",
-        "column_masking": "列のマスキング"
+        "column_masking": "列のマスキング",
+        "branches": "無制限のローカルブランチ",
+        "federation": "クロスデータベースフェデレーション"
       },
       "devOverrideTitle": "開発用ライセンスオーバーライド",
       "devOverrideDescription": "開発テスト用にライセンスティアをオーバーライドします。アプリ再起動時にリセットされます。",
@@ -1156,7 +1169,7 @@
     "localData": {
       "title": "ローカルデータとディスク使用量",
       "description": "app_data_dir 内のカテゴリ別ディスク使用量を確認し、個別にパージします。",
-      "securityNotice": "vault.enc 内の認証情報は AES-256-GCM で暗号化されています。以下のカテゴリは機密マスクと保持制限付きのローカルファイルとして保存されます。",
+      "securityNotice": "パスワードはシステムのキーチェーンに保存され、これらのファイルには含まれません。以下のカテゴリは暗号化されていないローカルファイルです。ログは機密情報を除いて保存され、保持制限があります。",
       "totalUsage": "ローカルストレージ合計: {{size}}",
       "fileCount": "{{count}} ファイル",
       "purge": "パージ",
@@ -1185,6 +1198,10 @@
         "ai_models": {
           "title": "ローカル AI ランタイムとモデル",
           "description": "ダウンロード済みの Qore AI Local ランタイムと GGUF モデル (ai-local/)。"
+        },
+        "branches": {
+          "title": "ローカルブランチ",
+          "description": "SQLite と DuckDB データベースのコピー（branches/）。削除するまで保持されます。消去すると、全プロジェクトのすべてのブランチが削除されます。"
         }
       }
     }
@@ -1264,7 +1281,13 @@
     "diagramShowColumns": "+{{count}} カラムを表示",
     "diagramHideColumns": "カラムを少なく表示",
     "diagramEmpty": "図に表示できるテーブルがありません",
-    "diagramNoRelations": "リレーションが検出されませんでした"
+    "diagramNoRelations": "リレーションが検出されませんでした",
+    "actions": "操作",
+    "browseTables": "すべてのテーブルを表示",
+    "createFirstTable": "最初のテーブルを作成",
+    "emptyHint": "テーブルを作成するか、SQL エディターを開いて始めてください。",
+    "quickActions": "クイック操作",
+    "recentTables": "最近開いたテーブル"
   },
   "connectionDashboard": {
     "title": "{{name}} に接続中",
@@ -1370,7 +1393,13 @@
         "date": "日付",
         "null": "NULL"
       }
-    }
+    },
+    "success": "クエリを {{time}} ミリ秒で実行しました",
+    "explainOneStatement": "実行計画の対象は 1 つの文だけです。文を選択するか、カーソルを文の中に置いてください。",
+    "redactedTitle": "欠けている値",
+    "redactedText": "履歴では、このクエリの値が [REDACTED] に置き換えられています。このまま実行すると、元の値の代わりにこの文字列が使われます。",
+    "redactedRun": "このまま実行",
+    "cancelFailed": "クエリをキャンセルできませんでした"
   },
   "results": {
     "affectedRows": "{{count}} 行が {{time}}ms で影響を受けました",
@@ -1485,6 +1514,7 @@
     "updateConfirmDescription": "{{table}} の {{column}} を更新しようとしています。",
     "updateConfirmLabel": "値を更新",
     "updateSuccess": "行を更新しました",
+    "rowNotFound": "変更された行はありません。行が存在しないか、キーが変わったか、トリガーが操作を置き換えました。テーブルを更新してください。",
     "updateReloaded": "変更を保存しました。表示の整合性を保つため、テーブルを再読み込みしています。",
     "updateError": "行の更新に失敗しました",
     "updateNoPrimaryKey": "インライン編集には主キーが必要です",
@@ -1531,7 +1561,8 @@
       "order_changedTooltip": "ソート列の値が変更されました。再読み込みまで現在の位置に固定されます。",
       "inserted": "挿入済み",
       "insertedTooltip": "挿入された行は次回の再読み込みまで先頭に固定表示されます。"
-    }
+    },
+    "copySuccess": "クリップボードにコピーしました"
   },
   "export": {
     "dialogTitle": "ストリーミングエクスポート",
@@ -1579,51 +1610,51 @@
     "cancelFailed": "エクスポートのキャンセルに失敗しました"
   },
   "share": {
-    "dialogTitle": "Generate share link",
-    "fileName": "File name",
+    "dialogTitle": "共有リンクを生成",
+    "fileName": "ファイル名",
     "fileNamePlaceholder": "shared-results",
-    "fileNameRequired": "File name is required",
-    "warningTitle": "External upload",
-    "warningBody": "This export will leave your machine and be sent to the configured temporary sharing service.",
-    "confirmUpload": "I understand that this export will be uploaded outside QoreDB.",
-    "confirmRequired": "Please confirm the external upload before continuing.",
-    "generateLink": "Generate link",
-    "submitting": "Generating...",
-    "providerRequired": "Configure a share provider before generating links.",
-    "noSession": "No active session available for sharing.",
-    "prepareFailed": "Failed to prepare the share export.",
-    "exportFailed": "Failed to export data for sharing.",
-    "exportCancelled": "The share export was cancelled.",
-    "uploading": "Uploading export to share provider...",
-    "failed": "Failed to generate share link.",
-    "success": "Share link ready",
-    "successCopied": "Share link copied",
-    "open": "Open link",
+    "fileNameRequired": "ファイル名は必須です",
+    "warningTitle": "外部へのアップロード",
+    "warningBody": "このエクスポートはこの端末の外に出て、設定済みの一時共有サービスに送信されます。",
+    "confirmUpload": "このエクスポートが QoreDB の外部にアップロードされることを理解しました。",
+    "confirmRequired": "続行する前に、外部へのアップロードを確認してください。",
+    "generateLink": "リンクを生成",
+    "submitting": "生成中...",
+    "providerRequired": "リンクを生成する前に、共有プロバイダーを設定してください。",
+    "noSession": "共有に使用できるアクティブなセッションがありません。",
+    "prepareFailed": "共有用エクスポートの準備に失敗しました。",
+    "exportFailed": "共有するデータのエクスポートに失敗しました。",
+    "exportCancelled": "共有用エクスポートがキャンセルされました。",
+    "uploading": "エクスポートを共有プロバイダーにアップロード中...",
+    "failed": "共有リンクの生成に失敗しました。",
+    "success": "共有リンクの準備ができました",
+    "successCopied": "共有リンクをコピーしました",
+    "open": "リンクを開く",
     "settings": {
-      "title": "Share links",
-      "description": "Configure an optional temporary upload provider for shareable export links.",
-      "enabled": "Enable temporary share links",
-      "enabledDescription": "Allows QoreDB to upload exports to the configured sharing provider.",
-      "providerName": "Provider name",
-      "providerNamePlaceholder": "My temporary share service",
-      "uploadUrl": "Upload URL",
+      "title": "共有リンク",
+      "description": "エクスポートの共有リンクに使用する、一時アップロード用プロバイダーを設定します（任意）。",
+      "enabled": "一時共有リンクを有効にする",
+      "enabledDescription": "設定済みの共有プロバイダーへのエクスポートのアップロードを QoreDB に許可します。",
+      "providerName": "プロバイダー名",
+      "providerNamePlaceholder": "一時共有サービス",
+      "uploadUrl": "アップロード URL",
       "uploadUrlPlaceholder": "https://share.example.com/upload",
-      "method": "HTTP method",
-      "bodyMode": "Request body",
+      "method": "HTTP メソッド",
+      "bodyMode": "リクエストボディ",
       "bodyModeMultipart": "Multipart form-data",
-      "bodyModeBinary": "Raw binary body",
-      "fileField": "Multipart field name",
+      "bodyModeBinary": "バイナリ（そのまま送信）",
+      "fileField": "multipart のフィールド名",
       "fileFieldPlaceholder": "file",
-      "responsePath": "Response URL path",
+      "responsePath": "レスポンス内の URL のパス",
       "responsePathPlaceholder": "url",
-      "tokenTitle": "Bearer token",
-      "tokenOptional": "Optional. Saved securely in the OS keyring.",
-      "tokenConfigured": "Token configured in the OS keyring.",
-      "tokenPlaceholder": "Paste provider token",
-      "tokenSaveError": "Failed to save share token",
-      "tokenDeleteError": "Failed to delete share token",
-      "responseHint": "Leave the response path empty if the provider returns the final URL as plain text. Use dot notation such as link.url for JSON responses.",
-      "ready": "Ready"
+      "tokenTitle": "Bearerトークン",
+      "tokenOptional": "任意。システムのキーチェーンに安全に保存されます。",
+      "tokenConfigured": "トークンはシステムのキーチェーンに設定済みです。",
+      "tokenPlaceholder": "プロバイダーのトークンを貼り付け",
+      "tokenSaveError": "共有トークンの保存に失敗しました",
+      "tokenDeleteError": "共有トークンの削除に失敗しました",
+      "responseHint": "プロバイダーが最終的な URL をプレーンテキストで返す場合は、レスポンスのパスを空のままにしてください。JSON レスポンスの場合は、link.url のようなドット記法を使用します。",
+      "ready": "準備完了"
     }
   },
   "rowModal": {
@@ -1639,7 +1670,9 @@
     "addCustomField": "カスタムフィールドを追加",
     "fieldName": "フィールド名",
     "fieldType": "フィールドの型",
-    "fieldNamePlaceholder": "新しいフィールド"
+    "fieldNamePlaceholder": "新しいフィールド",
+    "customFields": "カスタムフィールド",
+    "fieldExists": "同じ名前のフィールドがすでにあります。"
   },
   "database": {
     "newTitle": "新しいデータベース",
@@ -1666,7 +1699,9 @@
     "charsetPlaceholder": "サーバーのデフォルト",
     "collationLabel": "照合順序",
     "collationPlaceholder": "文字セットのデフォルト",
-    "loadingOptions": "オプションを読み込み中..."
+    "loadingOptions": "オプションを読み込み中...",
+    "permissionDenied": "権限がありません",
+    "permissionDeniedHint": "データベースを作成する権限が必要です。管理者に依頼するか、別のユーザーで接続してください。"
   },
   "common": {
     "contextChanged": "コンテキストが変更されました。操作をやり直してください。",
@@ -1701,7 +1736,12 @@
     "noResults": "結果が見つかりません",
     "copied": "コピーしました",
     "none": "なし",
-    "remove": "削除"
+    "remove": "削除",
+    "edit": "編集",
+    "refresh": "更新",
+    "retry": "再試行",
+    "search": "検索",
+    "next": "次へ"
   },
   "environment": {
     "label": "環境",
@@ -1731,7 +1771,12 @@
     "session": "セッション",
     "noSession": "アクティブなセッションがありません",
     "transactionActive": "トランザクション実行中",
-    "transactionStatements": "{{count}} 件のステートメントが保留中"
+    "transactionStatements": "{{count}} 件のステートメントが保留中",
+    "disconnectedAfterIdle": "30 分間操作がなかったため切断しました。",
+    "disconnectTitle": "切断しますか？",
+    "disconnectConfirm": "切断",
+    "disconnectTransaction": "この接続ではトランザクションが開いています。その変更は失われます。",
+    "disconnectWorking": "この接続ではクエリ、インポート、またはエクスポートが実行中です。処理は中断されます。"
   },
   "help": {
     "keepResults": "有効にすると、以前のクエリ結果がエディタの下に別タブとして保持されます。複数のクエリ結果を比較するのに便利です。",
@@ -1777,7 +1822,7 @@
     }
   },
   "whatsNew": {
-    "title": "新機能",
+    "title": "QoreDB {{version}} の新機能",
     "titleWithVersion": "v{{version}} の新機能",
     "subtitle": "前回のセッションからの変更点をざっと確認できます。",
     "dismiss": "了解",
@@ -1828,7 +1873,8 @@
     "toggleSandbox": "サンドボックスモードの切り替え",
     "pressToClose": "? または Esc で閉じる",
     "exitZenMode": "Zen モードを終了",
-    "aiInlineEdit": "インライン AI 編集"
+    "aiInlineEdit": "インライン AI 編集",
+    "toggleSidebar": "サイドバーの表示／非表示"
   },
   "toolbar": {
     "moreActions": "その他のアクション",
@@ -1870,7 +1916,10 @@
     "exportDiagnostic": "診断ログをエクスポート（完全版）",
     "exportSuccess": "ログをエクスポートしました: {{name}}",
     "exportScrubbed": "認証情報、トークン、ホームパスはファイル書き出し前に削除されました。",
-    "exportError": "ログのエクスポートに失敗しました"
+    "exportError": "ログのエクスポートに失敗しました",
+    "noLogsHint": "ネイティブの診断情報とクラッシュ情報は引き続きディスクに記録され、診断のエクスポートに含まれます。",
+    "openFolder": "ログフォルダーを開く",
+    "openFolderError": "ログフォルダーを開けませんでした"
   },
   "paginationDiagnostics": {
     "title": "ページネーション診断",
@@ -1942,7 +1991,8 @@
       "empty": "マッピングされたフィールドはありません",
       "failed": "マッピングを読み込めませんでした",
       "subfield": "{{type}} サブフィールド"
-    }
+    },
+    "sequences": "シーケンス"
   },
   "createTable": {
     "title": "テーブルを作成",
@@ -2088,20 +2138,21 @@
     "updateSuccess": "ドキュメントを更新しました",
     "deleteConfirm": "このドキュメントを削除してもよろしいですか？",
     "idLabel": "ドキュメント ID (_id)",
-    "jsonLabel": "JSON ドキュメント"
+    "jsonLabel": "JSON ドキュメント",
+    "noTarget": "先にクエリでデータベースとコレクションを指定してください。"
   },
   "onboarding": {
     "skip": "スキップ",
     "welcome": {
       "title": "QoreDB へようこそ",
       "subtitle": "現代のための万能データベースクライアント。",
-      "tagline": "16 ドライバー · SQL + NoSQL · Rust 高速 · ローカルファースト",
+      "tagline": "34 ドライバー · SQL + NoSQL · Rust 高速 · ローカルファースト",
       "next": "ツアーを開始"
     },
     "capabilities": {
       "title": "QoreDB でできること",
       "subtitle": "データベース作業のすべてを一つのアプリで — ツールを切り替える必要はありません。",
-      "driversTitle": "16 のネイティブドライバー",
+      "driversTitle": "34 のネイティブドライバー",
       "driversDesc": "PostgreSQL、MySQL、SQL Server、SQLite、DuckDB、CockroachDB、ClickHouse、MongoDB、Redis — そしてさらに多くのデータベースに対応。",
       "aiTitle": "AI アシスタント",
       "aiDesc": "完全なスキーマコンテキストで SQL/MQL を生成・修正・説明します。OpenAI、Anthropic、またはローカルの Ollama キーをご利用ください。",
@@ -2114,7 +2165,7 @@
       "title": "ローカルファーストで安全がデフォルト",
       "subtitle": "本番データには慎重なツールが必要です。QoreDB の保護方法をご紹介します。",
       "vaultTitle": "OS キーチェーンに保存する認証情報",
-      "vaultDesc": "パスワードは Argon2 で暗号化され、システムの Vault に保存されます — ディスクに平文で保存されることはありません。",
+      "vaultDesc": "パスワードはシステムのキーチェーンに保存されます — ディスクに平文で保存されることはありません。",
       "guardsTitle": "本番環境の安全ルール",
       "guardsDesc": "危険なクエリは本番環境で二重に確認されます。ワントグルでどの接続も読み取り専用モードに切り替え可能。",
       "sandboxTitle": "サンドボックスモード",
@@ -2127,14 +2178,14 @@
       "subtitle": "QoreDB はオープンソースです。Pro は費用対効果の高いワークロード向けです。",
       "freeLabel": "無料",
       "freeFor": "個人プロジェクトと探索用",
-      "freeBullet1": "全 16 のデータベースドライバー",
+      "freeBullet1": "全 34 のデータベースドライバー",
       "freeBullet2": "クエリエディタ、ノートブック、ER 図",
-      "freeBullet3": "自分の AI キーを持ち込み可能",
+      "freeBullet3": "マイグレーション、クエリライブラリ、グローバル検索",
       "proLabel": "Pro",
       "proFor": "プロフェッショナルな作業向け",
       "proBullet1": "サンドボックスモード、データタイムトラベル、ビジュアル差分",
       "proBullet2": "高度な監査ログ、プロファイリング、カスタム安全ルール",
-      "proBullet3": "データコントラクト、インスタントデータ API、高度なエクスポート",
+      "proBullet3": "自分のキーで使う AI、データベースをまたぐクエリ、インスタントデータ API",
       "footnote": "Pro は一回払いの永続ライセンスです。Team はシート単位のサブスクリプションです。"
     },
     "workspace": {
@@ -2549,7 +2600,6 @@
       "file": {
         "label": "ファイル",
         "newConnection": "新しい接続",
-        "newWindow": "新しいウィンドウ",
         "openNotebook": "ノートブックを開く...",
         "settings": "設定",
         "quit": "終了"
@@ -2564,9 +2614,7 @@
       "data": {
         "label": "データ",
         "refresh": "テーブルを更新",
-        "import": "インポート...",
-        "export": "エクスポート...",
-        "commit": "トランザクションをコミット"
+        "export": "エクスポート..."
       },
       "tools": {
         "label": "ツール",
@@ -2787,26 +2835,19 @@
           "bullet2": "追加・削除・変更されたセルを検出",
           "bullet3": "差分を CSV、JSON、または SQL パッチとしてエクスポート"
         },
-        "er_diagram": {
-          "title": "ER 図",
-          "description": "テーブル、外部キー、リレーションをインタラクティブな図として可視化します。",
-          "bullet1": "任意のスキーマサイズへの自動レイアウト",
-          "bullet2": "クリックでテーブルにジャンプ",
-          "bullet3": "PNG または SVG としてエクスポート"
-        },
         "audit_advanced": {
           "title": "高度な監査ログ",
-          "description": "ワークスペース全体のクエリ、ミューテーション、接続をすべて追跡します。",
-          "bullet1": "無制限の履歴（Core は 50 件まで）",
-          "bullet2": "ユーザー、ドライバー、重要度でフィルタ",
+          "description": "QoreDB から実行したクエリと変更をすべて記録し、検索できます。",
+          "bullet1": "同じクエリの実行をすべて検索",
+          "bullet2": "環境、ステータス、テキストでフィルタ",
           "bullet3": "CSV または JSON にエクスポート"
         },
         "profiling": {
           "title": "クエリプロファイリング",
-          "description": "クエリごとのタイミング、実行計画、リソースヒントを表示します。",
-          "bullet1": "EXPLAIN ANALYZE の並列表示",
+          "description": "実行したクエリの応答時間、遅いクエリ、傾向を表示します。",
+          "bullet1": "レイテンシのパーセンタイルと遅いクエリ",
           "bullet2": "インデックス不足を検出",
-          "bullet3": "実行結果を時系列で比較"
+          "bullet3": "遅くなったクエリを通知"
         },
         "ai": {
           "title": "AI アシスタント",
@@ -2818,14 +2859,14 @@
         "export_xlsx": {
           "title": "Excel エクスポート",
           "description": "フォーマット付きのネイティブ .xlsx に結果を直接エクスポートします。",
-          "bullet1": "マルチシートエクスポート",
+          "bullet1": "Excel と LibreOffice でそのまま開けます",
           "bullet2": "型対応のカラム",
           "bullet3": "大きな結果セットをストリーミング"
         },
         "export_parquet": {
           "title": "Parquet エクスポート",
           "description": "分析パイプライン向けに列指向の Parquet 形式にエクスポートします。",
-          "bullet1": "Snappy、gzip、zstd 圧縮対応",
+          "bullet1": "Snappy 圧縮",
           "bullet2": "型付きのスキーマを保持",
           "bullet3": "チャンク単位でストリーミング"
         },
@@ -2838,43 +2879,36 @@
         },
         "query_library_advanced": {
           "title": "高度なクエリライブラリ",
-          "description": "保存したクエリを整理、検索、パラメータ化できます。",
-          "bullet1": "フォルダ、タグ、スニペット",
-          "bullet2": "変数とプロンプト",
-          "bullet3": "チーム内で共有可能"
-        },
-        "virtual_relations_auto_suggest": {
-          "title": "リレーション自動提案",
-          "description": "スキーマが宣言していない場合に、外部キーの可能性を検出します。",
-          "bullet1": "テーブル間のヒューリスティックマッチング",
-          "bullet2": "確認して仮想リレーションとして保持",
-          "bullet3": "ER 図と JOIN ワークフローを強化"
+          "description": "保存したクエリを整理し、パラメータ化できます。",
+          "bullet1": "フォルダとタグ",
+          "bullet2": "型と既定値を持つ変数",
+          "bullet3": "共有のためのインポートとエクスポート"
         },
         "data_time_travel": {
           "title": "データタイムトラベル",
-          "description": "テーブルの過去の状態を検査、差分確認、復元できます。",
-          "bullet1": "オンデマンドのスナップショット",
-          "bullet2": "任意時点のブラウジング",
-          "bullet3": "行またはテーブル全体を復元"
+          "description": "QoreDB で変更した行の履歴を、変更前後の値とともに表示します。",
+          "bullet1": "テーブルごと、行ごとのタイムライン",
+          "bullet2": "実行前に確認できるロールバック SQL",
+          "bullet3": "PostgreSQL、互換データベース、SQLite に対応"
         },
         "bulk_edit_unlimited": {
           "title": "無制限の一括編集",
           "description": "一度のバッチで数百行を編集できます — Core は 5 行まで。",
           "bullet1": "バッチ更新を安全に実行",
           "bullet2": "コミット前にプレビュー",
-          "bullet3": "ワンクリックでロールバック"
+          "bullet3": "選択範囲全体に 1 つの値"
         },
         "data_contracts": {
           "title": "データコントラクト",
-          "description": "データベース全体のスキーマ不変条件を定義して適用できます。",
-          "bullet1": "破壊的な変更を早期に検出",
-          "bullet2": "接続のたびにチェックを実行",
-          "bullet3": "リリースをまたいでバージョン管理"
+          "description": "データが守るべきルールを定義し、検証します。",
+          "bullet1": "一意性、範囲、外部キー、カスタム SQL",
+          "bullet2": "グリッドでの編集後に再検証",
+          "bullet3": "Git で共有できる YAML ファイル"
         },
         "instant_api": {
           "title": "インスタントデータ API",
-          "description": "任意のテーブルをローカルで REST または GraphQL エンドポイントとして公開できます。",
-          "bullet1": "設定ゼロ",
+          "description": "クエリをローカルで REST エンドポイントとして公開できます。",
+          "bullet1": "エンドポイントごとのトークンと OpenAPI ドキュメント",
           "bullet2": "デフォルトは読み取り専用",
           "bullet3": "プロトタイプとデモに最適"
         },
@@ -2891,13 +2925,26 @@
           "bullet1": "非表示・部分・ハッシュの各モードと、機密列名の自動検出",
           "bullet2": "MCP や CLI を含め、行を返すすべての経路に適用",
           "bullet3": "エージェントはマスクされた列をフィルタ・並べ替え・別名で読み戻せません"
+        },
+        "branches": {
+          "title": "ブランチをさらに活用",
+          "description": "必要なだけブランチを保持し、マスクする内容を選び、変更を元のデータベースに反映できます。",
+          "bullet1": "SQLite・DuckDB データベースの無制限のブランチ",
+          "bullet2": "列ごとのマスク設定",
+          "bullet3": "競合やマスク値を含まないマイグレーションとデータスクリプト"
+        },
+        "federation": {
+          "title": "データベースをまたぐクエリ",
+          "description": "複数の接続のテーブルを 1 つの SQL クエリで結合します。",
+          "bullet1": "PostgreSQL、MySQL、SQL Server、SQLite、MongoDB など",
+          "bullet2": "クエリが使う列だけを読み取り",
+          "bullet3": "マスクした列はマスクされたまま"
         }
       }
     },
     "features": {
       "sandbox": "サンドボックスモードには Pro ライセンスが必要です。",
       "visual_diff": "ビジュアルデータ差分には Pro ライセンスが必要です。",
-      "er_diagram": "ER 図には Pro ライセンスが必要です。",
       "audit_advanced": "高度な監査ログには Pro ライセンスが必要です。",
       "profiling": "クエリプロファイリングには Pro ライセンスが必要です。",
       "ai": "AI アシスタントには Pro ライセンスが必要です。",
@@ -2905,10 +2952,10 @@
       "export_parquet": "Parquet エクスポートには Pro ライセンスが必要です。",
       "custom_safety_rules": "カスタム安全ルールには Pro ライセンスが必要です。",
       "query_library_advanced": "高度なクエリライブラリには Pro ライセンスが必要です。",
-      "virtual_relations_auto_suggest": "仮想リレーションの自動提案には Pro ライセンスが必要です。",
       "federation": "クロスデータベースフェデレーションには Pro ライセンスが必要です。",
       "query_replay": "クエリリプレイには Pro ライセンスが必要です。",
-      "column_masking": "列のマスキングには Pro ライセンスが必要です。"
+      "column_masking": "列のマスキングには Pro ライセンスが必要です。",
+      "branches": "複数のブランチを同時に使うには Pro ライセンスが必要です。"
     }
   },
   "proDiscovery": {
@@ -3031,7 +3078,7 @@
       "dataTitle": "AI と共有するデータ",
       "dataDescription": "AI リクエストに含めることのできるデータベースコンテキストを管理します。",
       "localDataNotice": "{{provider}} はリクエストをローカルで処理します。クラウド AI プロバイダーには送信されません。",
-      "cloudDataNotice": "スキーマ情報と許可されたサンプルデータが {{provider}} に送信される場合があります。",
+      "cloudDataNotice": "スキーマ情報、値を除いた頻繁に使うクエリ、許可されたサンプルデータが {{provider}} に送信される場合があります。",
       "local": "ローカル",
       "configured": "設定済み",
       "notConfigured": "未設定",
@@ -3261,6 +3308,8 @@
     "disable": "無効化",
     "dropTitle": "トリガーを削除",
     "dropConfirm": "テーブル「{{table}}」のトリガー「{{name}}」を本当に削除しますか？この操作は取り消せません。",
+    "disableConfirm": "トリガー「{{name}}」は「{{table}}」で実行されなくなります。",
+    "enableConfirm": "トリガー「{{name}}」は「{{table}}」で再び実行されます。",
     "dropSuccess": "トリガー「{{name}}」を削除しました",
     "dropFailed": "トリガー「{{name}}」の削除に失敗しました",
     "enableSuccess": "トリガー「{{name}}」を有効化しました",
@@ -3301,6 +3350,169 @@
     "incomplete": "一部のテーブルを記述できませんでした。差分は不完全な可能性があります。",
     "identical": "スキーマは同一です。"
   },
+  "branches": {
+    "menuItem": "ブランチを作成…",
+    "orphans": "接続のないブランチ",
+    "createTitle": "{{name}} の新しいブランチ",
+    "createDescription": "ブランチはデータベースのローカルコピーで、自由に変更できます。元のデータベースは読み取るだけです。",
+    "dataDescription": "機密性の高い値はコピー中に置き換えられ、ブランチには書き込まれません。",
+    "name": "名前",
+    "duration": "有効期限",
+    "durationNever": "なし",
+    "durationDays_other": "{{count}} 日後",
+    "durationHint": "期限切れのブランチには印が付くだけで、自動的に削除されることはありません。",
+    "next": "次へ",
+    "create": "ブランチを作成",
+    "retry": "再試行",
+    "creating": "コピーを準備しています…",
+    "copying": "{{table}} をコピー中（{{total}} テーブル中 {{done}} 完了）",
+    "createdPartially": "{{name}} は一部のオブジェクトを除いて作成されました",
+    "analyzing": "機密性の高い列を検索しています…",
+    "maskedColumns": "機密性の高い列",
+    "nothingDetected": "機密と思われる列名はありません。そのままコピーされる列を確認してください。",
+    "clearColumns": "そのままコピーされる列（{{count}}）",
+    "filterColumns": "列を絞り込む",
+    "linkedColumns": "外部キーで結ばれているため、まとめて処理",
+    "acknowledgeClear": "「そのまま」に設定した検出済みの列の実際の値が、このブランチに書き込まれることに同意します。",
+    "treatmentOf": "{{column}} の処理",
+    "treatment": {
+      "substitute": "置き換える",
+      "null": "空にする",
+      "clear": "そのまま"
+    },
+    "reason": {
+      "detected": "名前から検出",
+      "rule": "指定した設定",
+      "connection": "接続の設定でマスク"
+    },
+    "problem": {
+      "unsupported": "この型は置き換えられず、列を空にすることもできません。そのままコピーするか、ブランチの作成をやめてください。",
+      "computed": "この列は、そのままコピーされる列から計算されます。元の列をマスクしてください。"
+    },
+    "createdOn": "作成：{{date}}",
+    "expiresOn": "期限：{{date}}",
+    "expired": "期限切れ",
+    "actionsOf": "{{name}} の操作",
+    "showChanges": "変更を表示",
+    "changesTitle": "変更：{{name}}",
+    "reset": "リセット…",
+    "resetTitle": "ブランチをリセット",
+    "resetDescription": "{{name}} は作成時の状態に戻ります。加えた変更はすべて失われます。",
+    "resetDone": "{{name}} をリセットしました",
+    "resetFailed": "ブランチをリセットできませんでした",
+    "deleteTitle": "ブランチを削除",
+    "deleteDescription": "{{name}} とその変更をすべて削除します。元のデータベースには影響しません。",
+    "deleteDone": "{{name}} を削除しました",
+    "deleteFailed": "ブランチを削除できませんでした",
+    "changesSince": "{{date}} にコピーした {{source}} との比較",
+    "refresh": "更新",
+    "comparing": "比較しています…",
+    "sections": {
+      "rows": "行",
+      "schema": "スキーマ",
+      "return": "元へ反映"
+    },
+    "noRowChange": "このブランチで変更された行はありません。",
+    "noSchemaChange": "このブランチでスキーマは変更されていません。",
+    "tables": "テーブル",
+    "change": "変更",
+    "kind": {
+      "inserted": "追加",
+      "updated": "変更",
+      "deleted": "削除"
+    },
+    "keyColumn": "キー",
+    "maskedColumn": "このブランチではマスク済み",
+    "conflict": {
+      "changedInSource": "元のデータベースでも変更",
+      "deletedInSource": "元のデータベースで削除済み",
+      "keyTaken": "キーは元のデータベースで使用済み",
+      "alreadyApplied": "元のデータベースに反映済み"
+    },
+    "tableRemoved": "このテーブルはブランチに存在しません。",
+    "keyless": {
+      "noKey": "主キーがないため、このテーブルの行を区別できません。",
+      "keyChanged": "このテーブルのキーがブランチで変更されたため、行は比較されません。",
+      "virtual": "このテーブルは拡張機能が管理しているため、行は比較されません。"
+    },
+    "contentDiffers": "内容は変更されています。",
+    "uncomparedColumns": "型が変更されたため比較されない列：{{columns}}",
+    "source": {
+      "newTable": "新しいテーブルのため、元のデータベースに比較対象はありません。",
+      "unreachable": "元のデータベースを開けなかったため、競合は表示されません。",
+      "schemaChanged": "元のデータベースでこのテーブルが変更されたため、競合は表示されません。",
+      "keyMasked": "このテーブルのキーはマスクされているため、元のデータベースで行を特定できません。"
+    },
+    "shownRows": "変更された {{total}} 行中 {{shown}} 行",
+    "loadMore": "さらに読み込む",
+    "return": {
+      "description": "このブランチを元のデータベースに反映するスクリプトを作成します。実行はされません。内容を確認し、マイグレーション、データの順に実行してください。",
+      "write": "スクリプトを作成",
+      "rewrite": "作成し直す",
+      "migration": "マイグレーション",
+      "data": "データ",
+      "copy": "コピー",
+      "saveMigration": "マイグレーションとして保存",
+      "saveData": "ファイルを保存",
+      "saved": "スクリプトを保存しました",
+      "noData": "反映する行はありません。",
+      "included": "追加：{{inserted}} · 変更：{{updated}} · 削除：{{deleted}}",
+      "alreadyApplied": "· 反映済み：{{count}}",
+      "sourceSchemaChanged": "ブランチの作成後に元のスキーマが変更されました。マイグレーションがまだ適用できるか確認してください。",
+      "unmarkedMasks": "QoreDB は認識できるマスク済みの値を除外します。短い数値や空にされた列を手作業で別の列にコピーした場合は残ることがあります。スクリプトを確認してください。",
+      "triggers": "元のデータベースの次のテーブルにはトリガーがあります: {{tables}}。ブランチにはブランチ側のトリガーが書き込んだ内容がすでに含まれていますが、これらも実行されます。",
+      "excluded": "対象外",
+      "typeChanged": "型の変更により未比較",
+      "moreRows": "ほか {{count}} 件",
+      "table": {
+        "noKey": "主キーなし",
+        "keyChanged": "キーが変更された",
+        "keyMasked": "キーがマスクされている",
+        "sourceSchemaChanged": "元のデータベースで変更された",
+        "maskRenamed": "マスクされた列またはテーブルの名前が変更されたか、置き換えられました",
+        "virtual": "仮想テーブル: 比較されません"
+      },
+      "row": {
+        "changedInSource": "元のデータベースでも変更",
+        "deletedInSource": "元のデータベースで削除済み",
+        "keyTaken": "キーは使用済み",
+        "maskedValue": "マスクされた値を含む",
+        "unwritable": "SQL で表せない値を含む",
+        "emptyKey": "キーが空",
+        "keyChanged": "キーが変更され、マスクされた値が失われます",
+        "referenced": "元のデータベースの他の行がまだ参照しています",
+        "referenceExcluded": "除外された行を参照しています"
+      },
+      "maskedLost": "マスクされた列またはテーブルの名前が変更されたか、置き換えられました。マイグレーションを実行すると元のデータベースの実際の値が削除されるため、提供されません。この変更は元のデータベースで直接行ってください。"
+    },
+    "errors": {
+      "branch_busy": "ブランチは使用中です。タブを閉じるか、実行中のクエリの完了を待ってから再試行してください。",
+      "branch_cancelled": "作成はキャンセルされました。",
+      "branch_creation_running": "別のブランチを作成中です。完了するまでお待ちください。",
+      "branch_disk_full": "ブランチを作成するためのディスク容量が不足しています。",
+      "branch_key_missing": "このブランチのマスク用キーがシステムのキーチェーンにありません。ブランチを作り直してください。",
+      "branch_keyring": "マスク用キーをシステムのキーチェーンに保存できませんでした。",
+      "branch_limit_reached": "無料版で保持できるブランチは、全プロジェクトを通じて 1 つです。別のブランチを作成するには削除してください。",
+      "branch_mask_refused": "データベースの制約により置き換え後の値が拒否されました",
+      "branch_mask_required": "接続のマスク設定はここでは解除できません。接続の設定で変更してください。",
+      "branch_name_invalid": "1~80 文字の名前を指定してください。",
+      "branch_name_taken": "この接続には同じ名前のブランチがすでにあります。",
+      "branch_not_found": "このブランチは存在しません。",
+      "branch_other_databases": "この接続には他のデータベースがアタッチされています。デタッチしてから再試行してください。",
+      "branch_plan_blocked": "置き換えることも空にすることもできない列があります。処理方法を選択してください。",
+      "branch_plan_changed": "その間にスキーマが変更されました。列をもう一度確認してください。",
+      "branch_pro_required": "この操作には Pro ライセンスが必要です。",
+      "branch_return_masked": "スキーマの定義にマスクされた値が含まれているため、スクリプトは作成されませんでした。",
+      "branch_return_too_large": "変更された行が多すぎます。1 つのスクリプトに含められるのは 50,000 行までです。",
+      "branch_source_missing": "元のデータベースファイルが見つかりません。",
+      "branch_table_keyless": "キーがないため、このテーブルの行を一覧表示できません。",
+      "branch_table_missing": "このテーブルは存在しません。変更を更新してください。",
+      "branch_transaction_open": "この接続でトランザクションが開いています。コミットまたはロールバックしてから再試行してください。",
+      "branch_unreadable": "このブランチのファイルが破損しているか、新しいバージョンの QoreDB で作成されています。",
+      "branch_unsupported": "ブランチは SQLite と DuckDB のファイルで利用できます。",
+      "schema_capture_incomplete": "一部のテーブルを読み取れなかったため、比較は行われませんでした。"
+    }
+  },
   "migrations": {
     "title": "マイグレーション",
     "description": "バージョン管理されたスキーマのマイグレーション。Git で共有します。",
@@ -3339,6 +3551,7 @@
     "generate": "生成",
     "generateHint": "ベースライン以降のスキーマ変更からマイグレーションを生成します。",
     "baselineCaptured": "ベースラインを取得しました",
+    "baselineUnreadable": "ベースラインファイルを読み取れないため、置き換えていません。.qoredb/baselines で修復または削除してください。",
     "baselineInfo": "ベースライン: {{count}} テーブル · {{time}}",
     "noChanges": "ベースライン以降のスキーマ変更はありません",
     "generated": "マイグレーションを生成しました",
@@ -3428,13 +3641,16 @@
     "checkLabel": "CHECK",
     "commentLabel": "コメント",
     "expressionLabel": "式",
-    "notCompared": "QoreDB が定義を読み取らないため、比較していないもの:",
+    "notCompared": "比較していないもの、または差異があってもマイグレーションに書かれないもの:",
+    "onlyTables": "ビュー、ルーチン、シーケンスは比較されません。",
     "legacyBaseline": "このベースラインは以前のバージョンの QoreDB で作成されたため、長さ、CHECK、コメントの変更は検出されません。完全に比較するには再取得してください。"
   },
   "snapshots": {
     "title": "スナップショット",
     "save": "スナップショットとして保存",
     "saving": "保存中...",
+    "savedPartial": "部分的なスナップショットを保存しました。行が欠けているため SQL パッチは作成できません",
+    "readOnSave": "保存時にすべての行を読み取ります",
     "saveSuccess": "スナップショットを保存しました",
     "saveError": "スナップショットの保存に失敗しました",
     "name": "名前",
@@ -3550,6 +3766,8 @@
     "success": "{{count}} 行を正常にインポートしました",
     "partial": "{{imported}} 件インポート、{{failed}} 件失敗",
     "failed": "インポートに失敗しました",
+    "errors": "インポートされなかった行",
+    "nothingImported": "インポートされた行はありません",
     "noFile": "ファイルを選択してください",
     "noMapping": "マッピングされたカラムがありません",
     "previewError": "ファイルのプレビューに失敗しました",
@@ -3597,96 +3815,94 @@
     "revealFolder": "フォルダを開く",
     "revealFolderFailed": "ワークスペースのフォルダを開けませんでした。",
     "renamePrompt": "新しい名前:",
-    "leave": "離れる"
+    "leave": "離れる",
+    "switchCloses": "開いているタブは閉じられ、保存していないテキストは失われます。"
   },
   "timeTravel": {
     "rollbackIncompleteCapture": "不完全な記録：行または主キーを確認できませんでした。ロールバックをスキップしました。",
     "retry": "更新",
     "requestFailed": "履歴のリクエストを完了できませんでした。再試行してください。",
     "scopeHint": "この接続の履歴のみを表示します。接続を特定できない古い記録は保持されますが、表示されません。",
-    "viewHistory": "View data history",
-    "title": "Data Time-Travel",
+    "viewHistory": "データの履歴を表示",
+    "title": "データタイムトラベル",
     "timeline": {
       "events": "{{count}} 件のイベント",
-      "title": "Timeline",
-      "noEvents": "No mutations recorded for this table",
-      "loadMore": "Load more events",
-      "insert": "Inserted",
-      "update": "Updated",
-      "delete": "Deleted",
-      "rows": "{{count}} row",
-      "rows_other": "{{count}} rows",
-      "rawSql": "Raw SQL mutation"
+      "title": "タイムライン",
+      "noEvents": "このテーブルの変更は記録されていません",
+      "loadMore": "イベントをさらに読み込む",
+      "insert": "挿入",
+      "update": "更新",
+      "delete": "削除",
+      "rows": "{{count}} 行",
+      "rawSql": "SQL による直接変更"
     },
     "filters": {
-      "dateRange": "Date range",
-      "from": "From",
-      "to": "To",
-      "operation": "Operation",
-      "connection": "Connection",
-      "session": "Session",
-      "environment": "Environment",
-      "allOperations": "All operations",
-      "allConnections": "All connections",
-      "allSessions": "All sessions",
-      "searchPk": "Search by primary key..."
+      "dateRange": "期間",
+      "from": "開始",
+      "to": "終了",
+      "operation": "操作",
+      "connection": "接続",
+      "session": "セッション",
+      "environment": "環境",
+      "allOperations": "すべての操作",
+      "allConnections": "すべての接続",
+      "allSessions": "すべてのセッション",
+      "searchPk": "主キーで検索..."
     },
     "diff": {
-      "title": "Temporal diff",
-      "selectPoints": "Select two points in time to compare",
-      "stateAtT1": "State at {{time}}",
-      "stateAtT2": "State at {{time}}",
-      "compare": "Compare",
-      "noChanges": "No changes between these points"
+      "title": "時点間の差分",
+      "selectPoints": "比較する 2 つの時点を選択してください",
+      "stateAtT1": "{{time}} 時点の状態",
+      "stateAtT2": "{{time}} 時点の状態",
+      "compare": "比較",
+      "noChanges": "この 2 つの時点の間に変更はありません"
     },
     "rowHistory": {
-      "title": "Row history",
-      "noHistory": "No history for this row",
-      "before": "Before",
-      "after": "After",
-      "changedColumns": "Changed columns"
+      "title": "行の履歴",
+      "noHistory": "この行の履歴はありません",
+      "before": "変更前",
+      "after": "変更後",
+      "changedColumns": "変更された列"
     },
     "rollback": {
-      "title": "Rollback SQL Preview",
-      "target": "Target: {{table}} @ {{time}}",
-      "statements": "{{count}} statement",
-      "statements_other": "{{count}} statements",
-      "warnings": "{{count}} warning",
-      "warnings_other": "{{count}} warnings",
-      "reviewWarning": "Review carefully before executing!",
-      "copyToClipboard": "Copy to clipboard",
-      "openInQueryTab": "Open in Query Tab",
-      "noBeforeImage": "Row {{pk}}: no before-image available (skipped)",
-      "binaryExcluded": "Column \"{{column}}\" is binary: excluded from restore",
-      "generateRollback": "Generate rollback SQL",
-      "rollbackToPoint": "Rollback to this point"
+      "title": "ロールバック SQL のプレビュー",
+      "target": "対象: {{table}} @ {{time}}",
+      "statements": "{{count}} 件の文",
+      "warnings": "{{count}} 件の警告",
+      "reviewWarning": "実行する前に内容をよく確認してください！",
+      "copyToClipboard": "クリップボードにコピー",
+      "openInQueryTab": "クエリタブで開く",
+      "noBeforeImage": "行 {{pk}}: 変更前の値がありません（スキップ）",
+      "binaryExcluded": "列「{{column}}」はバイナリのため、復元から除外されます",
+      "generateRollback": "ロールバック SQL を生成",
+      "rollbackToPoint": "この時点にロールバック"
     },
     "toolbar": {
-      "export": "Export changelog",
-      "clear": "Clear history",
-      "clearConfirm": "This will permanently delete all recorded changes for this table. Are you sure?",
-      "settings": "Time-Travel settings"
+      "export": "変更履歴をエクスポート",
+      "clear": "履歴をクリア",
+      "clearConfirm": "このテーブルについて記録されたすべての変更が完全に削除されます。よろしいですか？",
+      "settings": "Time Travel の設定"
     },
     "settings": {
-      "title": "Time-Travel",
-      "enabled": "Enable change tracking",
-      "enabledDescription": "Record before/after state for every row you edit, insert or delete.",
-      "dataWarning": "When enabled, QoreDB records the before/after values of every row you modify. This data is stored locally on your machine. Adjust retention to match your data policy.",
-      "disabled": "Time-Travel is disabled",
-      "disabledDescription": "Enable it in Settings > Data > Time-Travel to start tracking changes.",
-      "retentionDays": "Retention period (days)",
-      "retentionDaysDescription": "How long to keep change history. Set 0 for unlimited.",
-      "maxEntries": "Maximum entries",
-      "maxEntriesDescription": "Maximum number of change records before rotation.",
-      "productionOnly": "Production only",
-      "productionOnlyDescription": "Only track changes in production environments.",
-      "excludedTables": "Excluded tables",
-      "excludedTablesDescription": "Comma-separated table names to exclude from tracking (exact match)."
+      "title": "Time Travel",
+      "enabled": "変更の追跡を有効にする",
+      "enabledDescription": "編集、挿入、削除した各行について、変更前後の状態を記録します。",
+      "dataWarning": "有効にすると、QoreDB は変更した各行の変更前後の値を記録します。このデータはこの端末にローカル保存されます。データポリシーに合わせて保持期間を調整してください。",
+      "disabled": "Time Travel は無効です",
+      "disabledDescription": "変更の追跡を開始するには、設定 > プライバシー > Time Travel で有効にしてください。",
+      "retentionDays": "保持期間（日数）",
+      "retentionDaysDescription": "変更履歴を保持する期間。0 = 無制限。",
+      "maxEntries": "最大エントリ数",
+      "maxEntriesDescription": "変更記録の最大件数。超えると古い記録から削除されます。",
+      "productionOnly": "本番環境のみ",
+      "productionOnlyDescription": "本番環境での変更のみを追跡します。",
+      "excludedTables": "除外するテーブル",
+      "excludedTablesDescription": "追跡から除外するテーブル名（カンマ区切り、完全一致）。"
     },
     "empty": {
-      "title": "No change history",
-      "description": "When you edit, insert, or delete rows in this table, QoreDB will record each change here.",
-      "hint": "Only changes made through QoreDB are tracked 2014 external modifications are not captured."
+      "title": "変更履歴はありません",
+      "description": "このテーブルの行を編集、挿入、削除すると、QoreDB が各変更をここに記録します。",
+      "hint": "追跡されるのは QoreDB で行った変更のみです — 外部での変更は記録されません。"
     }
   },
   "mongo": {
@@ -3847,6 +4063,9 @@
     },
     "schema": {
       "notWritten": "「{{table}}」には、スクリプトに含まれない次のものもあります: {{objects}}"
+    },
+    "data": {
+      "deleted": "「{{name}}」とそのデータを削除します。名前を変更しただけの場合は、代わりに対象側で名前を変更してください。"
     }
   },
   "backup": {
@@ -3872,7 +4091,27 @@
     "cancel": "キャンセル",
     "cancelling": "キャンセル中…",
     "outputDir": "出力ディレクトリ",
-    "duckdbHint": "DuckDB の EXPORT DATABASE は schema.sql とテーブルごとのファイルを含むディレクトリを書き出します。"
+    "duckdbHint": "DuckDB の EXPORT DATABASE は schema.sql とテーブルごとのファイルを含むディレクトリを書き出します。",
+    "maskingWarning": "この接続にはマスキングルールがあります。バックアップには実際の値が含まれます。",
+    "leftOut": {
+      "routines": "バックアップにプロシージャと関数は含まれていません。このアカウントには読み取り権限がありません。",
+      "events": "バックアップにスケジュールイベントは含まれていません。このアカウントには読み取り権限がありません。"
+    },
+    "errors": {
+      "backup_blocked_by_policy": "安全ルールにより復元がブロックされました。",
+      "backup_confirmation_required": "この接続への復元には確認が必要です。",
+      "backup_database_required": "この接続にはデータベースが設定されていません。編集して選択してください。",
+      "backup_file_unreadable": "ファイルが存在しないか、空か、読み取れません。",
+      "backup_in_memory": "インメモリデータベースはバックアップも復元もできません。",
+      "backup_incomplete": "データベースを最後まで読み取れませんでした。以前のバックアップは保持されています。",
+      "backup_read_only": "この接続は読み取り専用のため、復元できません。",
+      "backup_tls_not_offered": "この接続には TLS が必要ですが、サーバーが対応していません。",
+      "backup_tls_unsupported": "バックアップツールはこの接続の TLS 設定を適用できません。",
+      "backup_tool_missing": "バックアップツールが見つかりません。インストールするか、設定でパスを指定してください。",
+      "backup_truncated": "このバックアップは不完全です。何も復元されていません。",
+      "backup_secret_option": "この接続オプションには、バックアップツールが他のプログラムに公開してしまう機密情報が含まれています。",
+      "backup_other_databases": "ファイルにこのデータベースは含まれていません。"
+    }
   },
   "contracts": {
     "title": "データ契約",
@@ -3975,7 +4214,8 @@
     "confirm": {
       "deleteTitle": "契約「{{name}}」を削除しますか？",
       "deleteBody": "契約ファイルとその履歴は完全に削除されます。"
-    }
+    },
+    "alert": "この変更によりコントラクト「{{name}}」が満たされなくなりました"
   },
   "instantApi": {
     "title": "Instant Data API",
@@ -4089,7 +4329,8 @@
     "confirmLabel": "「{{name}}」と入力して確認してください",
     "start": "リストアを開始",
     "completed": "リストアが正常に完了しました。",
-    "duckdbHint": "以前に EXPORT DATABASE で生成されたディレクトリを選択してください。"
+    "duckdbHint": "以前に EXPORT DATABASE で生成されたディレクトリを選択してください。",
+    "failed": "復元に失敗しました（コード {{code}}）。エラー前に実行された文は適用されたままの可能性があります。"
   },
   "pluginLauncher": {
     "tooltip": "プラグイン",
@@ -4125,5 +4366,64 @@
     "dropAfter": "{{value}} 後に削除",
     "noPolicy": "ポリシーなし",
     "chunks_other": "{{count}} チャンク"
+  },
+  "marketplaceSection": {
+    "title": "プラグインを探す",
+    "description": "QoreDB の公開レジストリからプラグインを探してインストールできます。インストール前に、各アーカイブの sha256 をカタログと照合します。",
+    "empty": "条件に一致するプラグインはありません。",
+    "error": "マーケットプレイスに接続できません。インターネット接続を確認するか、再試行してください。",
+    "filter": {
+      "all": "すべて",
+      "declarative": "宣言型",
+      "executable": "実行型"
+    },
+    "kind": {
+      "declarative": "宣言型",
+      "executable": "実行型"
+    },
+    "install": "インストール",
+    "installed": "インストール済み",
+    "installing": "インストール中…",
+    "loading": "カタログを読み込んでいます…",
+    "openOnWeb": "Web で開く",
+    "searchPlaceholder": "プラグインを検索…",
+    "toast": {
+      "installed": "プラグイン「{{name}}」をインストールしました"
+    },
+    "unsigned": "署名なし"
+  },
+  "appLock": {
+    "title": "アプリのロック",
+    "description": "起動時と一定時間操作がないときにパスワードを求めます。",
+    "scope": "パスワードは QoreDB のウィンドウを保護します。認証情報はシステムのキーチェーンに保存されたままです。ロックすると Instant Data API は停止します。忘れたパスワードは復元できません。",
+    "delay": "操作がないときにロック",
+    "never": "しない",
+    "lockNow": "今すぐロック",
+    "set": "パスワードを設定",
+    "change": "パスワードを変更",
+    "remove": "パスワードを削除",
+    "removeDescription": "QoreDB は再びパスワードなしで開くようになります。",
+    "rules": "12 文字以上で、数字と記号を含めてください。復元できないため、大切に保管してください。",
+    "current": "現在のパスワード",
+    "new": "新しいパスワード",
+    "confirm": "新しいパスワード（確認）",
+    "password": "パスワード",
+    "tooShort": "パスワードは 12 文字以上にしてください。",
+    "tooSimple": "パスワードには数字と記号をそれぞれ 1 文字以上含めてください。",
+    "mismatch": "パスワードが一致しません。",
+    "wrongPassword": "パスワードが正しくありません。",
+    "checking": "確認中…",
+    "lockedTitle": "QoreDB はロックされています",
+    "unlock": "ロックを解除",
+    "confirmTitle": "パスワードを確認",
+    "confirmDescription": "この接続を編集すると、保存されたパスワードが読み込まれます。",
+    "done": {
+      "set": "アプリのロックを有効にしました",
+      "change": "パスワードを変更しました",
+      "remove": "アプリのロックを無効にしました"
+    },
+    "minutes_other": "{{count}} 分",
+    "keychainUnavailable": "パスワードが保存されているシステムのキーチェーンが応答しません。キーチェーンのロックを解除するか、QoreDB の使用を許可してから、もう一度お試しください。",
+    "retry": "再試行"
   }
 }

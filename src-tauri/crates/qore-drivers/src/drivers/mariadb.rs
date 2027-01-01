@@ -520,6 +520,41 @@ impl DataEngine for MariaDbDriver {
         self.inner.begin_transaction(session).await
     }
 
+    async fn begin_transaction_with(
+        &self,
+        session: SessionId,
+        statement: &str,
+    ) -> EngineResult<()> {
+        self.inner.begin_transaction_with(session, statement).await
+    }
+
+    async fn pin_connection(
+        &self,
+        session: SessionId,
+        namespace: Option<&Namespace>,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        self.inner
+            .pin_connection(session, namespace, query_id)
+            .await
+    }
+
+    async fn release_connection(
+        &self,
+        session: SessionId,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        self.inner.release_connection(session, query_id).await
+    }
+
+    async fn set_read_only(&self, session: SessionId, read_only: bool) {
+        self.inner.set_read_only(session, read_only).await;
+    }
+
+    async fn has_open_transaction(&self, session: SessionId) -> Option<bool> {
+        self.inner.has_open_transaction(session).await
+    }
+
     async fn commit(&self, session: SessionId) -> EngineResult<()> {
         self.inner.commit(session).await
     }
@@ -635,6 +670,7 @@ impl DataEngine for MariaDbDriver {
             explain: true,
             explain_prefix: self.explain_prefix().map(str::to_string),
             maintenance: true,
+            row_history: self.supports_safe_row_capture(),
             pagination: self.pagination_capability(),
         }
     }

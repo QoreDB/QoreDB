@@ -193,6 +193,21 @@ impl DataEngine for SupabaseDriver {
         pg_compat::query_table(&self.sessions, session, namespace, table, options).await
     }
 
+    fn supports_safe_row_capture(&self) -> bool {
+        true
+    }
+
+    async fn query_table_for_capture(
+        &self,
+        session: SessionId,
+        namespace: &Namespace,
+        table: &str,
+        options: TableQueryOptions,
+    ) -> EngineResult<PaginatedQueryResult> {
+        pg_compat::capture_read::query_table(&self.sessions, session, namespace, table, options)
+            .await
+    }
+
     async fn peek_foreign_key(
         &self,
         session: SessionId,
@@ -232,6 +247,46 @@ impl DataEngine for SupabaseDriver {
 
     async fn begin_transaction(&self, session: SessionId) -> EngineResult<()> {
         pg_compat::begin_transaction(&self.sessions, session).await
+    }
+
+    async fn begin_transaction_with(
+        &self,
+        session: SessionId,
+        statement: &str,
+    ) -> EngineResult<()> {
+        pg_compat::begin_transaction_with(&self.sessions, session, statement).await
+    }
+
+    async fn pin_connection(
+        &self,
+        session: SessionId,
+        namespace: Option<&Namespace>,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        pg_compat::pin_connection(
+            &self.sessions,
+            self.driver_id(),
+            session,
+            namespace,
+            query_id,
+        )
+        .await
+    }
+
+    async fn release_connection(
+        &self,
+        session: SessionId,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        pg_compat::release_connection(&self.sessions, session, query_id).await
+    }
+
+    async fn set_read_only(&self, session: SessionId, read_only: bool) {
+        pg_compat::set_read_only(&self.sessions, session, read_only).await;
+    }
+
+    async fn has_open_transaction(&self, session: SessionId) -> Option<bool> {
+        pg_compat::has_open_transaction(&self.sessions, session).await
     }
 
     async fn commit(&self, session: SessionId) -> EngineResult<()> {

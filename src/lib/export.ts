@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { invoke } from '@/lib/transport';
-import type { Namespace } from './tauri';
+import type { Namespace, TableQueryOptions } from './tauri';
 
 export type ExportFormat = 'csv' | 'json' | 'sql_insert' | 'html' | 'xlsx' | 'parquet';
 export type ExportState = 'pending' | 'running' | 'completed' | 'cancelled' | 'failed';
@@ -15,6 +15,13 @@ export interface ExportConfig {
   include_headers: boolean;
   batch_size?: number;
   limit?: number;
+  /** Read in place of `query`: the rows of a grid, under its filters and in its order. */
+  table_view?: TableView;
+}
+
+export interface TableView {
+  table: string;
+  options: TableQueryOptions;
 }
 
 export interface ExportProgress {

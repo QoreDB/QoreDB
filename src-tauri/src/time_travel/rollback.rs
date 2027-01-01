@@ -8,6 +8,10 @@
 
 use std::collections::HashMap;
 
+use qore_core::types::{TableColumn, TableSchema};
+use qore_sql::generator::SqlDialect;
+use serde_json::Value;
+
 use super::privacy::value_is_unavailable;
 use super::types::{ChangeOperation, ChangelogEntry};
 
@@ -26,11 +30,25 @@ pub struct RollbackResult {
 ///
 /// Entries are processed in reverse chronological order (most recent first).
 /// The SQL uses literal values (no placeholders) for manual review in the query editor.
-pub fn generate_rollback_statements(entries: &[ChangelogEntry], driver_id: &str) -> RollbackResult {
+///
+/// `table` is what the entries were read from, as it is now. Without it, an array
+/// cannot be told from a document, nor a computed column from another.
+pub fn generate_rollback_statements(
+    entries: &[ChangelogEntry],
+    driver_id: &str,
+    table: Option<&TableSchema>,
+) -> RollbackResult {
     let mut sorted = entries.to_vec();
     sorted.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
 
-    let quoter = get_quoter(driver_id);
+    let writer = Writer {
+        quoter: get_quoter(driver_id),
+        dialect: SqlDialect::from_driver_id(driver_id),
+        columns: table
+            .map(|table| table.columns.as_slice())
+            .unwrap_or_default(),
+    };
+    let quoter = &writer.quoter;
     let mut statements = Vec::new();
     let mut warnings = Vec::new();
 
@@ -70,12 +88,12 @@ pub fn generate_rollback_statements(entries: &[ChangelogEntry], driver_id: &str)
             &entry.namespace.database,
             &entry.namespace.schema,
             &entry.table_name,
-            &quoter,
+            quoter,
         );
 
         match entry.operation {
             ChangeOperation::Insert => {
-                let pk_clause = build_pk_where(&entry.primary_key, &quoter);
+                let pk_clause = writer.key_condition(&entry.primary_key);
                 if pk_clause.is_empty() {
                     warnings.push(format!(
                         "Entry {}: INSERT has no primary key, cannot generate DELETE",
@@ -98,7 +116,7 @@ pub fn generate_rollback_statements(entries: &[ChangelogEntry], driver_id: &str)
                             warnings.push("timeTravel.rollbackIncompleteCapture".to_string());
                             continue;
                         }
-                        let pk_clause = build_pk_where(&entry.primary_key, &quoter);
+                        let pk_clause = writer.key_condition(&entry.primary_key);
                         if pk_clause.is_empty() {
                             warnings.push(format!(
                                 "Entry {}: UPDATE has no primary key, cannot generate rollback",
@@ -112,14 +130,16 @@ pub fn generate_rollback_statements(entries: &[ChangelogEntry], driver_id: &str)
                             before
                                 .iter()
                                 .filter(|(k, _)| !entry.primary_key.contains_key(*k))
-                                .map(|(k, v)| format_set_clause(k, v, &quoter))
+                                .filter(|(k, _)| writer.is_writable(k))
+                                .map(|(k, v)| writer.set_clause(k, v))
                                 .collect()
                         } else {
                             entry
                                 .changed_columns
                                 .iter()
+                                .filter(|col| writer.is_writable(col))
                                 .filter_map(|col| {
-                                    before.get(col).map(|v| format_set_clause(col, v, &quoter))
+                                    before.get(col).map(|v| writer.set_clause(col, v))
                                 })
                                 .collect()
                         };
@@ -154,8 +174,9 @@ pub fn generate_rollback_statements(entries: &[ChangelogEntry], driver_id: &str)
                     Some(before) => {
                         let (columns, values): (Vec<String>, Vec<String>) = before
                             .iter()
+                            .filter(|(k, _)| writer.is_writable(k))
                             .filter_map(|(k, v)| {
-                                format_literal(v).map(|lit| (quoter.quote_ident(k), lit))
+                                writer.literal(k, v).map(|lit| (quoter.quote_ident(k), lit))
                             })
                             .unzip();
 
@@ -181,8 +202,9 @@ pub fn generate_rollback_statements(entries: &[ChangelogEntry], driver_id: &str)
                             ));
                         }
 
+                        let (open, overriding, close) = writer.identity_clauses(before, &table_ref);
                         statements.push(format!(
-                            "-- Undo DELETE ({}, {})\nINSERT INTO {} ({})\n  VALUES ({});",
+                            "-- Undo DELETE ({}, {})\n{open}INSERT INTO {} ({}){overriding}\n  VALUES ({});{close}",
                             format_pk_summary(&entry.primary_key),
                             entry.timestamp.format("%Y-%m-%d %H:%M:%S"),
                             table_ref,
@@ -215,7 +237,11 @@ pub fn generate_rollback_statements(entries: &[ChangelogEntry], driver_id: &str)
         sql_parts.push(format!("-- Warnings: {}", warnings.len()));
     }
     sql_parts.push(String::new());
-    sql_parts.push("BEGIN;".to_string());
+    let begin = match writer.dialect {
+        Some(SqlDialect::SqlServer) => "BEGIN TRANSACTION;",
+        _ => "BEGIN;",
+    };
+    sql_parts.push(begin.to_string());
     sql_parts.push(String::new());
 
     for stmt in &statements {
@@ -290,23 +316,122 @@ fn format_table_ref(
     }
 }
 
-fn build_pk_where(pk: &HashMap<String, serde_json::Value>, quoter: &Quoter) -> String {
-    let clauses: Vec<String> = pk
-        .iter()
-        .filter_map(|(k, v)| {
-            if v.is_null() {
-                Some(format!("{} IS NULL", quoter.quote_ident(k)))
-            } else {
-                format_literal(v).map(|lit| format!("{} = {}", quoter.quote_ident(k), lit))
-            }
-        })
-        .collect();
-    clauses.join(" AND ")
+struct Writer<'a> {
+    quoter: Quoter,
+    dialect: Option<SqlDialect>,
+    /// Empty when the table could not be read.
+    columns: &'a [TableColumn],
 }
 
-fn format_set_clause(column: &str, value: &serde_json::Value, quoter: &Quoter) -> String {
-    let literal = format_literal(value).unwrap_or_else(|| "NULL".to_string());
-    format!("{} = {}", quoter.quote_ident(column), literal)
+impl Writer<'_> {
+    fn column(&self, name: &str) -> Option<&TableColumn> {
+        self.columns.iter().find(|column| column.name == name)
+    }
+
+    /// Whether the server lets a statement give the column a value.
+    fn is_writable(&self, name: &str) -> bool {
+        self.column(name).is_none_or(|column| {
+            let is_version = self.dialect == Some(SqlDialect::SqlServer)
+                && matches!(column.data_type.as_str(), "timestamp" | "rowversion");
+            column.generated.is_none() && !is_version
+        })
+    }
+
+    /// What goes before an INSERT, inside it and after it for the server to take
+    /// the value of a column it numbers itself.
+    fn identity_clauses(
+        &self,
+        row: &HashMap<String, Value>,
+        table_ref: &str,
+    ) -> (String, &'static str, String) {
+        let has = |matches: fn(&TableColumn) -> bool| {
+            row.keys().filter_map(|name| self.column(name)).any(matches)
+        };
+        match self.dialect {
+            Some(SqlDialect::Postgres) if has(|c| c.identity.as_deref() == Some("ALWAYS")) => {
+                (String::new(), " OVERRIDING SYSTEM VALUE", String::new())
+            }
+            Some(SqlDialect::SqlServer) if has(|c| c.is_auto_increment) => (
+                format!("SET IDENTITY_INSERT {table_ref} ON;\n"),
+                "",
+                format!("\nSET IDENTITY_INSERT {table_ref} OFF;"),
+            ),
+            _ => Default::default(),
+        }
+    }
+
+    fn key_condition(&self, key: &HashMap<String, Value>) -> String {
+        let clauses: Vec<String> = key
+            .iter()
+            .filter_map(|(name, value)| {
+                let column = self.quoter.quote_ident(name);
+                match value {
+                    Value::Null => Some(format!("{column} IS NULL")),
+                    value => Some(format!("{column} = {}", self.literal(name, value)?)),
+                }
+            })
+            .collect();
+        clauses.join(" AND ")
+    }
+
+    fn set_clause(&self, name: &str, value: &Value) -> String {
+        let literal = self.literal(name, value).unwrap_or_else(|| "NULL".into());
+        format!("{} = {literal}", self.quoter.quote_ident(name))
+    }
+
+    /// `None` for a binary value, which was not kept.
+    fn literal(&self, name: &str, value: &Value) -> Option<String> {
+        if is_binary_value(value) {
+            return None;
+        }
+        let data_type = self.column(name).map(|column| column.data_type.as_str());
+        // Elsewhere a document is read, and kept, as the text it is stored as.
+        let is_document = matches!(data_type, Some("json" | "jsonb"))
+            && matches!(self.dialect, Some(SqlDialect::Postgres | SqlDialect::MySql));
+        Some(match value {
+            Value::Null => "NULL".to_string(),
+            // The text of a document has its own quotes.
+            value if is_document => self.text(&value.to_string()),
+            Value::Array(items)
+                if self.dialect == Some(SqlDialect::Postgres)
+                    && data_type.is_some_and(|name| name.ends_with("[]")) =>
+            {
+                let holds_documents = data_type.is_some_and(|name| name.starts_with("json"));
+                self.text(&array_text(items, holds_documents))
+            }
+            Value::Bool(value) if self.dialect == Some(SqlDialect::SqlServer) => {
+                u8::from(*value).to_string()
+            }
+            Value::Bool(value) => value.to_string().to_uppercase(),
+            Value::Number(number) => number.to_string(),
+            Value::String(text) => self.text(text),
+            Value::Array(_) | Value::Object(_) => self.text(&value.to_string()),
+        })
+    }
+
+    fn text(&self, text: &str) -> String {
+        match self.dialect {
+            // A backslash stands for itself, whatever the session.
+            None | Some(SqlDialect::Postgres) => format!("'{}'", text.replace('\'', "''")),
+            Some(dialect) => dialect.format_value(&qore_core::types::Value::Text(text.into())),
+        }
+    }
+}
+
+/// The way PostgreSQL writes an array.
+fn array_text(items: &[Value], holds_documents: bool) -> String {
+    let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+    let items: Vec<String> = items
+        .iter()
+        .map(|item| match item {
+            Value::Null => "NULL".to_string(),
+            item if holds_documents => quoted(&item.to_string()),
+            Value::Array(inner) => array_text(inner, false),
+            Value::String(text) => quoted(text),
+            item => quoted(&item.to_string()),
+        })
+        .collect();
+    format!("{{{}}}", items.join(","))
 }
 
 fn format_pk_summary(pk: &HashMap<String, serde_json::Value>) -> String {
@@ -319,26 +444,6 @@ fn format_pk_summary(pk: &HashMap<String, serde_json::Value>) -> String {
         .join(", ")
         .replace('\r', "\\r")
         .replace('\n', "\\n")
-}
-
-/// Format a JSON value as a SQL literal.
-fn format_literal(value: &serde_json::Value) -> Option<String> {
-    match value {
-        serde_json::Value::Null => Some("NULL".to_string()),
-        serde_json::Value::Bool(b) => Some(if *b { "TRUE" } else { "FALSE" }.to_string()),
-        serde_json::Value::Number(n) => Some(n.to_string()),
-        serde_json::Value::String(s) => {
-            if s.starts_with("<binary ") && s.ends_with(" bytes>") {
-                None // binary blobs are not safely round-trippable as text literals
-            } else {
-                Some(format!("'{}'", s.replace('\'', "''")))
-            }
-        }
-        serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
-            let json_str = serde_json::to_string(value).unwrap_or_default();
-            Some(format!("'{}'", json_str.replace('\'', "''")))
-        }
-    }
 }
 
 fn format_value_short(value: &serde_json::Value) -> String {
@@ -377,7 +482,7 @@ mod tests {
                 HashMap::from([("name".into(), serde_json::json!("not a unique identity"))]);
             let entry = make_entry(operation, HashMap::new(), Some(image.clone()), Some(image));
             assert_eq!(
-                generate_rollback_statements(&[entry], "sqlite").statements_count,
+                generate_rollback_statements(&[entry], "sqlite", None).statements_count,
                 0
             );
         }
@@ -391,7 +496,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            generate_rollback_statements(&[entry], "sqlite").statements_count,
+            generate_rollback_statements(&[entry], "sqlite", None).statements_count,
             0
         );
     }
@@ -437,13 +542,13 @@ mod tests {
             );
             entry.changed_columns = vec!["profile".into()];
             assert_eq!(
-                generate_rollback_statements(&[entry.clone()], "postgres").statements_count,
+                generate_rollback_statements(&[entry.clone()], "postgres", None).statements_count,
                 0
             );
             entry.primary_key.insert("id".into(), unavailable);
             entry.operation = ChangeOperation::Insert;
             assert_eq!(
-                generate_rollback_statements(&[entry], "postgres").statements_count,
+                generate_rollback_statements(&[entry], "postgres", None).statements_count,
                 0
             );
         }
@@ -462,7 +567,7 @@ mod tests {
             ])),
         )];
 
-        let result = generate_rollback_statements(&entries, "postgres");
+        let result = generate_rollback_statements(&entries, "postgres", None);
         assert_eq!(result.statements_count, 1);
         assert!(result.sql.contains("DELETE FROM"));
         assert!(result.sql.contains("\"id\" = 42"));
@@ -487,7 +592,7 @@ mod tests {
             Some(after),
         )];
 
-        let result = generate_rollback_statements(&entries, "postgres");
+        let result = generate_rollback_statements(&entries, "postgres", None);
         assert_eq!(result.statements_count, 1);
         assert!(result.sql.contains("UPDATE"));
         assert!(result.sql.contains("\"name\" = 'Alice'"));
@@ -503,7 +608,7 @@ mod tests {
         ]);
         let entries = vec![make_entry(ChangeOperation::Delete, pk, Some(before), None)];
 
-        let result = generate_rollback_statements(&entries, "postgres");
+        let result = generate_rollback_statements(&entries, "postgres", None);
         assert_eq!(result.statements_count, 1);
         assert!(result.sql.contains("INSERT INTO"));
         assert!(result.sql.contains("'Alice'"));
@@ -514,7 +619,7 @@ mod tests {
         let pk = HashMap::from([("id".to_string(), serde_json::json!(1))]);
         let entries = vec![make_entry(ChangeOperation::Insert, pk, None, None)];
 
-        let result = generate_rollback_statements(&entries, "mysql");
+        let result = generate_rollback_statements(&entries, "mysql", None);
         assert!(result.sql.contains("`id`"));
     }
 
@@ -523,7 +628,7 @@ mod tests {
         let pk = HashMap::from([("id".to_string(), serde_json::json!(1))]);
         let entries = vec![make_entry(ChangeOperation::Insert, pk, None, None)];
 
-        let result = generate_rollback_statements(&entries, "sqlserver");
+        let result = generate_rollback_statements(&entries, "sqlserver", None);
         assert!(result.sql.contains("[id]"));
     }
 
@@ -532,7 +637,7 @@ mod tests {
         let pk = HashMap::from([("id".to_string(), serde_json::json!(42))]);
         let entries = vec![make_entry(ChangeOperation::Update, pk, None, None)];
 
-        let result = generate_rollback_statements(&entries, "postgres");
+        let result = generate_rollback_statements(&entries, "postgres", None);
         assert_eq!(result.statements_count, 0);
         assert_eq!(result.warnings.len(), 1);
         assert!(result.warnings[0].contains("no before-image"));
@@ -547,8 +652,30 @@ mod tests {
         ]);
         let entries = vec![make_entry(ChangeOperation::Delete, pk, Some(before), None)];
 
-        let result = generate_rollback_statements(&entries, "postgres");
+        let result = generate_rollback_statements(&entries, "postgres", None);
         assert!(result.sql.contains("'O''Brien'"));
+    }
+
+    #[test]
+    fn a_backslash_never_ends_a_text() {
+        let pk = HashMap::from([("id".to_string(), serde_json::json!(1))]);
+        let before = HashMap::from([
+            ("id".to_string(), serde_json::json!(1)),
+            (
+                "name".to_string(),
+                serde_json::json!("C:\\new\\'; DROP TABLE users; --"),
+            ),
+        ]);
+        let entry = make_entry(ChangeOperation::Delete, pk, Some(before), None);
+        for (driver, expected) in [
+            ("mysql", "_utf8mb4 X'433a5c6e6577"),
+            ("singlestore", "'C:\\\\new\\\\''; DROP"),
+            ("postgres", "'C:\\new\\''; DROP"),
+            ("sqlite", "'C:\\new\\''; DROP"),
+        ] {
+            let sql = generate_rollback_statements(&[entry.clone()], driver, None).sql;
+            assert!(sql.contains(expected), "{driver}: {sql}");
+        }
     }
 
     #[test]
@@ -563,7 +690,7 @@ mod tests {
         ]);
         let entries = vec![make_entry(ChangeOperation::Delete, pk, Some(before), None)];
 
-        let result = generate_rollback_statements(&entries, "postgres");
+        let result = generate_rollback_statements(&entries, "postgres", None);
         assert!(result.warnings.iter().any(|w| w.contains("binary data")));
     }
 
@@ -577,7 +704,7 @@ mod tests {
 
         let e2 = make_entry(ChangeOperation::Insert, pk2, None, None);
 
-        let result = generate_rollback_statements(&[e1, e2], "postgres");
+        let result = generate_rollback_statements(&[e1, e2], "postgres", None);
         assert_eq!(result.statements_count, 2);
         // e2 (most recent) should be first in the SQL
         let delete_positions: Vec<_> = result
@@ -601,7 +728,7 @@ mod tests {
                     ("name".into(), serde_json::json!(unavailable)),
                 ]);
                 let entry = make_entry(operation, pk, Some(before), None);
-                let result = generate_rollback_statements(&[entry], "postgres");
+                let result = generate_rollback_statements(&[entry], "postgres", None);
                 assert_eq!(result.statements_count, 0, "{operation}: {unavailable}");
                 assert!(!result.warnings.is_empty());
             }
@@ -610,7 +737,7 @@ mod tests {
                 ("id".into(), serde_json::json!(1)),
             ]);
             let entry = make_entry(ChangeOperation::Insert, pk, None, None);
-            let result = generate_rollback_statements(&[entry], "postgres");
+            let result = generate_rollback_statements(&[entry], "postgres", None);
             assert_eq!(result.statements_count, 0);
             assert!(!result.warnings.is_empty());
         }
@@ -628,7 +755,7 @@ mod tests {
                 ("id".into(), serde_json::json!(1)),
             ]);
             let entry = make_entry(ChangeOperation::Insert, pk, None, None);
-            let result = generate_rollback_statements(&[entry], driver);
+            let result = generate_rollback_statements(&[entry], driver, None);
             assert!(
                 result.sql.contains(&format!("{quoted} IS NULL")),
                 "{}",
@@ -645,7 +772,7 @@ mod tests {
             serde_json::json!("a\r\nCOMMIT;"),
         )]);
         let entry = make_entry(ChangeOperation::Insert, pk, None, None);
-        let result = generate_rollback_statements(&[entry], "postgres");
+        let result = generate_rollback_statements(&[entry], "postgres", None);
         let comment = result
             .sql
             .split("-- Undo INSERT (")
@@ -655,5 +782,83 @@ mod tests {
             .next()
             .unwrap();
         assert!(!comment.contains(['\n', '\r']));
+    }
+
+    #[test]
+    fn a_document_stored_as_text_is_restored_as_that_text() {
+        let table = TableSchema {
+            columns: vec![TableColumn {
+                name: "doc".into(),
+                data_type: "json".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let row = HashMap::from([("doc".to_string(), serde_json::json!(r#"{"a":1}"#))]);
+        let key = HashMap::from([("id".to_string(), serde_json::json!(1))]);
+        let entry = make_entry(ChangeOperation::Delete, key, Some(row), None);
+        let sql = generate_rollback_statements(&[entry], "sqlite", Some(&table)).sql;
+        assert!(sql.contains(r#"'{"a":1}'"#), "{sql}");
+    }
+
+    #[test]
+    fn a_restored_row_is_written_the_way_its_columns_want() {
+        let column = |name: &str, data_type: &str| TableColumn {
+            name: name.into(),
+            data_type: data_type.into(),
+            ..Default::default()
+        };
+        let mut id = column("id", "integer");
+        id.identity = Some("ALWAYS".into());
+        let mut twice = column("twice", "integer");
+        twice.generated = Some(qore_core::types::GeneratedColumn {
+            expression: "id * 2".into(),
+            stored: true,
+        });
+        let table = TableSchema {
+            columns: vec![
+                id,
+                twice,
+                column("tags", "text[]"),
+                column("grid", "integer[]"),
+                column("doc", "jsonb"),
+            ],
+            ..Default::default()
+        };
+        let row = HashMap::from([
+            ("id".to_string(), serde_json::json!(1)),
+            ("twice".to_string(), serde_json::json!(2)),
+            (
+                "tags".to_string(),
+                serde_json::json!(["a\"b", "it's", null, "c\\d"]),
+            ),
+            ("grid".to_string(), serde_json::json!([[1, 2], [3, 4]])),
+            ("doc".to_string(), serde_json::json!("text")),
+        ]);
+        let key = HashMap::from([("id".to_string(), serde_json::json!(1))]);
+        let entry = make_entry(
+            ChangeOperation::Delete,
+            key.clone(),
+            Some(row.clone()),
+            None,
+        );
+        let sql = generate_rollback_statements(&[entry], "postgres", Some(&table)).sql;
+        assert!(!sql.contains("twice"), "{sql}");
+        for expected in [
+            ") OVERRIDING SYSTEM VALUE\n",
+            r#"'{"a\"b","it''s",NULL,"c\\d"}'"#,
+            r#"'{{"1","2"},{"3","4"}}'"#,
+            r#"'"text"'"#,
+        ] {
+            assert!(sql.contains(expected), "{expected}: {sql}");
+        }
+
+        let mut entry = make_entry(ChangeOperation::Update, key, Some(row.clone()), Some(row));
+        entry.changed_columns = vec!["tags".into(), "twice".into()];
+        let sql = generate_rollback_statements(&[entry], "postgres", Some(&table)).sql;
+        assert!(
+            sql.contains("SET \"tags\" = '{") && !sql.contains("twice"),
+            "{sql}"
+        );
     }
 }

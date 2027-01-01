@@ -336,3 +336,9 @@ button {
     app-region: no-drag;
   }
 }
+
+/* Locked window: everything but the lock screen, portals included. */
+html[data-app-locked] body > :not([data-app-lock-screen]),
+html[data-app-locked] body > :not([data-app-lock-screen]) * {
+  visibility: hidden !important;
+}

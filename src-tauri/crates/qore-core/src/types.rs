@@ -340,6 +340,9 @@ pub struct DriverCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub explain_prefix: Option<String>,
     pub maintenance: bool,
+    /// Changes made in the grid are recorded with their values before and after.
+    #[serde(default)]
+    pub row_history: bool,
     #[serde(default)]
     pub pagination: PaginationCapability,
 }
@@ -597,8 +600,33 @@ pub const MAX_SAFE_JSON_INT: i64 = 9_007_199_254_740_991;
 /// something no engine produces by accident.
 pub const EXACT_INT_KEY: &str = "$qoreInt";
 
+/// The names of `columns`, for a row written as an object: the second `id` of a
+/// join is `id (2)`. Same names as in the grid (`dataGridUtils.ts`).
+pub fn distinct_names(columns: &[ColumnInfo]) -> Vec<String> {
+    let mut taken: std::collections::HashSet<String> = columns
+        .iter()
+        .map(|column| column.name.to_string())
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    columns
+        .iter()
+        .map(|column| {
+            let name = column.name.to_string();
+            if seen.insert(name.clone()) {
+                return name;
+            }
+            let distinct = (2..)
+                .map(|rank| format!("{name} ({rank})"))
+                .find(|candidate| !taken.contains(candidate))
+                .unwrap_or_default();
+            taken.insert(distinct.clone());
+            distinct
+        })
+        .collect()
+}
+
 /// Universal value representation
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum Value {
     Null,
@@ -607,7 +635,7 @@ pub enum Value {
     Float(f64),
     Text(String),
     Bytes(#[serde(with = "base64_bytes")] Vec<u8>),
-    Json(serde_json::Value),
+    Json(#[serde(with = "exact_json")] serde_json::Value),
     Array(Vec<Value>),
 }
 
@@ -890,6 +918,79 @@ mod exact_int {
     }
 }
 
+/// Wire form of a document: the integers it holds travel as `exact_int` ones do.
+mod exact_json {
+    use super::{EXACT_INT_KEY, MAX_SAFE_JSON_INT};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde_json::{Map, Number, Value};
+
+    fn is_beyond_safe(number: &Number) -> bool {
+        match number.as_i64() {
+            Some(value) => !(-MAX_SAFE_JSON_INT..=MAX_SAFE_JSON_INT).contains(&value),
+            None => number.is_u64(),
+        }
+    }
+
+    fn holds_one(value: &Value) -> bool {
+        match value {
+            Value::Number(number) => is_beyond_safe(number),
+            Value::Array(items) => items.iter().any(holds_one),
+            Value::Object(map) => map.values().any(holds_one),
+            _ => false,
+        }
+    }
+
+    fn wrapped(value: &Value) -> Value {
+        match value {
+            Value::Number(number) if is_beyond_safe(number) => Value::Object(Map::from_iter([(
+                EXACT_INT_KEY.to_string(),
+                Value::String(number.to_string()),
+            )])),
+            Value::Array(items) => Value::Array(items.iter().map(wrapped).collect()),
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(key, value)| (key.clone(), wrapped(value)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    fn unwrap(value: &mut Value) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(unwrap),
+            Value::Object(map) => {
+                let number = match (map.len(), map.get(EXACT_INT_KEY)) {
+                    (1, Some(Value::String(text))) => text
+                        .parse::<i64>()
+                        .map(Number::from)
+                        .or_else(|_| text.parse::<u64>().map(Number::from))
+                        .ok(),
+                    _ => None,
+                };
+                match number {
+                    Some(number) => *value = Value::Number(number),
+                    None => map.values_mut().for_each(unwrap),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn serialize<S: Serializer>(value: &Value, serializer: S) -> Result<S::Ok, S::Error> {
+        match holds_one(value) {
+            true => wrapped(value).serialize(serializer),
+            false => value.serialize(serializer),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
+        let mut value = Value::deserialize(deserializer)?;
+        unwrap(&mut value);
+        Ok(value)
+    }
+}
+
 mod base64_bytes {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use serde::{Deserialize, Deserializer, Serializer};
@@ -1098,6 +1199,10 @@ pub struct SchemaGap {
     pub kind: SchemaGapKind,
     /// Name of the object, or of the column that carries it.
     pub name: String,
+    /// What it says, when it is read all the same: enough to tell whether two
+    /// tables differ there, though no statement is written for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -1112,6 +1217,10 @@ pub enum SchemaGapKind {
     /// Deferrable, not validated, `MATCH FULL`: read without its options.
     ConstraintOption,
     StorageOption,
+    /// An enumeration or a domain, defined outside of the table.
+    Type,
+    /// The options of the sequence behind an identity column.
+    IdentityOption,
     /// The engine does not report this part of the schema at all.
     Unavailable,
 }
@@ -1550,7 +1659,7 @@ pub struct ColumnFilter {
 pub struct TableQueryOptions {
     /// Page number (1-indexed; `0` also maps to the first page for compatibility)
     pub page: Option<u32>,
-    /// Page size (default: 50, max: 10000)
+    /// Page size (default: 50, max: [`MAX_PAGE_SIZE`])
     pub page_size: Option<u32>,
     /// Column to sort by
     pub sort_column: Option<String>,
@@ -1594,6 +1703,10 @@ pub struct TableQueryOptions {
     pub query_id: Option<QueryId>,
 }
 
+/// Every row of a list without a total order comes from one read: its rows
+/// change places from one page to the next.
+pub const MAX_PAGE_SIZE: u32 = 100_000;
+
 impl TableQueryOptions {
     /// Effective page number
     pub fn effective_page(&self) -> u32 {
@@ -1602,7 +1715,7 @@ impl TableQueryOptions {
 
     /// Effective page size
     pub fn effective_page_size(&self) -> u32 {
-        self.page_size.unwrap_or(50).clamp(1, 10000)
+        self.page_size.unwrap_or(50).clamp(1, MAX_PAGE_SIZE)
     }
 
     /// SQL OFFSET for pagination
@@ -1650,9 +1763,18 @@ impl TableQueryOptions {
     /// A cursor means the caller is walking a chain; the first page starts one.
     /// A later page *without* a cursor means the caller is paging by offset,
     /// and answering it with a keyset would drop the offset and silently serve
-    /// the first page again.
+    /// the first page again. It keeps the order of the keyset all the same: a
+    /// chain goes on by offset after a row that no cursor can describe.
     pub fn keyset_applies(&self) -> bool {
         self.cursor.is_some() || self.effective_page() <= 1
+    }
+
+    /// Rows to skip from where the page starts, which a cursor already says.
+    pub fn rows_to_skip(&self) -> u64 {
+        match self.cursor {
+            Some(_) => 0,
+            None => self.offset(),
+        }
     }
 
     /// Caller-supplied unique key, ignoring an empty list.
@@ -2187,6 +2309,23 @@ mod pagination_tests {
 
         let back: Value = serde_json::from_str(&json).unwrap();
         assert!(matches!(back, Value::Int(v) if v == value));
+    }
+
+    #[test]
+    fn a_document_keeps_its_large_integers() {
+        let document = serde_json::json!({
+            "account": 9_007_199_254_740_993i64, "ids": [u64::MAX, 7], "price": 1.5
+        });
+        let json = serde_json::to_string(&Value::Json(document.clone())).unwrap();
+        assert_eq!(
+            json,
+            concat!(
+                r#"{"account":{"$qoreInt":"9007199254740993"},"#,
+                r#""ids":[{"$qoreInt":"18446744073709551615"},7],"price":1.5}"#
+            )
+        );
+        let back: Value = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back, Value::Json(back) if back == document));
     }
 
     #[test]

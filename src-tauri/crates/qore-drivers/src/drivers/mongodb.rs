@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use futures::future::{AbortHandle, Abortable};
 use mongodb::bson::{Bson, Document, doc};
 use mongodb::options::{
-    ClientOptions, DeleteManyModel, DeleteOneModel, IndexOptions, InsertOneModel, ReplaceOneModel,
-    ReturnDocument, Tls, TlsOptions, UpdateManyModel, UpdateOneModel, WriteModel,
+    ClientOptions, DeleteManyModel, DeleteOneModel, FindOptions, IndexOptions, InsertOneModel,
+    ReplaceOneModel, ReturnDocument, Tls, TlsOptions, UpdateManyModel, UpdateOneModel, WriteModel,
 };
 use mongodb::{Client, ClientSession, IndexModel};
 use qore_core::cursor::{Cursor, KeysetPlan};
@@ -21,6 +21,7 @@ use qore_core::types::RowData as QRowData;
 use tokio::sync::{Mutex, RwLock};
 
 use crate::mongo_pipeline::{assert_no_forbidden_operators, validate_pipeline};
+use crate::mongo_shell::{normalize_operation, to_command};
 
 /// Hard ceiling on the number of documents the non-streaming `execute` path
 /// will accumulate in memory from a single MongoDB query.
@@ -56,6 +57,9 @@ impl MongoSession {
         }
     }
 }
+
+/// What the document editor sends for a field it takes out of the document.
+const REMOVED_FIELD: &str = "$qoreRemoved";
 
 pub struct MongoDriver {
     sessions: Arc<RwLock<HashMap<SessionId, Arc<MongoSession>>>>,
@@ -230,51 +234,83 @@ impl MongoDriver {
         }]
     }
 
-    /// Parses a MongoDB query string (JSON format)
-    fn parse_query(query: &str) -> EngineResult<(String, String, Document)> {
-        let trimmed = query.trim();
+    /// Whole numbers are 32 bits wide when they fit, as the shell sends them.
+    fn json_to_document(value: &serde_json::Value) -> Result<Document, String> {
+        let fields = value.as_object().ok_or("expected an object")?;
+        Document::try_from(fields.clone()).map_err(|e| e.to_string())
+    }
 
-        if trimmed.starts_with('{') {
-            let parsed: serde_json::Value = serde_json::from_str(trimmed)
-                .map_err(|e| EngineError::syntax_error(format!("Invalid JSON: {}", e)))?;
-
-            let database = parsed["database"]
+    /// The database, the collection and the filter of a command.
+    fn read_target(command: &serde_json::Value) -> EngineResult<(String, String, Document)> {
+        let name = |field: &str| {
+            command[field]
                 .as_str()
-                .ok_or_else(|| EngineError::syntax_error("Missing 'database' field"))?
-                .to_string();
-
-            let collection = parsed["collection"]
-                .as_str()
-                .ok_or_else(|| EngineError::syntax_error("Missing 'collection' field"))?
-                .to_string();
-
-            let filter = if let Some(q) = parsed.get("query") {
+                .map(str::to_string)
+                .ok_or_else(|| EngineError::syntax_error(format!("Missing '{field}' field")))
+        };
+        let filter = match command.get("query").or_else(|| command.get("filter")) {
+            None => doc! {},
+            Some(filter) => {
                 // Reject `$where`/`$accumulator`/`$function` here too; otherwise the `find` path
                 // would bypass the aggregation ban (audit B4-C4).
-                assert_no_forbidden_operators(q).map_err(|e| {
+                assert_no_forbidden_operators(filter).map_err(|e| {
                     EngineError::validation(format!(
                         "forbidden operator in query: {}",
                         e.user_message()
                     ))
                 })?;
-                mongodb::bson::to_document(q)
-                    .map_err(|e| EngineError::syntax_error(format!("Invalid query: {}", e)))?
-            } else {
-                doc! {}
-            };
+                Self::json_to_document(filter)
+                    .map_err(|e| EngineError::syntax_error(format!("Invalid query: {e}")))?
+            }
+        };
+        Ok((name("database")?, name("collection")?, filter))
+    }
 
-            return Ok((database, collection, filter));
+    fn find_options(command: &serde_json::Value) -> EngineResult<FindOptions> {
+        let document = |field: &str| match command.get(field) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(value) => {
+                assert_no_forbidden_operators(value)
+                    .map_err(|e| EngineError::validation(e.user_message()))?;
+                Self::json_to_document(value)
+                    .map(Some)
+                    .map_err(|e| EngineError::syntax_error(format!("Invalid '{field}': {e}")))
+            }
+        };
+        let count = |field: &str| match command.get(field) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(value) => value
+                .as_u64()
+                .filter(|count| i64::try_from(*count).is_ok())
+                .map(Some)
+                .ok_or_else(|| {
+                    EngineError::syntax_error(format!("'{field}' must be a positive whole number"))
+                }),
+        };
+        let mut options = FindOptions::default();
+        options.projection = document("projection")?;
+        options.sort = document("sort")?;
+        options.skip = count("skip")?;
+        options.limit = match Self::operation(command).as_str() {
+            "findone" => Some(1),
+            _ => count("limit")?.map(|limit| limit as i64),
+        };
+        Ok(options)
+    }
+
+    fn operation(command: &serde_json::Value) -> String {
+        command["operation"]
+            .as_str()
+            .map_or_else(|| "find".to_string(), normalize_operation)
+    }
+
+    fn is_upsert(command: &serde_json::Value) -> EngineResult<bool> {
+        match command.get("upsert") {
+            None => Ok(false),
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| EngineError::syntax_error("'upsert' must be true or false")),
         }
-
-        // Fallback to `db.collection` shorthand for ad-hoc queries.
-        let parts: Vec<&str> = trimmed.split('.').collect();
-        if parts.len() >= 2 {
-            return Ok((parts[0].to_string(), parts[1].to_string(), doc! {}));
-        }
-
-        Err(EngineError::syntax_error(
-            "Invalid query format. Use JSON: {\"database\": \"db\", \"collection\": \"col\", \"query\": {...}}",
-        ))
     }
 
     fn value_to_bson(value: &Value) -> mongodb::bson::Bson {
@@ -295,9 +331,25 @@ impl MongoDriver {
                 subtype: mongodb::bson::spec::BinarySubtype::Generic,
                 bytes: b.clone(),
             }),
-            Value::Json(j) => mongodb::bson::to_bson(j).unwrap_or(Bson::Null),
+            Value::Json(j) => Bson::try_from(j.clone())
+                .or_else(|_| mongodb::bson::to_bson(j))
+                .unwrap_or(Bson::Null),
             Value::Array(arr) => Bson::Array(arr.iter().map(Self::value_to_bson).collect()),
         }
+    }
+
+    /// An identifier that is a string of 24 digits looks like an `ObjectId`.
+    fn key_filter(primary_key: &QRowData) -> Document {
+        let mut filter = Document::new();
+        for (key, value) in &primary_key.columns {
+            let bson = Self::value_to_bson(value);
+            if let (mongodb::bson::Bson::ObjectId(id), Value::Text(text)) = (&bson, value) {
+                filter.insert(key, doc! { "$in": [id, text] });
+            } else {
+                filter.insert(key, bson);
+            }
+        }
+        filter
     }
 
     fn row_data_to_document(data: &QRowData) -> Document {
@@ -313,22 +365,85 @@ impl MongoDriver {
                     }
                 }
             }
-            doc.insert(key, Self::value_to_bson(value));
+            let is_identifier = key == "_id";
+            doc.insert(
+                key,
+                match is_identifier {
+                    true => Self::value_to_bson(value),
+                    false => Self::written_bson(value),
+                },
+            );
         }
         doc
     }
 
-    /// Boundary cursor built from the key fields of `doc`.
+    /// An `ObjectId` is shown as `{"$oid": …}`: a text is a text, whatever its digits.
+    fn written_bson(value: &Value) -> mongodb::bson::Bson {
+        use mongodb::bson::Bson;
+        match value {
+            Value::Text(text) => Bson::String(text.clone()),
+            Value::Array(items) => Bson::Array(items.iter().map(Self::written_bson).collect()),
+            other => Self::value_to_bson(other),
+        }
+    }
+
+    /// Gives `new` the types of `old`, which JSON does not tell: the width of a
+    /// whole number, or that `5` was `5.0`.
+    fn keep_types(new: &mut mongodb::bson::Bson, old: &mongodb::bson::Bson) {
+        use mongodb::bson::Bson;
+        let kept = match (&mut *new, old) {
+            (Bson::Document(new), Bson::Document(old)) => {
+                for (key, value) in new.iter_mut() {
+                    if let Some(old) = old.get(key) {
+                        Self::keep_types(value, old);
+                    }
+                }
+                return;
+            }
+            (Bson::Array(new), Bson::Array(old)) => {
+                for (index, value) in new.iter_mut().enumerate() {
+                    if let Some(old) = old.get(index).or(old.last()) {
+                        Self::keep_types(value, old);
+                    }
+                }
+                return;
+            }
+            (Bson::Int32(n), Bson::Int64(_)) => Bson::Int64(i64::from(*n)),
+            (Bson::Int64(n), Bson::Int32(_)) => match i32::try_from(*n) {
+                Ok(n) => Bson::Int32(n),
+                Err(_) => return,
+            },
+            (Bson::Int32(n), Bson::Double(_)) => Bson::Double(f64::from(*n)),
+            (Bson::Int64(n), Bson::Double(_)) if n.unsigned_abs() <= 1 << 53 => {
+                Bson::Double(*n as f64)
+            }
+            (Bson::String(text), Bson::ObjectId(_)) => {
+                match mongodb::bson::oid::ObjectId::parse_str(text) {
+                    Ok(id) => Bson::ObjectId(id),
+                    Err(_) => return,
+                }
+            }
+            _ => return,
+        };
+        *new = kept;
+    }
+
+    /// Boundary cursor from the `_id` of `doc`.
     ///
-    /// `None` when a key field is absent: a missing boundary value would place
-    /// the next page at the wrong offset, which loses rows silently.
+    /// Only for a walk along `_id`, which every document has and which is never
+    /// an array. A sort on another field follows the smallest or the largest
+    /// item of an array, where a filter matches any of them: that walk would
+    /// show documents again.
     fn cursor_from_document(plan: &KeysetPlan, doc: &Document) -> Option<String> {
-        let values: Vec<Value> = plan
-            .keys()
-            .iter()
-            .map(|key| doc.get(&key.column).map(Self::bson_to_value))
-            .collect::<Option<Vec<_>>>()?;
-        Cursor::new(plan.keys().to_vec(), values).encode().ok()
+        if !matches!(plan.keys(), [key] if key.column == "_id") {
+            return None;
+        }
+        let value = match doc.get("_id")? {
+            mongodb::bson::Bson::Document(_) => return None,
+            mongodb::bson::Bson::Double(number) if !number.is_finite() => return None,
+            value => Self::bson_to_value(value),
+        };
+        Cursor::new(plan.keys().to_vec(), vec![value]).encode().ok()
     }
 
     /// BSON to the normalized `Value`, going through JSON so ObjectId, dates
@@ -348,30 +463,81 @@ impl MongoDriver {
         }
     }
 
-    /// Keyset filter for MongoDB, as the same lexicographic comparison the SQL
-    /// drivers build: `{$or: [{k1: {$gt: v1}}, {k1: v1, k2: {$gt: v2}}, ...]}`.
-    ///
     /// Applied to the filter rather than to `skip`, so the cost stops growing
     /// with depth and concurrent writes stop shifting rows between pages.
-    fn keyset_filter(plan: &KeysetPlan, values: &[Value]) -> Option<Document> {
-        let branches: Vec<Document> = plan
-            .keys()
-            .iter()
-            .enumerate()
-            .map(|(index, key)| {
-                let mut branch = Document::new();
-                for (prior, earlier) in plan.keys()[..index].iter().enumerate() {
-                    branch.insert(earlier.column.clone(), Self::value_to_bson(&values[prior]));
-                }
-                let op = if key.descending { "$lt" } else { "$gt" };
-                branch.insert(
-                    key.column.clone(),
-                    doc! { op: Self::value_to_bson(&values[index]) },
-                );
-                branch
-            })
+    ///
+    /// `$gt` and `$lt` only compare values of the same type, where the sort
+    /// orders the types too: those that follow are asked for by name.
+    fn keyset_filter(plan: &KeysetPlan, values: &[Value]) -> EngineResult<Document> {
+        let ([key], [value]) = (plan.keys(), values) else {
+            return Err(EngineError::validation("Cursor is not one of MongoDB"));
+        };
+        let value = match value {
+            // Not `value_to_bson`, which takes 24 hexadecimal digits for an ObjectId.
+            Value::Text(text) => mongodb::bson::Bson::String(text.clone()),
+            Value::Json(json) => mongodb::bson::Bson::try_from(json.clone())
+                .map_err(|e| EngineError::validation(format!("Cursor value is malformed: {e}")))?,
+            value => Self::value_to_bson(value),
+        };
+        let branches: Vec<Document> = Self::values_after(&value, key.descending)
+            .into_iter()
+            .map(|condition| doc! { &key.column: condition })
             .collect();
-        (!branches.is_empty()).then(|| doc! { "$or": branches })
+        Ok(match branches.is_empty() {
+            true => doc! { "$nor": [{}] },
+            false => doc! { "$or": branches },
+        })
+    }
+
+    /// Conditions on a field, any of which places it after `value`.
+    fn values_after(value: &mongodb::bson::Bson, descending: bool) -> Vec<mongodb::bson::Bson> {
+        use mongodb::bson::Bson;
+        /// By type, in the order of the server.
+        const TYPES: [&[&str]; 13] = [
+            &["minKey"],
+            &["null"],
+            &["number"],
+            &["string", "symbol"],
+            &["object"],
+            &["array"],
+            &["binData"],
+            &["objectId"],
+            &["bool"],
+            &["date"],
+            &["timestamp"],
+            &["regex"],
+            &["maxKey"],
+        ];
+        let rank = match value {
+            Bson::MinKey => 0,
+            Bson::Null | Bson::Undefined => 1,
+            Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_) => 2,
+            Bson::String(_) | Bson::Symbol(_) => 3,
+            Bson::Document(_) => 4,
+            Bson::Array(_) => 5,
+            Bson::Binary(_) => 6,
+            Bson::ObjectId(_) => 7,
+            Bson::Boolean(_) => 8,
+            Bson::DateTime(_) => 9,
+            Bson::Timestamp(_) => 10,
+            Bson::RegularExpression(_) => 11,
+            _ => 12,
+        };
+        let mut conditions = Vec::new();
+        if rank != 1 {
+            let operator = if descending { "$lt" } else { "$gt" };
+            conditions.push(Bson::Document(doc! { operator: value.clone() }));
+        }
+        let others = if descending {
+            &TYPES[..rank]
+        } else {
+            &TYPES[rank + 1..]
+        };
+        if !others.is_empty() {
+            let names: Vec<&str> = others.iter().copied().flatten().copied().collect();
+            conditions.push(Bson::Document(doc! { "$type": names }));
+        }
+        conditions
     }
 
     /// Builds the `$or` regex conditions for a search term over `fields`.
@@ -660,6 +826,36 @@ impl DataEngine for MongoDriver {
         })
     }
 
+    async fn execute_in_namespace(
+        &self,
+        session: SessionId,
+        namespace: Option<Namespace>,
+        query: &str,
+        query_id: QueryId,
+    ) -> EngineResult<QueryResult> {
+        let database = namespace
+            .as_ref()
+            .map(|namespace| namespace.database.as_str());
+        let command = to_command(query, database)?.to_string();
+        self.execute(session, &command, query_id).await
+    }
+
+    async fn execute_stream_in_namespace(
+        &self,
+        session: SessionId,
+        namespace: Option<Namespace>,
+        query: &str,
+        query_id: QueryId,
+        sender: StreamSender,
+    ) -> EngineResult<()> {
+        let database = namespace
+            .as_ref()
+            .map(|namespace| namespace.database.as_str());
+        let command = to_command(query, database)?.to_string();
+        self.execute_stream(session, &command, query_id, sender)
+            .await
+    }
+
     async fn execute_stream(
         &self,
         session: SessionId,
@@ -667,6 +863,19 @@ impl DataEngine for MongoDriver {
         query_id: QueryId,
         sender: StreamSender,
     ) -> EngineResult<()> {
+        let parsed = to_command(query, None)?;
+        if !matches!(Self::operation(&parsed).as_str(), "find" | "findone") {
+            let result = self.execute(session, query, query_id).await?;
+            if !result.columns.is_empty() {
+                let _ = sender.send(StreamEvent::Columns(result.columns)).await;
+            }
+            let count = result.affected_rows.unwrap_or(result.rows.len() as u64);
+            if !result.rows.is_empty() {
+                let _ = sender.send(StreamEvent::RowBatch(result.rows)).await;
+            }
+            let _ = sender.send(StreamEvent::Done(count)).await;
+            return Ok(());
+        }
         let mongo_session = self.get_session(session).await?;
         let client = mongo_session.client.clone();
         let mongo_session = Arc::clone(&mongo_session);
@@ -677,52 +886,12 @@ impl DataEngine for MongoDriver {
             active.insert(query_id, (session, abort_handle));
         }
 
-        let query = query.to_string();
         let sender_inner = sender.clone();
         let result = Abortable::new(
             async move {
                 let sender = sender_inner;
-                let trimmed = query.trim();
-
-                // Non-streaming commands like `create_collection` are handled inline because
-                // self.execute() can't be reused from the streaming closure.
-                if trimmed.starts_with('{') {
-                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
-                        if let Some(op) = parsed.get("operation").and_then(|v| v.as_str()) {
-                            if op == "create_collection" {
-                                let database = parsed["database"].as_str().ok_or_else(|| {
-                                    EngineError::syntax_error("Missing 'database' field")
-                                })?;
-                                let collection =
-                                    parsed["collection"].as_str().ok_or_else(|| {
-                                        EngineError::syntax_error("Missing 'collection' field")
-                                    })?;
-
-                                let mut tx_guard = mongo_session.transaction_session.lock().await;
-                                if let Some(txn) = tx_guard.as_mut() {
-                                    client
-                                        .database(database)
-                                        .run_command(doc! { "create": collection })
-                                        .session(&mut *txn)
-                                        .await
-                                        .map_err(|e| EngineError::execution_error(e.to_string()))?;
-                                } else {
-                                    drop(tx_guard);
-                                    client
-                                        .database(database)
-                                        .run_command(doc! { "create": collection })
-                                        .await
-                                        .map_err(|e| EngineError::execution_error(e.to_string()))?;
-                                }
-
-                                let _ = sender.send(StreamEvent::Done(0)).await;
-                                return Ok(());
-                            }
-                        }
-                    }
-                }
-
-                let (database, collection_name, filter) = Self::parse_query(&query)?;
+                let (database, collection_name, filter) = Self::read_target(&parsed)?;
+                let options = Self::find_options(&parsed)?;
 
                 let collection = client
                     .database(&database)
@@ -731,6 +900,7 @@ impl DataEngine for MongoDriver {
                 if let Some(txn) = tx_guard.as_mut() {
                     let mut cursor = collection
                         .find(filter)
+                        .with_options(options)
                         .session(&mut *txn)
                         .await
                         .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -772,6 +942,7 @@ impl DataEngine for MongoDriver {
                 drop(tx_guard);
                 let mut cursor = collection
                     .find(filter)
+                    .with_options(options)
                     .await
                     .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
@@ -839,6 +1010,7 @@ impl DataEngine for MongoDriver {
         query: &str,
         query_id: QueryId,
     ) -> EngineResult<QueryResult> {
+        let parsed = to_command(query, None)?;
         let mongo_session = self.get_session(session).await?;
         let client = mongo_session.client.clone();
         let mongo_session = Arc::clone(&mongo_session);
@@ -849,18 +1021,12 @@ impl DataEngine for MongoDriver {
             active.insert(query_id, (session, abort_handle));
         }
 
-        let query = query.to_string();
         let result = Abortable::new(
             async move {
                 let start = Instant::now();
-                let trimmed = query.trim();
-
-                if trimmed.starts_with('{') {
-                    let parsed: serde_json::Value = serde_json::from_str(trimmed)
-                        .map_err(|e| EngineError::syntax_error(format!("Invalid JSON: {}", e)))?;
-
+                {
                     if let Some(operation) = parsed.get("operation").and_then(|v| v.as_str()) {
-                        let op = operation.to_ascii_lowercase().replace('_', "");
+                        let op = normalize_operation(operation);
                         match op.as_str() {
                             "createcollection" => {
                                 let database = parsed["database"]
@@ -904,7 +1070,7 @@ impl DataEngine for MongoDriver {
                                     .ok_or_else(|| EngineError::syntax_error("Missing 'collection' field"))?;
                                 let document = parsed.get("document")
                                     .ok_or_else(|| EngineError::syntax_error("Missing 'document' field"))?;
-                                let bson_doc = mongodb::bson::to_document(document)
+                                let bson_doc = Self::json_to_document(document)
                                     .map_err(|e| EngineError::syntax_error(format!("Invalid document: {}", e)))?;
 
                                 let col = client.database(database).collection::<Document>(coll_name);
@@ -942,7 +1108,7 @@ impl DataEngine for MongoDriver {
 
                                 let bson_docs: Vec<Document> = documents
                                     .iter()
-                                    .map(|d| mongodb::bson::to_document(d)
+                                    .map(|d| Self::json_to_document(d)
                                         .map_err(|e| EngineError::syntax_error(format!("Invalid document: {}", e))))
                                     .collect::<EngineResult<Vec<_>>>()?;
                                 let count = bson_docs.len() as u64;
@@ -981,21 +1147,24 @@ impl DataEngine for MongoDriver {
                                     .ok_or_else(|| EngineError::syntax_error("Missing 'filter' field"))?;
                                 let update = parsed.get("update")
                                     .ok_or_else(|| EngineError::syntax_error("Missing 'update' field"))?;
-                                let filter_doc = mongodb::bson::to_document(filter)
+                                let filter_doc = Self::json_to_document(filter)
                                     .map_err(|e| EngineError::syntax_error(format!("Invalid filter: {}", e)))?;
-                                let update_doc = mongodb::bson::to_document(update)
+                                let update_doc = Self::json_to_document(update)
                                     .map_err(|e| EngineError::syntax_error(format!("Invalid update: {}", e)))?;
+                                let is_upsert = Self::is_upsert(&parsed)?;
 
                                 let col = client.database(database).collection::<Document>(coll_name);
                                 let mut tx_guard = mongo_session.transaction_session.lock().await;
                                 let result = if let Some(txn) = tx_guard.as_mut() {
                                     col.update_one(filter_doc, update_doc)
+                                        .upsert(is_upsert)
                                         .session(&mut *txn)
                                         .await
                                         .map_err(|e| EngineError::execution_error(e.to_string()))?
                                 } else {
                                     drop(tx_guard);
                                     col.update_one(filter_doc, update_doc)
+                                        .upsert(is_upsert)
                                         .await
                                         .map_err(|e| EngineError::execution_error(e.to_string()))?
                                 };
@@ -1004,7 +1173,9 @@ impl DataEngine for MongoDriver {
                                 return Ok(QueryResult {
                                     columns: Vec::new(),
                                     rows: Vec::new(),
-                                    affected_rows: Some(result.modified_count),
+                                    affected_rows: Some(
+                                        result.modified_count + u64::from(result.upserted_id.is_some()),
+                                    ),
                                     execution_time_ms,
                                 });
                             }
@@ -1020,21 +1191,24 @@ impl DataEngine for MongoDriver {
                                     .ok_or_else(|| EngineError::syntax_error("Missing 'filter' field"))?;
                                 let update = parsed.get("update")
                                     .ok_or_else(|| EngineError::syntax_error("Missing 'update' field"))?;
-                                let filter_doc = mongodb::bson::to_document(filter)
+                                let filter_doc = Self::json_to_document(filter)
                                     .map_err(|e| EngineError::syntax_error(format!("Invalid filter: {}", e)))?;
-                                let update_doc = mongodb::bson::to_document(update)
+                                let update_doc = Self::json_to_document(update)
                                     .map_err(|e| EngineError::syntax_error(format!("Invalid update: {}", e)))?;
+                                let is_upsert = Self::is_upsert(&parsed)?;
 
                                 let col = client.database(database).collection::<Document>(coll_name);
                                 let mut tx_guard = mongo_session.transaction_session.lock().await;
                                 let result = if let Some(txn) = tx_guard.as_mut() {
                                     col.update_many(filter_doc, update_doc)
+                                        .upsert(is_upsert)
                                         .session(&mut *txn)
                                         .await
                                         .map_err(|e| EngineError::execution_error(e.to_string()))?
                                 } else {
                                     drop(tx_guard);
                                     col.update_many(filter_doc, update_doc)
+                                        .upsert(is_upsert)
                                         .await
                                         .map_err(|e| EngineError::execution_error(e.to_string()))?
                                 };
@@ -1043,9 +1217,45 @@ impl DataEngine for MongoDriver {
                                 return Ok(QueryResult {
                                     columns: Vec::new(),
                                     rows: Vec::new(),
-                                    affected_rows: Some(result.modified_count),
+                                    affected_rows: Some(
+                                        result.modified_count + u64::from(result.upserted_id.is_some()),
+                                    ),
                                     execution_time_ms,
                                 });
+                            }
+                            "replaceone" => {
+                                let (database, coll_name, filter) = Self::read_target(&parsed)?;
+                                if parsed.get("query").or_else(|| parsed.get("filter")).is_none() {
+                                    return Err(EngineError::syntax_error("Missing 'filter' field"));
+                                }
+                                let replacement = parsed.get("replacement").ok_or_else(|| {
+                                    EngineError::syntax_error("Missing 'replacement' field")
+                                })?;
+                                let replacement =
+                                    Self::json_to_document(replacement).map_err(|e| {
+                                        EngineError::syntax_error(format!(
+                                            "Invalid replacement: {e}"
+                                        ))
+                                    })?;
+                                let col = client
+                                    .database(&database)
+                                    .collection::<Document>(&coll_name);
+                                let replace = col
+                                    .replace_one(filter, replacement)
+                                    .upsert(Self::is_upsert(&parsed)?);
+                                let mut tx_guard = mongo_session.transaction_session.lock().await;
+                                let result = match tx_guard.as_mut() {
+                                    Some(txn) => replace.session(&mut *txn).await,
+                                    None => {
+                                        drop(tx_guard);
+                                        replace.await
+                                    }
+                                }
+                                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                                return Ok(QueryResult::with_affected_rows(
+                                    result.modified_count + u64::from(result.upserted_id.is_some()),
+                                    start.elapsed().as_micros() as f64 / 1000.0,
+                                ));
                             }
                             "deleteone" => {
                                 let database = parsed["database"]
@@ -1057,7 +1267,7 @@ impl DataEngine for MongoDriver {
                                 let filter = parsed.get("filter")
                                     .or_else(|| parsed.get("query"))
                                     .ok_or_else(|| EngineError::syntax_error("Missing 'filter' field"))?;
-                                let filter_doc = mongodb::bson::to_document(filter)
+                                let filter_doc = Self::json_to_document(filter)
                                     .map_err(|e| EngineError::syntax_error(format!("Invalid filter: {}", e)))?;
 
                                 let col = client.database(database).collection::<Document>(coll_name);
@@ -1093,7 +1303,7 @@ impl DataEngine for MongoDriver {
                                 let filter = parsed.get("filter")
                                     .or_else(|| parsed.get("query"))
                                     .unwrap_or(&empty_obj);
-                                let filter_doc = mongodb::bson::to_document(filter)
+                                let filter_doc = Self::json_to_document(filter)
                                     .map_err(|e| EngineError::syntax_error(format!("Invalid filter: {}", e)))?;
 
                                 let col = client.database(database).collection::<Document>(coll_name);
@@ -1192,7 +1402,7 @@ impl DataEngine for MongoDriver {
                                     .ok_or_else(|| EngineError::syntax_error("Missing 'collection' field"))?;
                                 let keys_json = parsed.get("keys")
                                     .ok_or_else(|| EngineError::syntax_error("Missing 'keys' field"))?;
-                                let keys_doc = mongodb::bson::to_document(keys_json)
+                                let keys_doc = Self::json_to_document(keys_json)
                                     .map_err(|e| EngineError::syntax_error(format!("Invalid 'keys': {}", e)))?;
                                 if keys_doc.is_empty() {
                                     return Err(EngineError::syntax_error(
@@ -1219,7 +1429,7 @@ impl DataEngine for MongoDriver {
                                             Some(std::time::Duration::from_secs(ttl));
                                     }
                                     if let Some(pfe) = opts.get("partialFilterExpression") {
-                                        let doc = mongodb::bson::to_document(pfe).map_err(|e| {
+                                        let doc = Self::json_to_document(pfe).map_err(|e| {
                                             EngineError::syntax_error(format!(
                                                 "Invalid 'partialFilterExpression': {}",
                                                 e
@@ -1364,7 +1574,7 @@ impl DataEngine for MongoDriver {
                                                     idx
                                                 ))
                                             })?;
-                                            let doc_bson = mongodb::bson::to_document(doc)
+                                            let doc_bson = Self::json_to_document(doc)
                                                 .map_err(|e| {
                                                     EngineError::syntax_error(format!(
                                                         "Op {}: invalid document: {}",
@@ -1391,14 +1601,14 @@ impl DataEngine for MongoDriver {
                                                     idx
                                                 ))
                                             })?;
-                                            let filter_doc = mongodb::bson::to_document(filter)
+                                            let filter_doc = Self::json_to_document(filter)
                                                 .map_err(|e| {
                                                     EngineError::syntax_error(format!(
                                                         "Op {}: invalid filter: {}",
                                                         idx, e
                                                     ))
                                                 })?;
-                                            let update_doc = mongodb::bson::to_document(update)
+                                            let update_doc = Self::json_to_document(update)
                                                 .map_err(|e| {
                                                     EngineError::syntax_error(format!(
                                                         "Op {}: invalid update: {}",
@@ -1440,14 +1650,14 @@ impl DataEngine for MongoDriver {
                                                         idx
                                                     ))
                                                 })?;
-                                            let filter_doc = mongodb::bson::to_document(filter)
+                                            let filter_doc = Self::json_to_document(filter)
                                                 .map_err(|e| {
                                                     EngineError::syntax_error(format!(
                                                         "Op {}: invalid filter: {}",
                                                         idx, e
                                                     ))
                                                 })?;
-                                            let replace_doc = mongodb::bson::to_document(replacement)
+                                            let replace_doc = Self::json_to_document(replacement)
                                                 .map_err(|e| {
                                                     EngineError::syntax_error(format!(
                                                         "Op {}: invalid replacement: {}",
@@ -1472,7 +1682,7 @@ impl DataEngine for MongoDriver {
                                                     idx
                                                 ))
                                             })?;
-                                            let filter_doc = mongodb::bson::to_document(filter)
+                                            let filter_doc = Self::json_to_document(filter)
                                                 .map_err(|e| {
                                                     EngineError::syntax_error(format!(
                                                         "Op {}: invalid filter: {}",
@@ -1493,7 +1703,7 @@ impl DataEngine for MongoDriver {
                                                     idx
                                                 ))
                                             })?;
-                                            let filter_doc = mongodb::bson::to_document(filter)
+                                            let filter_doc = Self::json_to_document(filter)
                                                 .map_err(|e| {
                                                     EngineError::syntax_error(format!(
                                                         "Op {}: invalid filter: {}",
@@ -1601,7 +1811,7 @@ impl DataEngine for MongoDriver {
                                 let filter = parsed.get("filter").ok_or_else(|| {
                                     EngineError::syntax_error("Missing 'filter' field")
                                 })?;
-                                let filter_doc = mongodb::bson::to_document(filter).map_err(
+                                let filter_doc = Self::json_to_document(filter).map_err(
                                     |e| {
                                         EngineError::syntax_error(format!(
                                             "Invalid 'filter': {}",
@@ -1644,7 +1854,7 @@ impl DataEngine for MongoDriver {
                                         let update = parsed.get("update").ok_or_else(|| {
                                             EngineError::syntax_error("Missing 'update' field")
                                         })?;
-                                        let update_doc = mongodb::bson::to_document(update)
+                                        let update_doc = Self::json_to_document(update)
                                             .map_err(|e| {
                                                 EngineError::syntax_error(format!(
                                                     "Invalid 'update': {}",
@@ -1682,7 +1892,7 @@ impl DataEngine for MongoDriver {
                                                 )
                                             },
                                         )?;
-                                        let replace_doc = mongodb::bson::to_document(replacement)
+                                        let replace_doc = Self::json_to_document(replacement)
                                             .map_err(|e| {
                                                 EngineError::syntax_error(format!(
                                                     "Invalid 'replacement': {}",
@@ -1754,7 +1964,7 @@ impl DataEngine for MongoDriver {
                                     let mut stage_obj = serde_json::Map::new();
                                     stage_obj.insert(stage.operator.clone(), stage.body.clone());
                                     let stage_json = serde_json::Value::Object(stage_obj);
-                                    let doc = mongodb::bson::to_document(&stage_json).map_err(|e| {
+                                    let doc = Self::json_to_document(&stage_json).map_err(|e| {
                                         EngineError::syntax_error(format!(
                                             "Stage {} ({}) is not a valid BSON document: {}",
                                             idx, stage.operator, e
@@ -1823,9 +2033,9 @@ impl DataEngine for MongoDriver {
                             }
                             // Read ops fall through to the generic `find` execution path below.
                             "find" | "findone" => {}
-                            "count" | "countdocuments" => {
+                            "count" | "countdocuments" | "estimateddocumentcount" => {
                                 let (database, collection_name, filter) =
-                                    Self::parse_query(&query)?;
+                                    Self::read_target(&parsed)?;
                                 let col = client
                                     .database(&database)
                                     .collection::<Document>(&collection_name);
@@ -1862,9 +2072,27 @@ impl DataEngine for MongoDriver {
                                     execution_time_ms,
                                 });
                             }
+                            "listindexes" => {
+                                use futures::TryStreamExt;
+                                let (database, collection, _) = Self::read_target(&parsed)?;
+                                let indexes = client
+                                    .database(&database)
+                                    .run_cursor_command(doc! { "listIndexes": collection })
+                                    .await
+                                    .map_err(|e| EngineError::execution_error(e.to_string()))?
+                                    .try_collect::<Vec<Document>>()
+                                    .await
+                                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                                return Ok(QueryResult {
+                                    columns: Self::document_column_info(),
+                                    rows: indexes.iter().map(Self::document_to_row).collect(),
+                                    affected_rows: None,
+                                    execution_time_ms: start.elapsed().as_micros() as f64 / 1000.0,
+                                });
+                            }
                             "distinct" => {
                                 let (database, collection_name, filter) =
-                                    Self::parse_query(&query)?;
+                                    Self::read_target(&parsed)?;
                                 let field = parsed
                                     .get("field")
                                     .or_else(|| parsed.get("key"))
@@ -1919,7 +2147,7 @@ impl DataEngine for MongoDriver {
                             }
                             _ => {
                                 return Err(EngineError::syntax_error(format!(
-                                    "Unsupported operation: '{}'. Supported: find, insert_one, insert_many, update_one, update_many, delete_one, delete_many, create_collection, drop_collection, drop_database",
+                                    "Unsupported operation: '{}'. Supported: find, find_one, count, distinct, aggregate, insert_one, insert_many, update_one, update_many, replace_one, delete_one, delete_many, create_collection, drop_collection, drop_database",
                                     operation
                                 )));
                             }
@@ -1927,7 +2155,8 @@ impl DataEngine for MongoDriver {
                     }
                 }
 
-                let (database, collection_name, filter) = Self::parse_query(&query)?;
+                let (database, collection_name, filter) = Self::read_target(&parsed)?;
+                let options = Self::find_options(&parsed)?;
 
                 let collection = client.database(&database).collection::<Document>(&collection_name);
 
@@ -1935,6 +2164,7 @@ impl DataEngine for MongoDriver {
                 let documents = if let Some(txn) = tx_guard.as_mut() {
                     let mut cursor = collection
                         .find(filter)
+                        .with_options(options)
                         .session(&mut *txn)
                         .await
                         .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -1953,6 +2183,7 @@ impl DataEngine for MongoDriver {
                     drop(tx_guard);
                     let mut cursor = collection
                         .find(filter)
+                        .with_options(options)
                         .await
                         .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
@@ -2358,6 +2589,8 @@ impl DataEngine for MongoDriver {
         // booleans, dates…), not just string fields. Collected here and merged
         // into a single `$and` so multiple `like` columns don't collide.
         let mut like_exprs: Vec<Document> = Vec::new();
+        // Apart from each other: two filters may be on the same field.
+        let mut and_clauses: Vec<mongodb::bson::Bson> = Vec::new();
 
         if let Some(filters) = &options.filters {
             for filter in filters {
@@ -2395,6 +2628,17 @@ impl DataEngine for MongoDriver {
                 }
 
                 let condition = match filter.operator {
+                    // Twenty-four digits may be an identifier or a text.
+                    FilterOperator::Eq | FilterOperator::Neq
+                        if matches!(bson_value, mongodb::bson::Bson::ObjectId(_)) =>
+                    {
+                        let either = [bson_value, Self::written_bson(&filter.value)];
+                        let operator = match filter.operator {
+                            FilterOperator::Eq => "$in",
+                            _ => "$nin",
+                        };
+                        doc! { operator: either.to_vec() }.into()
+                    }
                     FilterOperator::Eq => bson_value,
                     FilterOperator::Neq => {
                         mongodb::bson::Bson::Document(doc! { "$ne": bson_value })
@@ -2451,15 +2695,16 @@ impl DataEngine for MongoDriver {
                     FilterOperator::Text => unreachable!("handled above"),
                 };
 
-                filter_doc.insert(&filter.column, condition);
+                and_clauses.push(doc! { &filter.column: condition }.into());
             }
         }
 
-        if !like_exprs.is_empty() {
-            let and_clauses: Vec<mongodb::bson::Bson> = like_exprs
+        and_clauses.extend(
+            like_exprs
                 .into_iter()
-                .map(|expr| mongodb::bson::Bson::Document(doc! { "$expr": expr }))
-                .collect();
+                .map(|expr| doc! { "$expr": expr }.into()),
+        );
+        if !and_clauses.is_empty() {
             filter_doc.insert("$and", and_clauses);
         }
 
@@ -2469,16 +2714,11 @@ impl DataEngine for MongoDriver {
             .effective_keyset_columns()
             .map(<[String]>::to_vec)
             .unwrap_or_else(|| vec!["_id".to_string()]);
-        let keyset = options
-            .keyset_applies()
-            .then(|| {
-                KeysetPlan::new(
-                    options.sort_column.as_deref(),
-                    matches!(options.sort_direction, Some(SortDirection::Desc)),
-                    Some(&unique_key),
-                )
-            })
-            .flatten();
+        let keyset = KeysetPlan::new(
+            options.sort_column.as_deref(),
+            matches!(options.sort_direction, Some(SortDirection::Desc)),
+            Some(&unique_key),
+        );
 
         let mut tx_guard = mongo_session.transaction_session.lock().await;
         let (total_rows, estimate, documents) = if let Some(txn) = tx_guard.as_mut() {
@@ -2524,9 +2764,8 @@ impl DataEngine for MongoDriver {
                 None
             };
 
-            use mongodb::options::FindOptions;
             let mut find_options = FindOptions::builder()
-                .skip(if keyset.is_some() { None } else { Some(offset) })
+                .skip(options.rows_to_skip())
                 .limit(Some(fetch_size as i64))
                 .build();
 
@@ -2538,16 +2777,9 @@ impl DataEngine for MongoDriver {
                 find_options.sort = Some(sort);
                 if let Some(encoded) = options.cursor.as_deref() {
                     let boundary = plan.decode(encoded)?.values;
-                    if let Some(clause) = Self::keyset_filter(plan, &boundary) {
-                        filter_doc = doc! { "$and": [filter_doc, clause] };
-                    }
+                    let clause = Self::keyset_filter(plan, &boundary)?;
+                    filter_doc = doc! { "$and": [filter_doc, clause] };
                 }
-            } else if let Some(sort_col) = &options.sort_column {
-                let sort_direction = match options.sort_direction.unwrap_or_default() {
-                    SortDirection::Asc => 1,
-                    SortDirection::Desc => -1,
-                };
-                find_options.sort = Some(doc! { sort_col: sort_direction });
             }
 
             let mut cursor = collection
@@ -2623,9 +2855,8 @@ impl DataEngine for MongoDriver {
                 None
             };
 
-            use mongodb::options::FindOptions;
             let mut find_options = FindOptions::builder()
-                .skip(if keyset.is_some() { None } else { Some(offset) })
+                .skip(options.rows_to_skip())
                 .limit(Some(fetch_size as i64))
                 .build();
 
@@ -2637,16 +2868,9 @@ impl DataEngine for MongoDriver {
                 find_options.sort = Some(sort);
                 if let Some(encoded) = options.cursor.as_deref() {
                     let boundary = plan.decode(encoded)?.values;
-                    if let Some(clause) = Self::keyset_filter(plan, &boundary) {
-                        filter_doc = doc! { "$and": [filter_doc, clause] };
-                    }
+                    let clause = Self::keyset_filter(plan, &boundary)?;
+                    filter_doc = doc! { "$and": [filter_doc, clause] };
                 }
-            } else if let Some(sort_col) = &options.sort_column {
-                let sort_direction = match options.sort_direction.unwrap_or_default() {
-                    SortDirection::Asc => 1,
-                    SortDirection::Desc => -1,
-                };
-                find_options.sort = Some(doc! { sort_col: sort_direction });
             }
 
             use futures::TryStreamExt;
@@ -2705,7 +2929,7 @@ impl DataEngine for MongoDriver {
             PaginatedQueryResult::from_optional_total(result, total_rows, page, page_size)
                 .with_estimate(estimate, None);
 
-        if let Some(plan) = keyset.as_ref() {
+        if let Some(plan) = keyset.as_ref().filter(|_| options.keyset_applies()) {
             // From the boundary document rather than the rendered row: this
             // driver projects a single `document` column, so the key fields are
             // inside the JSON and never column names.
@@ -2854,7 +3078,6 @@ impl DataEngine for MongoDriver {
             .collection::<Document>(table);
 
         let doc = Self::row_data_to_document(data);
-        tracing::info!("MongoDB: Inserting document into {}: {:?}", table, doc);
 
         let mut tx_guard = mongo_session.transaction_session.lock().await;
         let insert_result = if let Some(txn) = tx_guard.as_mut() {
@@ -2864,10 +3087,7 @@ impl DataEngine for MongoDriver {
             collection.insert_one(doc).await
         };
 
-        insert_result.map_err(|e| {
-            tracing::error!("MongoDB: Insert failed: {}", e);
-            EngineError::execution_error(e.to_string())
-        })?;
+        insert_result.map_err(|e| EngineError::execution_error(e.to_string()))?;
 
         let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
@@ -2901,15 +3121,31 @@ impl DataEngine for MongoDriver {
             .database(&namespace.database)
             .collection::<Document>(table);
 
-        let mut filter = Document::new();
-        for (key, value) in &primary_key.columns {
-            filter.insert(key, Self::value_to_bson(value));
+        let filter = Self::key_filter(primary_key);
+
+        let mut update_doc = Self::row_data_to_document(data);
+        let mut tx_guard = mongo_session.transaction_session.lock().await;
+        let find = collection.find_one(filter.clone());
+        let current = match tx_guard.as_mut() {
+            Some(txn) => find.session(&mut *txn).await,
+            None => find.await,
+        }
+        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        for (key, value) in update_doc.iter_mut() {
+            if let Some(old) = current.as_ref().and_then(|document| document.get(key)) {
+                Self::keep_types(value, old);
+            }
+        }
+        let (removed, set): (Document, Document) = update_doc
+            .into_iter()
+            .partition(|(_, value)| *value == Bson::Document(doc! { REMOVED_FIELD: true }));
+        let mut update = Document::new();
+        for (operator, fields) in [("$set", set), ("$unset", removed)] {
+            if !fields.is_empty() {
+                update.insert(operator, fields);
+            }
         }
 
-        let update_doc = Self::row_data_to_document(data);
-        let update = doc! { "$set": update_doc };
-
-        let mut tx_guard = mongo_session.transaction_session.lock().await;
         let result = if let Some(txn) = tx_guard.as_mut() {
             collection
                 .update_one(filter, update)
@@ -2924,7 +3160,7 @@ impl DataEngine for MongoDriver {
         let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
 
         Ok(QueryResult::with_affected_rows(
-            result.modified_count,
+            result.matched_count,
             execution_time_ms,
         ))
     }
@@ -2951,10 +3187,7 @@ impl DataEngine for MongoDriver {
             .database(&namespace.database)
             .collection::<Document>(table);
 
-        let mut filter = Document::new();
-        for (key, value) in &primary_key.columns {
-            filter.insert(key, Self::value_to_bson(value));
-        }
+        let filter = Self::key_filter(primary_key);
 
         let mut tx_guard = mongo_session.transaction_session.lock().await;
         let result = if let Some(txn) = tx_guard.as_mut() {

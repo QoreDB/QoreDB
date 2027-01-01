@@ -8,23 +8,25 @@ import type { MigrationSummary } from './types';
 const UP_MARKER = '-- migrate:up';
 const DOWN_MARKER = '-- migrate:down';
 
-/** Splits a migration file into its up and down sections. */
+/** The section that a line opens. dbmate also reads `--migrate:up`. */
+const MARKER = /^\uFEFF?[^\S\n]*--[^\S\n]*migrate:(up|down)[^\S\n]*$/gm;
+
+/**
+ * Splits a migration file into its up and down sections, in whichever order they
+ * come. Without any marker, the whole file is the up script. Mirrors the Rust
+ * `split_up_down`; the backend refuses what it cannot tell apart.
+ */
 export function parseMigration(content: string): { up: string; down: string } {
-  const upIdx = content.indexOf(UP_MARKER);
-  const downIdx = content.indexOf(DOWN_MARKER);
+  const markers = [...content.matchAll(MARKER)];
+  if (markers.length === 0) return { up: content.trim(), down: '' };
 
-  // No markers: treat the whole file as the up script (still runnable).
-  if (upIdx === -1 && downIdx === -1) {
-    return { up: content.trim(), down: '' };
-  }
-
-  const up =
-    upIdx === -1
-      ? ''
-      : content.slice(upIdx + UP_MARKER.length, downIdx === -1 ? undefined : downIdx).trim();
-  const down = downIdx === -1 ? '' : content.slice(downIdx + DOWN_MARKER.length).trim();
-
-  return { up, down };
+  const section = (name: 'up' | 'down') => {
+    const index = markers.findIndex(marker => marker[1] === name);
+    if (index === -1) return '';
+    const start = markers[index].index + markers[index][0].length;
+    return content.slice(start, markers[index + 1]?.index).trim();
+  };
+  return { up: section('up'), down: section('down') };
 }
 
 /** Serializes up/down scripts into a migration file body. */

@@ -18,7 +18,6 @@ export interface LicenseStatus {
 export type ProFeature =
   | 'sandbox'
   | 'visual_diff'
-  | 'er_diagram'
   | 'audit_advanced'
   | 'profiling'
   | 'ai'
@@ -26,8 +25,8 @@ export type ProFeature =
   | 'export_parquet'
   | 'custom_safety_rules'
   | 'query_library_advanced'
-  | 'virtual_relations_auto_suggest'
   | 'data_time_travel'
+  | 'federation'
   | 'bulk_edit_unlimited'
   | 'data_contracts'
   | 'instant_api'
@@ -35,7 +34,8 @@ export type ProFeature =
   | 'index_suggestions'
   | 'schema_diff'
   | 'query_replay'
-  | 'column_masking';
+  | 'column_masking'
+  | 'branches';
 
 const TIER_LEVELS: Record<LicenseTier, number> = {
   core: 0,
@@ -47,7 +47,6 @@ const TIER_LEVELS: Record<LicenseTier, number> = {
 const FEATURE_REQUIRED_TIER: Record<ProFeature, LicenseTier> = {
   sandbox: 'pro',
   visual_diff: 'pro',
-  er_diagram: 'core',
   audit_advanced: 'pro',
   profiling: 'pro',
   ai: 'pro',
@@ -55,8 +54,8 @@ const FEATURE_REQUIRED_TIER: Record<ProFeature, LicenseTier> = {
   export_parquet: 'pro',
   custom_safety_rules: 'pro',
   query_library_advanced: 'pro',
-  virtual_relations_auto_suggest: 'pro',
   data_time_travel: 'pro',
+  federation: 'pro',
   bulk_edit_unlimited: 'pro',
   data_contracts: 'pro',
   instant_api: 'pro',
@@ -65,6 +64,8 @@ const FEATURE_REQUIRED_TIER: Record<ProFeature, LicenseTier> = {
   schema_diff: 'pro',
   query_replay: 'pro',
   column_masking: 'pro',
+  // One branch at a time is free: this is about the others.
+  branches: 'pro',
 };
 
 export const PRO_FEATURES = (

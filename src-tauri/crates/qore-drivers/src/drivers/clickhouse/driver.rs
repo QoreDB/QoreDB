@@ -10,19 +10,20 @@ use async_trait::async_trait;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::DataEngine;
 use qore_core::types::{
-    CancelSupport, CollectionList, CollectionListOptions, ConnectionConfig, Namespace,
-    PaginatedQueryResult, PaginationCapability, QueryId, QueryResult, RowData, SessionId,
-    SnapshotSupport, TableQueryOptions, TableSchema, Value,
+    CancelSupport, CollectionList, CollectionListOptions, ColumnFilter, ConnectionConfig,
+    FilterOperator, Namespace, OrderingGuarantee, PaginatedQueryResult, PaginationCapability,
+    QueryId, QueryResult, RowData, SessionId, SnapshotSupport, TableQueryOptions, TableSchema,
+    Value,
 };
 use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 use super::client::ClickHouseClient;
 use super::describe::{describe_table, list_databases, list_tables, ping};
-use qore_core::cursor::KeysetPlan;
 
 use super::literal::format_literal;
 use super::response::parse_query_result;
+use super::types::unwrap_modifiers;
 
 type SessionMap = Arc<RwLock<HashMap<SessionId, Arc<ClickHouseClient>>>>;
 
@@ -213,10 +214,13 @@ impl DataEngine for ClickHouseDriver {
             quote_ident(table)
         );
 
+        let client = self.get(session).await?;
+        let condition = grid_condition(&client, namespace, table, &options).await?;
+
         // MergeTree-family engines can answer `count()` cheaply, but it is
         // still a separate network round-trip. Interactive browsing skips it.
         let total = if options.wants_any_total() {
-            let total_sql = format!("SELECT count() FROM {qualified}");
+            let total_sql = format!("SELECT count() FROM {qualified}{condition}");
             // Reuses the caller's query id so the count lands in the tracking
             // map and `cancel` can KILL it server-side.
             Some(
@@ -235,74 +239,31 @@ impl DataEngine for ClickHouseDriver {
             None
         };
 
-        // Literals are inlined here, so the keyset boundary goes through the
-        // same formatter as every other value.
-        let keyset = options
-            .keyset_applies()
-            .then(|| {
-                KeysetPlan::new(
-                    options.sort_column.as_deref(),
-                    matches!(
-                        options.sort_direction,
-                        Some(qore_core::types::SortDirection::Desc)
-                    ),
-                    options.effective_keyset_columns(),
-                )
-            })
-            .flatten();
-        let cursor_values = match (keyset.as_ref(), options.cursor.as_deref()) {
-            (Some(plan), Some(encoded)) => plan.decode(encoded)?.values,
-            _ => Vec::new(),
-        };
-
-        let mut sql = format!("SELECT * FROM {qualified}");
-        if let Some(plan) = keyset.as_ref() {
-            if !cursor_values.is_empty() {
-                sql.push_str(&format!(
-                    " WHERE {}",
-                    plan.predicate(
-                        |col| quote_ident(col),
-                        |index| format_literal(&cursor_values[index]),
-                    )
-                ));
-            }
-            sql.push_str(&format!(
-                " ORDER BY {}",
-                plan.order_by(|col| quote_ident(col))
-            ));
-            sql.push_str(&format!(" LIMIT {}", fetch_size));
-        } else {
-            if let Some(col) = options.sort_column.as_ref() {
-                let dir = match options.sort_direction {
-                    Some(qore_core::types::SortDirection::Desc) => "DESC",
-                    _ => "ASC",
-                };
-                sql.push_str(&format!(" ORDER BY {} {dir}", quote_ident(col)));
-            }
-            sql.push_str(&format!(" LIMIT {} OFFSET {}", fetch_size, offset));
+        // No keyset: a ClickHouse primary key is a sort key, that several rows
+        // can share. Their place in the table tells them apart.
+        let mut order = Vec::new();
+        if let Some(col) = options.sort_column.as_ref() {
+            let dir = match options.sort_direction {
+                Some(qore_core::types::SortDirection::Desc) => "DESC",
+                _ => "ASC",
+            };
+            order.push(format!("{} {dir}", quote_ident(col)));
         }
+        let total_order = table_order(&client, namespace, table).await?;
+        let is_total = total_order.iter().any(|column| column == PART_OFFSET);
+        order.extend(total_order);
+        let mut sql = format!("SELECT * FROM {qualified}{condition}");
+        if !order.is_empty() {
+            sql.push_str(&format!(" ORDER BY {}", order.join(", ")));
+        }
+        sql.push_str(&format!(" LIMIT {fetch_size} OFFSET {offset}"));
 
         let result = self.execute(session, &sql, QueryId::new()).await?;
         let mut paginated =
             PaginatedQueryResult::from_optional_total(result, total, page, page_size);
-
-        if let Some(plan) = keyset.as_ref() {
-            let next_cursor = paginated
-                .has_more
-                .then(|| {
-                    let last = paginated.result.rows.last()?;
-                    let columns: Vec<String> = paginated
-                        .result
-                        .columns
-                        .iter()
-                        .map(|col| col.name.to_string())
-                        .collect();
-                    plan.mint(&columns, &last.values)
-                })
-                .flatten();
-            paginated = paginated.with_keyset(next_cursor);
+        if is_total {
+            paginated.ordering_guarantee = OrderingGuarantee::Stable;
         }
-
         Ok(paginated)
     }
 
@@ -322,7 +283,7 @@ impl DataEngine for ClickHouseDriver {
 
     fn pagination_capability(&self) -> PaginationCapability {
         PaginationCapability {
-            keyset: true,
+            keyset: false,
             requires_unique_key: true,
             supports_backward: false,
             snapshot: SnapshotSupport::None,
@@ -462,6 +423,9 @@ impl DataEngine for ClickHouseDriver {
             .collect();
 
         let where_clause = build_pk_predicate(&pk_keys, primary_key)?;
+        if !designates_one_row(&client, &qualified, &where_clause).await? {
+            return Ok(QueryResult::with_affected_rows(0, 0.0));
+        }
 
         let sql = format!(
             "ALTER TABLE {qualified} UPDATE {} WHERE {}",
@@ -499,6 +463,9 @@ impl DataEngine for ClickHouseDriver {
         let mut pk_keys: Vec<&String> = primary_key.columns.keys().collect();
         pk_keys.sort();
         let where_clause = build_pk_predicate(&pk_keys, primary_key)?;
+        if !designates_one_row(&client, &qualified, &where_clause).await? {
+            return Ok(QueryResult::with_affected_rows(0, 0.0));
+        }
 
         // Lightweight DELETE (GA since 23.3) is synchronous and much cheaper than
         // `ALTER TABLE … DELETE`. Older servers surface a clear error message.
@@ -510,6 +477,160 @@ impl DataEngine for ClickHouseDriver {
         let elapsed_ms = started.elapsed().as_micros() as f64 / 1000.0;
         Ok(QueryResult::with_affected_rows(1, elapsed_ms))
     }
+}
+
+/// Whether a row is there to write. A ClickHouse primary key is not unique:
+/// writing by it could change rows that the user never chose.
+async fn designates_one_row(
+    client: &ClickHouseClient,
+    qualified: &str,
+    where_clause: &str,
+) -> EngineResult<bool> {
+    let sql =
+        format!("SELECT count() FROM (SELECT 1 FROM {qualified} WHERE {where_clause} LIMIT 2)");
+    let found = parse_query_result(&client.fetch_json(&sql, None).await?, 0.0)?;
+    match found.rows.first().and_then(|row| row.values.first()) {
+        Some(Value::Int(0)) => Ok(false),
+        Some(Value::Int(1)) => Ok(true),
+        _ => Err(EngineError::validation(
+            "Several rows share this key, and ClickHouse cannot tell them apart. \
+             Write the change in the query editor, with a condition on other columns.",
+        )),
+    }
+}
+
+/// What orders the rows of a table, down to the last one: `OFFSET` over an
+/// unordered table repeats rows and leaves others out.
+/// The `WHERE` of a grid: its filters and its search.
+async fn grid_condition(
+    client: &ClickHouseClient,
+    namespace: &Namespace,
+    table: &str,
+    options: &TableQueryOptions,
+) -> EngineResult<String> {
+    if options.estimate_matches_scope() {
+        return Ok(String::new());
+    }
+    let sql = "SELECT name, type FROM system.columns \
+         WHERE database = {db:String} AND table = {tbl:String} ORDER BY position";
+    let params = [("db", namespace.database.as_str()), ("tbl", table)];
+    let answer = client.fetch_json_with_params(sql, None, &params).await?;
+    let columns: Vec<(String, String)> = parse_query_result(&answer, 0.0)?
+        .rows
+        .into_iter()
+        .filter_map(|row| match <[Value; 2]>::try_from(row.values) {
+            Ok([Value::Text(name), Value::Text(declared)]) => Some((name, declared)),
+            _ => None,
+        })
+        .collect();
+
+    let mut conditions = Vec::new();
+    for filter in options.filters.iter().flatten() {
+        let declared = columns
+            .iter()
+            .find(|(name, _)| *name == filter.column)
+            .map(|(_, declared)| declared.as_str());
+        conditions.push(filter_condition(filter, declared.unwrap_or_default())?);
+    }
+    if let Some(term) = options.effective_search() {
+        let pattern = format_literal(&Value::Text(options.search_pattern(term)));
+        let names: Vec<&str> = match options.effective_search_columns() {
+            Some(names) => names.iter().map(String::as_str).collect(),
+            None => columns.iter().map(|(name, _)| name.as_str()).collect(),
+        };
+        let matches: Vec<String> = names
+            .into_iter()
+            .map(|name| format!("toString({}) ILIKE {pattern}", quote_ident(name)))
+            .collect();
+        if !matches.is_empty() {
+            conditions.push(format!("({})", matches.join(" OR ")));
+        }
+    }
+    Ok(match conditions.is_empty() {
+        true => String::new(),
+        false => format!(" WHERE {}", conditions.join(" AND ")),
+    })
+}
+
+fn filter_condition(filter: &ColumnFilter, declared: &str) -> EngineResult<String> {
+    let column = quote_ident(&filter.column);
+    let text = || {
+        filter
+            .value
+            .as_text()
+            .ok_or_else(|| EngineError::validation("This filter expects a text"))
+    };
+    let compare = |operator: &str| {
+        let (inner, _) = unwrap_modifiers(declared);
+        // A number is never equal to a text here: the comparison is an error.
+        let value = match &filter.value {
+            Value::Int(_) | Value::Float(_) if inner.contains("String") => {
+                Value::Text(format_literal(&filter.value))
+            }
+            value => value.clone(),
+        };
+        format!("{column} {operator} {}", format_literal(&value))
+    };
+    let like = |pattern: &str| {
+        let pattern = format_literal(&Value::Text(pattern.to_string()));
+        format!("toString({column}) ILIKE {pattern}")
+    };
+    Ok(match filter.operator {
+        FilterOperator::Eq => compare("="),
+        FilterOperator::Neq => compare("!="),
+        FilterOperator::Gt => compare(">"),
+        FilterOperator::Gte => compare(">="),
+        FilterOperator::Lt => compare("<"),
+        FilterOperator::Lte => compare("<="),
+        FilterOperator::Like => like(text()?),
+        FilterOperator::Text => like(&format!("%{}%", text()?)),
+        FilterOperator::Regex => {
+            let flags = filter.options.sanitized_regex_flags();
+            let pattern = match flags.is_empty() {
+                true => text()?.to_string(),
+                false => format!("(?{flags}){}", text()?),
+            };
+            let pattern = format_literal(&Value::Text(pattern));
+            format!("match(toString({column}), {pattern})")
+        }
+        FilterOperator::IsNull => format!("{column} IS NULL"),
+        FilterOperator::IsNotNull => format!("{column} IS NOT NULL"),
+    })
+}
+
+/// With `_part`, tells every row apart.
+const PART_OFFSET: &str = "_part_offset";
+
+async fn table_order(
+    client: &ClickHouseClient,
+    namespace: &Namespace,
+    table: &str,
+) -> EngineResult<Vec<String>> {
+    let sql = "SELECT sorting_key, engine LIKE '%MergeTree', \
+                toUInt32OrZero(splitByChar('.', version())[1]) >= 23 \
+         FROM system.tables WHERE database = {db:String} AND name = {tbl:String}";
+    let params = [("db", namespace.database.as_str()), ("tbl", table)];
+    let found = parse_query_result(
+        &client.fetch_json_with_params(sql, None, &params).await?,
+        0.0,
+    )?;
+    let Some(row) = found.rows.first() else {
+        return Ok(Vec::new());
+    };
+    let mut order = Vec::new();
+    if let Some(Value::Text(key)) = row.values.first().filter(|_| is_true(&row.values, 1)) {
+        if !key.is_empty() {
+            order.push(key.clone());
+        }
+        if is_true(&row.values, 2) {
+            order.extend(["_part".to_string(), PART_OFFSET.to_string()]);
+        }
+    }
+    Ok(order)
+}
+
+fn is_true(values: &[Value], index: usize) -> bool {
+    matches!(values.get(index), Some(Value::Int(1) | Value::Bool(true)))
 }
 
 /// ClickHouse identifier quoting uses backticks. We only escape backticks to

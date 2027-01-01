@@ -46,7 +46,16 @@ function generateChangeId(): string {
   return `change_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
 }
 
+const connections = new Map<string, string>();
+
+/** The changes of `sessionId` are kept from now on under its connection. */
+export function keepSandboxOf(sessionId: string, connectionId: string): void {
+  connections.set(sessionId, connectionId);
+}
+
 function notifyListeners(sessionId: string): void {
+  const connectionId = connections.get(sessionId);
+  if (connectionId) saveSandboxBackup(connectionId, sessionId);
   listeners.forEach(listener => {
     try {
       listener(sessionId);
@@ -447,6 +456,12 @@ function getSandboxBackups(): Record<string, SandboxBackup> {
 export function saveSandboxBackup(connectionId: string, sessionId: string): boolean {
   const session = getSandboxSession(sessionId);
   const backups = getSandboxBackups();
+  const former = backups[connectionId];
+  // A new session starts without changes: those of the former one are still to
+  // be offered.
+  if (session.changes.length === 0 && former?.changes.length && former.sessionId !== sessionId) {
+    return true;
+  }
   backups[connectionId] = {
     sessionId,
     isActive: session.isActive,

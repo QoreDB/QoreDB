@@ -4,7 +4,7 @@
 //!
 //! When a mutation succeeds on a table that has at least one enabled contract,
 //! we asynchronously re-evaluate the matching contracts and fire a
-//! `contract.alert` event if a previously-passing rule starts failing.
+//! `contract:alert` event if a previously-passing rule starts failing.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,13 +15,15 @@ use tauri::{AppHandle, Emitter, Manager};
 use qore_core::types::SessionId;
 use qore_drivers::session_manager::SessionManager;
 
+use crate::commands::license::require_pro;
+
 use super::events::NoopSink;
 use super::runner::{RunOptions, run_contract};
 use super::storage;
 use super::{Contract, ContractRun, RuleStatus};
 
 /// Tauri event topic for regression alerts.
-pub const CONTRACT_ALERT_EVENT: &str = "contract.alert";
+pub const CONTRACT_ALERT_EVENT: &str = "contract:alert";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ContractAlertPayload {
@@ -52,6 +54,10 @@ async fn run_check(
     schema: Option<String>,
     table: String,
 ) -> Result<(), String> {
+    let state = app.state::<crate::SharedState>();
+    if require_pro(&state, "").await.is_err() {
+        return Ok(());
+    }
     let (session_manager, connection_id, connection_name) =
         resolve_session(&app, session_id).await?;
     let Some(workspace_root) = resolve_workspace_root(&app).await else {
@@ -73,6 +79,11 @@ async fn run_check(
         .get_driver(session_id)
         .await
         .map_err(|e| e.sanitized_message())?;
+
+    // What it wrote is not final, and a failing rule could abort it.
+    if driver.has_open_transaction(session_id).await == Some(true) {
+        return Ok(());
+    }
 
     for (name, contract) in candidates {
         let previous = storage::read_history(&workspace_root, &name, Some(1))

@@ -13,7 +13,7 @@ await page.route('**/node_modules/.vite/deps/sonner.js*', route => route.fulfill
   body: 'export const toast = Object.fromEntries(["success","error","info"].map(type => [type, (message, options) => window.__toasts.push({type,message,...options})]));',
 }));
 await page.route('**/src/providers/LicenseProvider.tsx*', route => route.fulfill({
-  contentType: 'application/javascript', body: 'export const useLicense = () => ({isFeatureEnabled:()=>true});',
+  contentType: 'application/javascript', body: 'export const useLicense = () => ({tier:"core",isFeatureEnabled:()=>!location.search.includes("tier=core")});',
 }));
 await page.route('**/node_modules/.vite/deps/@tauri-apps_plugin-fs.js*', route => route.fulfill({
   contentType: 'application/javascript', body: `export async function readTextFile() {
@@ -325,6 +325,25 @@ try {
   assert.deepEqual(await page.evaluate(() => window.__backend.files.a.folders), {});
   passed++;
   console.log('PASS an unreadable disk library does not trap workspace switching when no edits need saving');
+  await page.goto(url + '&tier=core');
+  await page.waitForFunction(() => window.__workspace?.projectId === 'a' && !window.__workspace.isLoading);
+  await page.evaluate(() => {
+    window.__library.addItem({ title: 'Free query', query: 'SELECT $n', variables: { n: { name: 'n', type: 'number', defaultValue: '42' } } });
+    window.__library.addItem({ title: 'Other', query: 'SELECT 2' });
+    window.__dialogs.library(true);
+  });
+  await page.getByText('Free query', { exact: true }).waitFor();
+  for (const name of ['Import', 'Export']) assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0);
+  assert.equal(await page.getByRole('dialog').getByRole('combobox').count(), 0);
+  await page.getByRole('dialog').getByRole('textbox').first().fill('Free');
+  await page.getByText('Other', { exact: true }).waitFor({ state: 'detached' });
+  await page.getByTitle('Use query', { exact: true }).click();
+  assert.equal(await page.evaluate(() => window.__selectedQuery), 'SELECT $n');
+  await page.evaluate(() => { window.__dialogs.library(false); window.__dialogs.save(true); });
+  await page.getByRole('button', { name: 'Save', exact: true }).waitFor();
+  assert.equal(await page.getByRole('dialog').getByRole('combobox').count(), 0);
+  passed++;
+  console.log('PASS without a licence the library opens, searches, runs and saves; organizing it stays Pro');
   assert.deepEqual(errors, []);
   console.log(`${passed} workspace library scenarios passed (Chromium, mocked native IPC).`);
 } finally {

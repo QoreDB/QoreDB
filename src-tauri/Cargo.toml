@@ -11,7 +11,12 @@ resolver = "2"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+# The order of the keys is that of a MongoDB sort and of a document.
+serde_json = { version = "1", features = [
+    "float_roundtrip",
+    "preserve_order",
+    "raw_value",
+] }
 compact_str = { version = "0.8", features = ["serde"] }
 
 tokio = { version = "1", features = [
@@ -32,7 +37,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
 
-sqlparser = "0.60"
+sqlparser = { version = "0.60", features = ["visitor"] }
 url = "2"
 jsonwebtoken = "9"
 rsa = "0.10"
@@ -188,6 +193,7 @@ reqwest = { version = "0.12", features = [
 ] }
 
 duckdb = { workspace = true }
+mongodb = { workspace = true }
 
 [features]
 default = []

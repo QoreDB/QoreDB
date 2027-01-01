@@ -25,8 +25,10 @@ pub fn build_foreign_key_integrity(
         "SELECT (SELECT count(*) FROM {source_table_sql} src WHERE {predicate}) AS violations, \
          (SELECT count(*) FROM {source_table_sql}) AS total"
     );
-    let samples_query = Some(format!(
-        "SELECT src.* FROM {source_table_sql} src WHERE {predicate} LIMIT {sample_limit}"
+    let samples_query = Some(dialect.first_rows(
+        "src.*",
+        &format!("FROM {source_table_sql} src WHERE {predicate}"),
+        sample_limit,
     ));
     let _ = dialect;
     Ok(RuleSql {

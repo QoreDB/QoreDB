@@ -12,13 +12,13 @@
 
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::time::Instant;
 
 use async_trait::async_trait;
 use futures::future::{AbortHandle, Abortable};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, MutexGuard, RwLock};
 
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::DataEngine;
@@ -28,17 +28,32 @@ use qore_core::types::{
     SessionId, TableColumn, TableQueryOptions, TableSchema, Value, host_for_url,
 };
 
-use crate::redis_safety::{RedisQueryClass, classify};
+use crate::redis_safety::{RedisQueryClass, classify, split_command};
 
 /// Holds a Redis connection and session metadata
 pub struct RedisSession {
-    pub connection: Mutex<redis::aio::MultiplexedConnection>,
+    connection: Mutex<redis::aio::MultiplexedConnection>,
+    /// Opens another connection when a command that was given up holds this one.
+    client: redis::Client,
+    is_waiting: AtomicBool,
     pub current_db: AtomicU16,
-    /// Subset of the connection config used at runtime for safety enforcement.
-    /// Storing the full config keeps the password in memory; we copy only what
-    /// the driver needs (read_only flag + environment).
     pub read_only: bool,
     pub environment: String,
+}
+
+impl RedisSession {
+    /// A cancelled `BLPOP` still blocks its connection: every later command
+    /// would wait behind it.
+    async fn lock(&self) -> EngineResult<MutexGuard<'_, redis::aio::MultiplexedConnection>> {
+        let mut connection = self.connection.lock().await;
+        if self.is_waiting.load(Ordering::Acquire) {
+            let mut fresh = RedisDriver::open(&self.client).await?;
+            RedisDriver::select_db(&mut fresh, self.current_db.load(Ordering::Relaxed)).await?;
+            *connection = fresh;
+            self.is_waiting.store(false, Ordering::Release);
+        }
+        Ok(connection)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,11 +160,15 @@ impl RedisDriver {
     /// Creates a multiplexed connection and pings it
     async fn create_connection_and_ping(
         config: &ConnectionConfig,
-    ) -> EngineResult<(redis::aio::MultiplexedConnection, u16)> {
+    ) -> EngineResult<(redis::Client, redis::aio::MultiplexedConnection, u16)> {
         let conn_str = Self::build_connection_string(config);
         let client = redis::Client::open(conn_str)
             .map_err(|e| EngineError::connection_failed(e.to_string()))?;
+        let conn = Self::open(&client).await?;
+        Ok((client, conn, Self::config_db_index(config)))
+    }
 
+    async fn open(client: &redis::Client) -> EngineResult<redis::aio::MultiplexedConnection> {
         let mut conn = tokio::time::timeout(
             Self::DEFAULT_TIMEOUT,
             client.get_multiplexed_async_connection(),
@@ -176,9 +195,7 @@ impl RedisDriver {
         })?
         .map_err(|e| EngineError::connection_failed(format!("PING failed: {}", e)))?;
 
-        let db = Self::config_db_index(config);
-
-        Ok((conn, db))
+        Ok(conn)
     }
 
     async fn get_session(&self, session: SessionId) -> EngineResult<Arc<RedisSession>> {
@@ -191,6 +208,12 @@ impl RedisDriver {
 
     fn parse_db_index(database: &str) -> u16 {
         database.trim_start_matches("db").parse().unwrap_or(0)
+    }
+
+    /// A name may be any bytes; one that is no text must not hide the others.
+    fn key_name(key: Vec<u8>) -> String {
+        String::from_utf8(key)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
     }
 
     fn encode_userinfo_component(value: &str) -> String {
@@ -251,7 +274,7 @@ impl RedisDriver {
         let start = Instant::now();
         let parts = Self::parse_command(&query)?;
 
-        let cmd_name = parts[0].to_ascii_uppercase();
+        let cmd_name = String::from_utf8_lossy(&parts[0]).to_ascii_uppercase();
         let args = &parts[1..];
 
         let class = classify(&query);
@@ -282,26 +305,27 @@ impl RedisDriver {
             RedisQueryClass::Read | RedisQueryClass::Unknown => {}
         }
 
-        let mut conn = redis_session.connection.lock().await;
+        let mut conn = redis_session.lock().await?;
 
-        if let Some(db_index) = target_db {
-            Self::select_db(&mut conn, db_index).await?;
-            redis_session.current_db.store(db_index, Ordering::Relaxed);
-        }
+        // Browsing another database leaves the connection there.
+        let db_index =
+            target_db.unwrap_or_else(|| redis_session.current_db.load(Ordering::Relaxed));
+        Self::select_db(&mut conn, db_index).await?;
+        redis_session.current_db.store(db_index, Ordering::Relaxed);
 
         let mut cmd = redis::cmd(&cmd_name);
         for arg in args {
             cmd.arg(arg);
         }
 
-        let value: redis::Value = cmd
-            .query_async(&mut *conn)
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        redis_session.is_waiting.store(true, Ordering::Release);
+        let answer: redis::RedisResult<redis::Value> = cmd.query_async(&mut *conn).await;
+        redis_session.is_waiting.store(false, Ordering::Release);
+        let value = answer.map_err(|e| EngineError::execution_error(e.to_string()))?;
 
         // Track explicit SELECT commands to keep current_db in sync.
         if cmd_name == "SELECT" {
-            if let Some(db_str) = args.first() {
+            if let Some(db_str) = args.first().and_then(|db| std::str::from_utf8(db).ok()) {
                 if let Ok(db_index) = db_str.parse::<u16>() {
                     redis_session.current_db.store(db_index, Ordering::Relaxed);
                 }
@@ -362,6 +386,27 @@ impl RedisDriver {
             affected_rows: None,
             execution_time_ms: start.elapsed().as_micros() as f64 / 1000.0,
         })
+    }
+
+    /// A plain `SET` would make a key that expires permanent.
+    async fn replace_string(
+        conn: &mut redis::aio::MultiplexedConnection,
+        key: &str,
+        value: &str,
+    ) -> redis::RedisResult<()> {
+        let mut set = redis::cmd("SET");
+        set.arg(key).arg(value);
+        let kept = set.clone().arg("KEEPTTL").query_async::<()>(conn).await;
+        let Err(error) = kept else { return Ok(()) };
+        if error.kind() != redis::ErrorKind::ResponseError {
+            return Err(error);
+        }
+        // Before Redis 6.
+        let left: i64 = redis::cmd("PTTL").arg(key).query_async(conn).await?;
+        if left > 0 {
+            set.arg("PX").arg(left);
+        }
+        set.query_async(conn).await
     }
 
     async fn read_hash_page(
@@ -695,6 +740,15 @@ impl RedisDriver {
         }
     }
 
+    /// Serialised documents are shown with their structure. Anything else is the
+    /// text it is: `1.10` read as a number would become `1.1`.
+    fn parse_document(text: &str) -> Option<serde_json::Value> {
+        text.trim_start()
+            .starts_with(['{', '['])
+            .then(|| serde_json::from_str(text).ok())
+            .flatten()
+    }
+
     /// Converts array of field-value pairs into a JSON object
     fn redis_value_to_json_object(value: &redis::Value) -> serde_json::Value {
         let mut map = serde_json::Map::new();
@@ -704,12 +758,7 @@ impl RedisDriver {
             while let (Some(key), Some(val)) = (iter.next(), iter.next()) {
                 let k = Self::redis_value_to_string(key);
                 let v = Self::redis_value_to_string(val);
-                // Hashes that hold serialised JSON are surfaced as structured values when possible.
-                let json_v = if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&v) {
-                    parsed
-                } else {
-                    serde_json::Value::String(v)
-                };
+                let json_v = Self::parse_document(&v).unwrap_or(serde_json::Value::String(v));
                 map.insert(k, json_v);
             }
         }
@@ -725,13 +774,7 @@ impl RedisDriver {
             redis::Value::Double(f) => Value::Float(*f),
             redis::Value::Boolean(b) => Value::Bool(*b),
             redis::Value::BulkString(bytes) => match String::from_utf8(bytes.clone()) {
-                Ok(s) => {
-                    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&s) {
-                        Value::Json(json)
-                    } else {
-                        Value::Text(s)
-                    }
-                }
+                Ok(s) => Self::parse_document(&s).map_or(Value::Text(s), Value::Json),
                 Err(_) => Value::Bytes(bytes.clone()),
             },
             redis::Value::SimpleString(s) | redis::Value::VerbatimString { text: s, .. } => {
@@ -856,62 +899,8 @@ impl RedisDriver {
         }
     }
 
-    /// Parses a Redis command string into command name + arguments.
-    /// Supports quoted strings (single and double quotes).
-    fn parse_command(input: &str) -> EngineResult<Vec<String>> {
-        let trimmed = input.trim();
-        if trimmed.is_empty() {
-            return Err(EngineError::syntax_error("Empty command"));
-        }
-
-        let mut parts = Vec::new();
-        let mut current = String::new();
-        let mut in_single_quote = false;
-        let mut in_double_quote = false;
-        let mut escape_next = false;
-
-        for ch in trimmed.chars() {
-            if escape_next {
-                current.push(ch);
-                escape_next = false;
-                continue;
-            }
-
-            match ch {
-                '\\' if in_double_quote => {
-                    escape_next = true;
-                }
-                '\'' if !in_double_quote => {
-                    in_single_quote = !in_single_quote;
-                }
-                '"' if !in_single_quote => {
-                    in_double_quote = !in_double_quote;
-                }
-                ' ' | '\t' if !in_single_quote && !in_double_quote => {
-                    if !current.is_empty() {
-                        parts.push(current.clone());
-                        current.clear();
-                    }
-                }
-                _ => {
-                    current.push(ch);
-                }
-            }
-        }
-
-        if !current.is_empty() {
-            parts.push(current);
-        }
-
-        if in_single_quote || in_double_quote {
-            return Err(EngineError::syntax_error("Unterminated quoted string"));
-        }
-
-        if parts.is_empty() {
-            return Err(EngineError::syntax_error("Empty command"));
-        }
-
-        Ok(parts)
+    fn parse_command(input: &str) -> EngineResult<Vec<Vec<u8>>> {
+        split_command(input).map_err(EngineError::syntax_error)
     }
 
     /// Extracts a string representation from a QoreDB Value for use in Redis commands.
@@ -971,11 +960,13 @@ impl DataEngine for RedisDriver {
     }
 
     async fn connect(&self, config: &ConnectionConfig) -> EngineResult<SessionId> {
-        let (conn, db) = Self::create_connection_and_ping(config).await?;
+        let (client, conn, db) = Self::create_connection_and_ping(config).await?;
 
         let session_id = SessionId::new();
         let redis_session = Arc::new(RedisSession {
             connection: Mutex::new(conn),
+            client,
+            is_waiting: AtomicBool::new(false),
             current_db: AtomicU16::new(db),
             read_only: config.read_only,
             environment: config.environment.clone(),
@@ -997,7 +988,7 @@ impl DataEngine for RedisDriver {
 
     async fn ping(&self, session: SessionId) -> EngineResult<()> {
         let redis_session = self.get_session(session).await?;
-        let mut conn = redis_session.connection.lock().await;
+        let mut conn = redis_session.lock().await?;
         redis::cmd("PING")
             .query_async::<String>(&mut *conn)
             .await
@@ -1007,7 +998,7 @@ impl DataEngine for RedisDriver {
 
     async fn list_namespaces(&self, session: SessionId) -> EngineResult<Vec<Namespace>> {
         let redis_session = self.get_session(session).await?;
-        let mut conn = redis_session.connection.lock().await;
+        let mut conn = redis_session.lock().await?;
 
         // Redis exposes its database count via `CONFIG GET databases` (default 16).
         let db_count: u16 = match redis::cmd("CONFIG")
@@ -1066,7 +1057,7 @@ impl DataEngine for RedisDriver {
         options: CollectionListOptions,
     ) -> EngineResult<CollectionList> {
         let redis_session = self.get_session(session).await?;
-        let mut conn = redis_session.connection.lock().await;
+        let mut conn = redis_session.lock().await?;
 
         let db_index = Self::parse_db_index(&namespace.database);
 
@@ -1099,7 +1090,7 @@ impl DataEngine for RedisDriver {
             let mut smallest = BinaryHeap::<String>::with_capacity(keep.max(1));
 
             loop {
-                let (next_cursor, keys): (u64, Vec<String>) = redis::cmd("SCAN")
+                let (next_cursor, keys): (u64, Vec<Vec<u8>>) = redis::cmd("SCAN")
                     .arg(cursor)
                     .arg("MATCH")
                     .arg(&pattern)
@@ -1110,6 +1101,7 @@ impl DataEngine for RedisDriver {
                     .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
                 for key in keys {
+                    let key = Self::key_name(key);
                     total_count = total_count.saturating_add(1);
 
                     if keep == 0 {
@@ -1154,7 +1146,7 @@ impl DataEngine for RedisDriver {
             // Full listing path: sort + dedup the entire keyspace, capped at 100k.
             let mut all_keys: Vec<String> = Vec::new();
             loop {
-                let (next_cursor, keys): (u64, Vec<String>) = redis::cmd("SCAN")
+                let (next_cursor, keys): (u64, Vec<Vec<u8>>) = redis::cmd("SCAN")
                     .arg(cursor)
                     .arg("MATCH")
                     .arg(&pattern)
@@ -1164,7 +1156,7 @@ impl DataEngine for RedisDriver {
                     .await
                     .map_err(|e| EngineError::execution_error(e.to_string()))?;
 
-                all_keys.extend(keys);
+                all_keys.extend(keys.into_iter().map(Self::key_name));
                 cursor = next_cursor;
 
                 if cursor == 0 {
@@ -1245,7 +1237,7 @@ impl DataEngine for RedisDriver {
         table: &str,
     ) -> EngineResult<TableSchema> {
         let redis_session = self.get_session(session).await?;
-        let mut conn = redis_session.connection.lock().await;
+        let mut conn = redis_session.lock().await?;
 
         let db_index = Self::parse_db_index(&namespace.database);
 
@@ -1443,7 +1435,7 @@ impl DataEngine for RedisDriver {
         limit: u32,
     ) -> EngineResult<QueryResult> {
         let redis_session = self.get_session(session).await?;
-        let mut conn = redis_session.connection.lock().await;
+        let mut conn = redis_session.lock().await?;
 
         let db_index = Self::parse_db_index(&namespace.database);
 
@@ -1518,7 +1510,7 @@ impl DataEngine for RedisDriver {
         options: TableQueryOptions,
     ) -> EngineResult<PaginatedQueryResult> {
         let redis_session = self.get_session(session).await?;
-        let mut conn = redis_session.connection.lock().await;
+        let mut conn = redis_session.lock().await?;
 
         let db_index = Self::parse_db_index(&namespace.database);
 
@@ -1732,7 +1724,7 @@ impl DataEngine for RedisDriver {
         data: &RowData,
     ) -> EngineResult<QueryResult> {
         let redis_session = self.get_session(session).await?;
-        let mut conn = redis_session.connection.lock().await;
+        let mut conn = redis_session.lock().await?;
         Self::select_db_for_namespace(&mut conn, namespace).await?;
 
         let key = table;
@@ -1858,7 +1850,7 @@ impl DataEngine for RedisDriver {
         data: &RowData,
     ) -> EngineResult<QueryResult> {
         let redis_session = self.get_session(session).await?;
-        let mut conn = redis_session.connection.lock().await;
+        let mut conn = redis_session.lock().await?;
         Self::select_db_for_namespace(&mut conn, namespace).await?;
 
         let key = table;
@@ -1868,10 +1860,7 @@ impl DataEngine for RedisDriver {
         match type_str.as_str() {
             "string" => {
                 let value = Self::require_column(data, "value")?;
-                redis::cmd("SET")
-                    .arg(key)
-                    .arg(&value)
-                    .query_async::<String>(&mut *conn)
+                Self::replace_string(&mut conn, key, &value)
                     .await
                     .map_err(|e| EngineError::execution_error(e.to_string()))?;
             }
@@ -1961,21 +1950,19 @@ impl DataEngine for RedisDriver {
         primary_key: &RowData,
     ) -> EngineResult<QueryResult> {
         let redis_session = self.get_session(session).await?;
-        let mut conn = redis_session.connection.lock().await;
+        let mut conn = redis_session.lock().await?;
         Self::select_db_for_namespace(&mut conn, namespace).await?;
 
         let key = table;
         let start = Instant::now();
         let type_str = Self::key_type(&mut conn, key).await?;
 
-        match type_str.as_str() {
-            "string" => {
-                redis::cmd("DEL")
-                    .arg(key)
-                    .query_async::<i64>(&mut *conn)
-                    .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
-            }
+        let removed = match type_str.as_str() {
+            "string" => redis::cmd("DEL")
+                .arg(key)
+                .query_async::<i64>(&mut *conn)
+                .await
+                .map_err(|e| EngineError::execution_error(e.to_string()))?,
             "hash" => {
                 let field = Self::require_column(primary_key, "field")?;
                 redis::cmd("HDEL")
@@ -1983,7 +1970,7 @@ impl DataEngine for RedisDriver {
                     .arg(&field)
                     .query_async::<i64>(&mut *conn)
                     .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(e.to_string()))?
             }
             "list" => {
                 // Redis has no direct "delete by index" command.
@@ -2009,7 +1996,7 @@ impl DataEngine for RedisDriver {
                     .arg(&sentinel)
                     .query_async::<i64>(&mut *conn)
                     .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(e.to_string()))?
             }
             "set" => {
                 let member = Self::require_column(primary_key, "member")?;
@@ -2018,7 +2005,7 @@ impl DataEngine for RedisDriver {
                     .arg(&member)
                     .query_async::<i64>(&mut *conn)
                     .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(e.to_string()))?
             }
             "zset" => {
                 let member = Self::require_column(primary_key, "member")?;
@@ -2027,7 +2014,7 @@ impl DataEngine for RedisDriver {
                     .arg(&member)
                     .query_async::<i64>(&mut *conn)
                     .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(e.to_string()))?
             }
             "stream" => {
                 let id = Self::require_column(primary_key, "id")?;
@@ -2036,7 +2023,7 @@ impl DataEngine for RedisDriver {
                     .arg(&id)
                     .query_async::<i64>(&mut *conn)
                     .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
+                    .map_err(|e| EngineError::execution_error(e.to_string()))?
             }
             other => {
                 return Err(EngineError::not_supported(format!(
@@ -2044,10 +2031,10 @@ impl DataEngine for RedisDriver {
                     other
                 )));
             }
-        }
+        };
 
         Ok(QueryResult::with_affected_rows(
-            1,
+            removed.max(0) as u64,
             start.elapsed().as_micros() as f64 / 1000.0,
         ))
     }
@@ -2173,44 +2160,6 @@ mod tests {
         assert_eq!(
             conn_str,
             "redis://user%3Aname:p%40ss%2Fwo%3Ard@localhost:6379/1"
-        );
-    }
-
-    #[test]
-    fn test_parse_command_simple() {
-        let parts = RedisDriver::parse_command("GET mykey").unwrap();
-        assert_eq!(parts, vec!["GET", "mykey"]);
-    }
-
-    #[test]
-    fn test_parse_command_quoted() {
-        let parts = RedisDriver::parse_command(r#"SET "my key" "hello world""#).unwrap();
-        assert_eq!(parts, vec!["SET", "my key", "hello world"]);
-    }
-
-    #[test]
-    fn test_parse_command_single_quoted() {
-        let parts = RedisDriver::parse_command("SET 'my key' 'hello world'").unwrap();
-        assert_eq!(parts, vec!["SET", "my key", "hello world"]);
-    }
-
-    #[test]
-    fn test_parse_command_empty() {
-        assert!(RedisDriver::parse_command("").is_err());
-        assert!(RedisDriver::parse_command("   ").is_err());
-    }
-
-    #[test]
-    fn test_parse_command_unterminated_quote() {
-        assert!(RedisDriver::parse_command(r#"SET "unterminated"#).is_err());
-    }
-
-    #[test]
-    fn test_parse_command_multiple_args() {
-        let parts = RedisDriver::parse_command("HSET myhash field1 value1 field2 value2").unwrap();
-        assert_eq!(
-            parts,
-            vec!["HSET", "myhash", "field1", "value1", "field2", "value2"]
         );
     }
 

@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { errorText } from '@/lib/errorText';
 import { executeQuery } from '@/lib/tauri';
 
 type IndexDirection = '1' | '-1' | 'text' | '2dsphere';
@@ -191,7 +192,7 @@ export function IndexDialog({
         setError(res.error ?? t('common.unknownError'));
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('common.unknownError'));
+      setError(errorText(e, t('common.unknownError')));
     } finally {
       setLoading(false);
       setConfirmOpen(false);

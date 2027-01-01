@@ -13,13 +13,16 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { formatFileSize } from '@/lib/binaryUtils';
+import { emitUiEvent, UI_EVENT_BRANCHES_CHANGED } from '@/lib/events/uiEvents';
 import { notify } from '@/lib/notify';
 import {
   getLocalDataUsage,
+  isBranchConnection,
   type LocalDataCategory,
   type LocalDataUsageResponse,
   purgeLocalDataCategory,
 } from '@/lib/tauri';
+import { useSessionContext } from '@/providers/SessionProvider';
 import { SettingsCard } from '../SettingsCard';
 
 interface LocalDataCenterCardProps {
@@ -28,6 +31,7 @@ interface LocalDataCenterCardProps {
 
 export function LocalDataCenterCard({ searchQuery }: LocalDataCenterCardProps) {
   const { t } = useTranslation();
+  const { activeConnection, disconnectActiveConnection } = useSessionContext();
   const [usage, setUsage] = useState<LocalDataUsageResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [purgingCategory, setPurgingCategory] = useState<LocalDataCategory | null>(null);
@@ -55,6 +59,9 @@ export function LocalDataCenterCard({ searchQuery }: LocalDataCenterCardProps) {
     setConfirmCategory(null);
     setPurgingCategory(target);
     try {
+      if (target === 'branches' && activeConnection && isBranchConnection(activeConnection.id)) {
+        await disconnectActiveConnection();
+      }
       const updated = await purgeLocalDataCategory(target);
       setUsage(updated);
       notify.success(
@@ -65,6 +72,7 @@ export function LocalDataCenterCard({ searchQuery }: LocalDataCenterCardProps) {
     } catch (err) {
       notify.error(t('settings.localData.purgeError'), err);
     } finally {
+      if (target === 'branches') emitUiEvent(UI_EVENT_BRANCHES_CHANGED);
       setPurgingCategory(null);
     }
   };

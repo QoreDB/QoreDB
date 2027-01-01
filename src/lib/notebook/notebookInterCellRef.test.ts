@@ -71,6 +71,40 @@ describe('resolveNotebookReferences', () => {
   });
 });
 
+describe('values from data', () => {
+  const cellsWith = (value: unknown) =>
+    [
+      {
+        id: 'u',
+        type: 'sql',
+        source: '',
+        executionState: 'success',
+        config: { label: 'u' },
+        lastResult: { type: 'table', columns: [{ name: 'name' }], rows: [{ values: [value] }] },
+      },
+    ] as unknown as NotebookCell[];
+
+  it('follows the quoting of the driver', () => {
+    const cells = cellsWith("\\' OR 1=1 -- ");
+    const sql = 'DELETE FROM t WHERE owner = $u.name';
+    expect(resolveNotebookReferences(sql, {}, cells, 'mysql')).toBe(
+      "DELETE FROM t WHERE owner = _utf8mb4 X'5c27204f5220313d31202d2d20'"
+    );
+    expect(resolveNotebookReferences(sql, {}, cells, 'clickhouse')).toBe(
+      "DELETE FROM t WHERE owner = '\\\\'' OR 1=1 -- '"
+    );
+    expect(resolveNotebookReferences(sql, {}, cells, 'postgres')).toBe(
+      "DELETE FROM t WHERE owner = '\\'' OR 1=1 -- '"
+    );
+  });
+
+  it('cannot end the literal or the comment it is written in', () => {
+    const sql = "SELECT '$u.name', $$ $u.name $$ -- $u.name\n/* $u.name */";
+    expect(resolveNotebookReferences(sql, {}, cellsWith('x'), 'postgres')).toBe(sql);
+    expect(resolveNotebookReferences("LIKE '%$u.name%'", {}, cellsWith(7))).toBe("LIKE '%7%'");
+  });
+});
+
 describe('reference freshness', () => {
   it.each([
     'idle',

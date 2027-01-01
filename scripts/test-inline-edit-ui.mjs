@@ -67,7 +67,9 @@ await page.addInitScript(() => {
         const row = rows.find(row => row.values[0] === args.primaryKey.columns.id);
         for (const [name, value] of Object.entries(args.data.columns))
           row.values[columns.findIndex(c => c.name === name)] =
-            typeof value === 'string' ? value.trim().toUpperCase() : value;
+            typeof value === 'string'
+              ? value.trim().toUpperCase().replaceAll('\n', window.__db.crlf ? '\r\n' : '\n')
+              : value;
         if (window.__db.changeRank) row.values[2] += 1;
         if (window.__db.changeKey) row.values[0] += 10000;
         return {
@@ -185,8 +187,24 @@ try {
   assert.equal(await page.evaluate(() => window.__closedTabs ?? 0), 0,
     'Escape closes the keyboard help without closing its tab');
   await page.keyboard.press('Escape');
-  assert.equal(await page.evaluate(() => window.__closedTabs ?? 0), 1,
-    'Unconsumed Escape still closes the active tab');
+  assert.equal(await page.evaluate(() => window.__closedTabs ?? 0), 0,
+    'Escape alone never closes a tab');
+  const stored = value => page.waitForFunction(
+    value => window.__fixture.data.data.rows[234].values[1] === value, value);
+  await page.evaluate(() => (window.__db.crlf = true));
+  await cell.press('Enter');
+  await input.fill('A');
+  await input.press('Shift+Enter');
+  await page.keyboard.type('B');
+  await input.press('Enter');
+  await stored('A\r\nB');
+  await page.evaluate(() => (window.__db.crlf = false));
+  await cell.press('Enter');
+  await input.press('Control+End');
+  await page.keyboard.type('C');
+  await input.press('Enter');
+  await stored('A\r\nBC');
+  console.log('PASS a text on several lines keeps its line breaks');
   await cell.press('Enter');
   await input.fill('blur saved');
   await page.locator('#outside').click();

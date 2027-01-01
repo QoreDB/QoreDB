@@ -48,7 +48,7 @@ pub fn columns_query(driver_id: &str, namespace: &Namespace) -> Option<String> {
         ),
         "sqlite" => "SELECT m.name, p.name, p.type FROM sqlite_master m \
              JOIN pragma_table_info(m.name) p \
-             WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%' \
+             WHERE m.type IN ('table', 'view') AND substr(m.name, 1, 7) != 'sqlite_' \
              ORDER BY m.name, p.cid"
             .to_string(),
         "clickhouse" => format!(

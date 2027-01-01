@@ -112,6 +112,7 @@ export const TRUNCATE_ALL_DRIVERS = new Set([
   'tidb',
   'singlestore',
   'sqlite',
+  'duckdb',
   'mongodb',
   'documentdb',
 ]);

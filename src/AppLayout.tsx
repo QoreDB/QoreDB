@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Toaster } from 'sonner';
 import { ResizeHandle } from '@/components/ui/resize-handle';
@@ -14,22 +14,21 @@ import {
 } from '@/lib/events/uiEvents';
 import {
   activateSandbox,
-  deactivateSandbox,
-  getSandboxPreferences,
-  hasPendingChanges,
   isSandboxActive,
+  keepSandboxOf,
   subscribeSandbox,
 } from '@/lib/sandbox/sandboxStore';
 import { getShortcut } from '@/utils/platform';
 import { AppOverlays } from './components/AppOverlays';
 import { DatabaseBrowser, type DatabaseBrowserTab } from './components/Browser/DatabaseBrowser';
 import { TableBrowser, type TableBrowserTab } from './components/Browser/TableBrowser';
+import { ConnectionUnavailable } from './components/Connection/ConnectionUnavailable';
 import { CustomTitlebar } from './components/CustomTitlebar';
 import { ConnectionDashboard } from './components/Dashboard/ConnectionDashboard';
 import { WelcomeScreen } from './components/Home/WelcomeScreen';
 import { LicenseGate } from './components/License/LicenseGate';
 import { QueryPanel } from './components/Query/QueryPanel';
-import { SandboxBorder } from './components/Sandbox';
+import { SandboxBorder, useSandboxExit } from './components/Sandbox';
 import type { SearchResult } from './components/Search/GlobalSearch';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import { useOpenNotebook } from './hooks/useOpenNotebook';
@@ -42,6 +41,11 @@ const DataDiffViewer = lazy(() =>
 const SchemaDiffViewer = lazy(() =>
   import('./components/Migrations/SchemaDiffViewer').then(m => ({
     default: m.SchemaDiffViewer,
+  }))
+);
+const BranchChangesView = lazy(() =>
+  import('./components/Branches/BranchChangesView').then(m => ({
+    default: m.BranchChangesView,
   }))
 );
 const TimeTravelViewer = lazy(() =>
@@ -92,11 +96,14 @@ import { TabBar } from './components/Tabs/TabBar';
 import { FeatureTour } from './components/Tour/FeatureTour';
 import { ErrorBoundary } from './components/ui/error-boundary';
 import { SkipLink } from './components/ui/skip-link';
+import { useBranchActions } from './hooks/useBranchActions';
 import type { useRecovery } from './hooks/useRecovery';
 import { useResizableSidebar } from './hooks/useResizableSidebar';
 import { useTheme } from './hooks/useTheme';
 import { useTourManager } from './hooks/useTourManager';
 import { useWebviewGuards } from './hooks/useWebviewGuards';
+import { describeBranchError } from './lib/branches';
+import { supportsSandbox } from './lib/connection/driverCapabilities';
 import { Driver, getDriverMetadata } from './lib/connection/drivers';
 import { buildQualifiedTableName } from './lib/ddl';
 import { getDocsUrl, getDriverDocsPath, getSiteUrl } from './lib/externalLinks';
@@ -104,8 +111,12 @@ import { notify } from './lib/notify';
 import { splitContributionId } from './lib/plugins';
 import type { HistoryEntry } from './lib/query/history';
 import type { QueryLibraryItem } from './lib/query/queryLibrary';
+import { confirmSessionEnd } from './lib/sessionEnd';
+import { lockApp, useAppLock } from './lib/stores/appLockStore';
+import { confirmDialog } from './lib/stores/confirmStore';
 import {
   handleEditConnection,
+  openCreateBranchDialog,
   openSettingsSection,
   setConnectionModalOpen,
   setFulltextSearchOpen,
@@ -117,7 +128,9 @@ import {
   toggleZenMode,
   useModalStore,
 } from './lib/stores/modalStore';
+import { setWorkspaceChangeGuard } from './lib/stores/workspaceStore';
 import {
+  belongsToAnotherConnection,
   createChatTab,
   createDatabaseTab,
   createDiffTab,
@@ -149,11 +162,13 @@ import {
   type SavedConnection,
   type SearchFilter,
   type Sequence,
+  supportsBranches,
   type Trigger,
 } from './lib/tauri';
 import { getRoutineTemplate } from './lib/templates/routineTemplates';
 import { getEventTemplate, getTriggerTemplate } from './lib/templates/triggerTemplates';
 import { openExternal } from './lib/transport';
+import { useLicense } from './providers/LicenseProvider';
 import { usePluginOutput } from './providers/PluginOutputProvider';
 import { usePlugins } from './providers/PluginProvider';
 import { useSessionContext } from './providers/SessionProvider';
@@ -163,6 +178,8 @@ import { useWorkspace } from './providers/WorkspaceProvider';
 export function AppLayout() {
   const { t } = useTranslation();
   const { resolvedTheme, toggleTheme } = useTheme();
+  const canLock = useAppLock().hasPassword;
+  const { isFeatureEnabled } = useLicense();
   useWebviewGuards();
   const {
     width: sidebarWidth,
@@ -203,6 +220,7 @@ export function AppLayout() {
     connectionHealth,
     hasConnections,
     savedConnections,
+    branches,
     schemaRefreshTrigger,
     recovery,
     handleConnected,
@@ -215,6 +233,8 @@ export function AppLayout() {
     scheduleRecoverySave,
   } = useSessionContext();
 
+  const { showChanges: showBranchChanges } = useBranchActions();
+  const activeBranch = branches.find(branch => branch.connection.id === activeConnection?.id);
   const { projectId } = useWorkspace();
   const [sandboxActive, setSandboxActive] = useState(false);
 
@@ -243,32 +263,78 @@ export function AppLayout() {
     }
   }, [zenMode, t]);
 
+  const [unreachableTabId, setUnreachableTabId] = useState<string | null>(null);
+  const connectingTabId = useRef<string | null>(null);
+  const shownTabId = useRef(activeTabId);
+  shownTabId.current = activeTabId;
+  const isForeignTab =
+    activeTab !== undefined &&
+    activeConnection !== null &&
+    belongsToAnotherConnection(activeTab, activeConnection.id);
+
+  // That of another connection means nothing to the session.
+  const activeNamespace = isForeignTab ? undefined : activeTab?.namespace;
+
+  const connectActiveTab = useCallback(() => {
+    if (!activeTab?.connectionId || connectingTabId.current === activeTab.id) return;
+    const tabId = activeTab.id;
+    connectingTabId.current = tabId;
+    setUnreachableTabId(null);
+    void switchToConnection(activeTab.connectionId, tabId).then(connected => {
+      if (connectingTabId.current === tabId) connectingTabId.current = null;
+      if (!connected && shownTabId.current === tabId) setUnreachableTabId(tabId);
+    });
+  }, [activeTab?.connectionId, activeTab?.id, switchToConnection]);
+
+  // Once: a connection that failed is only tried again on demand.
   useEffect(() => {
-    if (!sessionId || !activeConnection || !activeTab?.connectionId) return;
-    if (activeTab.connectionId === activeConnection.id) return;
-    void switchToConnection(activeTab.connectionId, activeTab.id);
-  }, [sessionId, activeConnection, activeTab?.connectionId, activeTab?.id, switchToConnection]);
+    if (!sessionId || !isForeignTab || activeTab?.id === unreachableTabId) return;
+    connectActiveTab();
+  }, [sessionId, isForeignTab, activeTab?.id, unreachableTabId, connectActiveTab]);
 
   useEffect(() => {
     setBeforeCloseTab((tabId: string) => {
       const tab = tabs.find(t => t.id === tabId);
       if (tab?.type === 'notebook' && tab.notebookDirty) {
-        return window.confirm(t('notebook.unsavedChanges'));
+        return confirmDialog({
+          title: t('notebook.unsavedChangesTitle'),
+          description: t('notebook.unsavedChanges'),
+          confirmLabel: t('notebook.unsavedDiscard'),
+        });
       }
       return true;
     });
   }, [tabs, setBeforeCloseTab, t]);
 
+  useEffect(() => {
+    setWorkspaceChangeGuard(async () => {
+      const unsaved = tabs.some(
+        tab =>
+          (tab.type === 'notebook' && tab.notebookDirty) ||
+          (tab.type === 'query' && queryDrafts[tab.id]?.trim())
+      );
+      if (!unsaved) return true;
+      return confirmDialog({
+        title: t('workspace.switch'),
+        description: t('workspace.switchCloses'),
+        confirmLabel: t('workspace.switch'),
+      });
+    });
+    return () => setWorkspaceChangeGuard(null);
+  }, [tabs, queryDrafts, t]);
+
   const handleCloseTab = useCallback(
     async (tabId: string) => {
       const tab = tabs.find(candidate => candidate.id === tabId);
+      const isLastOfSession =
+        tab?.connectionId !== undefined &&
+        tab.connectionId === activeConnection?.id &&
+        !tabs.some(
+          candidate => candidate.id !== tabId && candidate.connectionId === tab.connectionId
+        );
+      if (isLastOfSession && !(await confirmSessionEnd(sessionId, t))) return;
       const closed = await closeTab(tabId);
-      if (!closed || !tab?.connectionId || tab.connectionId !== activeConnection?.id) return;
-
-      const hasOtherTabForSession = tabs.some(
-        candidate => candidate.id !== tabId && candidate.connectionId === tab.connectionId
-      );
-      if (hasOtherTabForSession) return;
+      if (!closed || !isLastOfSession) return;
 
       const remainingTabs = tabs.filter(candidate => candidate.id !== tabId);
       const closedIndex = tabs.findIndex(candidate => candidate.id === tabId);
@@ -277,14 +343,13 @@ export function AppLayout() {
 
       await disconnectActiveConnection();
     },
-    [activeConnection?.id, closeTab, disconnectActiveConnection, tabs]
+    [activeConnection?.id, closeTab, disconnectActiveConnection, sessionId, t, tabs]
   );
 
-  const handleDisconnect = useCallback(() => {
-    void disconnectActiveConnection().then(disconnected => {
-      if (disconnected) notify.info(t('status.disconnected'));
-    });
-  }, [disconnectActiveConnection, t]);
+  const handleDisconnect = useCallback(async () => {
+    if (!(await confirmSessionEnd(sessionId, t))) return;
+    if (await disconnectActiveConnection()) notify.info(t('status.disconnected'));
+  }, [disconnectActiveConnection, sessionId, t]);
 
   const handleTableSelect = useCallback(
     (
@@ -321,45 +386,41 @@ export function AppLayout() {
   );
 
   const handleNewQuery = useCallback(() => {
-    if (sessionId) openTab(createQueryTab(undefined, activeTab?.namespace));
-  }, [sessionId, openTab, activeTab?.namespace]);
+    if (sessionId) openTab(createQueryTab(undefined, activeNamespace));
+  }, [sessionId, openTab, activeNamespace]);
 
   const handleOpenMigrations = useCallback(() => {
-    openTab(createMigrationsTab(activeTab?.namespace));
-  }, [activeTab?.namespace, openTab]);
+    openTab(createMigrationsTab(activeNamespace));
+  }, [activeNamespace, openTab]);
 
+  const canOpenErDiagram = Boolean(
+    sessionId && activeNamespace && getDriverMetadata(driver).supportsSQL
+  );
   const handleOpenErDiagram = useCallback(() => {
-    if (!sessionId || !activeTab?.namespace) return;
+    if (!sessionId || !activeNamespace) return;
 
-    const nextTab = createDatabaseTab(activeTab.namespace);
+    const nextTab = createDatabaseTab(activeNamespace);
     const existing = tabs.find(
       tab =>
         tab.type === 'database' &&
-        tab.namespace?.database === activeTab.namespace?.database &&
-        tab.namespace?.schema === activeTab.namespace?.schema &&
+        tab.namespace?.database === activeNamespace?.database &&
+        tab.namespace?.schema === activeNamespace?.schema &&
         tab.connectionId === activeConnection?.id
     );
     updateDatabaseBrowserTab(existing?.id ?? nextTab.id, 'schema');
     openTab(nextTab);
-  }, [
-    activeConnection?.id,
-    activeTab?.namespace,
-    openTab,
-    sessionId,
-    tabs,
-    updateDatabaseBrowserTab,
-  ]);
+  }, [activeConnection?.id, activeNamespace, openTab, sessionId, tabs, updateDatabaseBrowserTab]);
 
   const handleTabSelect = useCallback(
     (tabId: string) => {
       const target = tabs.find(t => t.id === tabId);
-      if (target?.connectionId && target.connectionId !== activeConnection?.id) {
-        void switchToConnection(target.connectionId, tabId);
-        return;
-      }
       setActiveTabId(tabId);
+      // With a session open, the tab connects by itself, or says why it cannot.
+      if (!activeConnection && target?.connectionId) {
+        void switchToConnection(target.connectionId, tabId);
+      }
     },
-    [tabs, activeConnection?.id, switchToConnection, setActiveTabId]
+    [tabs, activeConnection, switchToConnection, setActiveTabId]
   );
 
   const handleNewNotebook = useCallback(() => {
@@ -369,9 +430,8 @@ export function AppLayout() {
   const handleOpenNotebook = useOpenNotebook(sessionId, openTab);
 
   const handleOpenDiff = useCallback(() => {
-    if (sessionId)
-      openTab(createDiffTab(undefined, undefined, t('diff.title'), activeTab?.namespace));
-  }, [sessionId, openTab, t, activeTab?.namespace]);
+    if (sessionId) openTab(createDiffTab(undefined, undefined, t('diff.title'), activeNamespace));
+  }, [sessionId, openTab, t, activeNamespace]);
 
   const handleCompareTable = useCallback(
     (collection: Collection, targetConnectionId?: string) => {
@@ -581,38 +641,38 @@ export function AppLayout() {
     }
     setSettingsOpen(false);
     if (activeTab?.type !== 'query') {
-      openTab(createQueryTab(undefined, activeTab?.namespace));
+      openTab(createQueryTab(undefined, activeNamespace));
       window.setTimeout(() => emitUiEvent(UI_EVENT_OPEN_HISTORY), 0);
       return;
     }
     emitUiEvent(UI_EVENT_OPEN_HISTORY);
-  }, [activeTab?.namespace, activeTab?.type, openTab, sessionId, t]);
+  }, [activeNamespace, activeTab?.type, openTab, sessionId, t]);
 
+  useEffect(() => {
+    if (sessionId && activeConnection?.id) keepSandboxOf(sessionId, activeConnection.id);
+  }, [sessionId, activeConnection?.id]);
+
+  const { exitSandbox, exitDialog: sandboxExitDialog } = useSandboxExit(sessionId);
+  const canUseSandbox = supportsSandbox(driver);
   const handleToggleSandbox = useCallback(() => {
     if (!sessionId) {
       notify.error(t('query.noConnectionError'));
       return;
     }
-    const isActive = isSandboxActive(sessionId);
-    if (isActive) {
-      const prefs = getSandboxPreferences();
-      if (prefs.confirmOnDiscard && hasPendingChanges(sessionId)) {
-        const confirmExit = window.confirm(
-          `${t('sandbox.confirmDeactivate.title')}\n\n${t('sandbox.confirmDeactivate.message')}`
-        );
-        if (!confirmExit) return;
-        const discard = window.confirm(t('sandbox.confirmDeactivate.discardChanges'));
-        deactivateSandbox(sessionId, discard);
-        return;
-      }
-      deactivateSandbox(sessionId);
+    if (isSandboxActive(sessionId)) {
+      exitSandbox();
+      return;
+    }
+    if (!canUseSandbox) return;
+    if (!isFeatureEnabled('sandbox')) {
+      notify.info(t('license.features.sandbox'));
       return;
     }
     activateSandbox(sessionId);
     if (activeConnection?.environment === 'staging') notify.warning(t('sandbox.envWarningStaging'));
     if (activeConnection?.environment === 'production')
       notify.warning(t('sandbox.envWarningProduction'));
-  }, [activeConnection?.environment, sessionId, t]);
+  }, [activeConnection?.environment, canUseSandbox, exitSandbox, isFeatureEnabled, sessionId, t]);
 
   useEffect(() => {
     window.addEventListener(UI_EVENT_TOGGLE_SANDBOX, handleToggleSandbox);
@@ -628,11 +688,15 @@ export function AppLayout() {
               label: t('features.notebooks.name'),
               sublabel: t('features.notebooks.description'),
             },
-            {
-              id: 'feat_sandbox',
-              label: t('features.sandbox.name'),
-              sublabel: t('features.sandbox.description'),
-            },
+            ...(canUseSandbox
+              ? [
+                  {
+                    id: 'feat_sandbox',
+                    label: t('features.sandbox.name'),
+                    sublabel: t('features.sandbox.description'),
+                  },
+                ]
+              : []),
             {
               id: 'feat_federation',
               label: t('features.federation.name'),
@@ -658,16 +722,15 @@ export function AppLayout() {
               label: t('features.aiAssistant.name'),
               sublabel: t('features.aiAssistant.description'),
             },
-            {
-              id: 'feat_er',
-              label: t('features.erDiagram.name'),
-              sublabel: t('features.erDiagram.description'),
-            },
-            {
-              id: 'feat_virtual_relations',
-              label: t('features.virtualRelations.name'),
-              sublabel: t('features.virtualRelations.description'),
-            },
+            ...(canOpenErDiagram
+              ? [
+                  {
+                    id: 'feat_er',
+                    label: t('features.erDiagram.name'),
+                    sublabel: t('features.erDiagram.description'),
+                  },
+                ]
+              : []),
             {
               id: 'feat_replay',
               label: t('features.queryReplay.name'),
@@ -675,7 +738,7 @@ export function AppLayout() {
             },
           ]
         : [],
-    [sessionId, t]
+    [sessionId, canOpenErDiagram, canUseSandbox, t]
   );
 
   const paletteCommands = useMemo(
@@ -732,12 +795,17 @@ export function AppLayout() {
         : []),
       { id: 'cmd_open_snapshots', label: t('snapshots.openManager') },
       { id: 'cmd_open_migrations', label: t('migrations.openManager') },
+      ...(activeConnection && supportsBranches(activeConnection)
+        ? [{ id: 'cmd_new_branch', label: t('branches.menuItem') }]
+        : []),
+      ...(activeBranch ? [{ id: 'cmd_branch_changes', label: t('branches.showChanges') }] : []),
       ...(sessionId ? [{ id: 'cmd_open_replay', label: t('replay.openLab') }] : []),
       {
         id: 'cmd_open_settings',
         label: t('palette.openSettings'),
         shortcut: getShortcut(',', { symbol: true }),
       },
+      ...(canLock ? [{ id: 'cmd_lock_app', label: t('appLock.lockNow') }] : []),
       { id: 'cmd_open_docs', label: t('common.documentation') },
       { id: 'cmd_open_getting_started', label: t('common.gettingStarted') },
       ...(sessionId
@@ -768,7 +836,18 @@ export function AppLayout() {
         return { id: cmd.id, label: `${pluginName}: ${cmd.label}` };
       }),
     ],
-    [activeTabId, activeTab?.type, sessionId, driver, t, contributions.commands, plugins]
+    [
+      activeTabId,
+      activeTab?.type,
+      sessionId,
+      driver,
+      t,
+      contributions.commands,
+      plugins,
+      activeConnection,
+      activeBranch,
+      canLock,
+    ]
   );
 
   const handleRunPluginCommand = useCallback(
@@ -796,7 +875,7 @@ export function AppLayout() {
               notify.error(t('query.noConnectionError'));
               return;
             }
-            openTab(createQueryTab(undefined, activeTab?.namespace));
+            openTab(createQueryTab(undefined, activeNamespace));
             return;
           case 'cmd_open_qore_ai':
             if (!sessionId) {
@@ -804,6 +883,9 @@ export function AppLayout() {
               return;
             }
             openTab(createChatTab());
+            return;
+          case 'cmd_lock_app':
+            void lockApp();
             return;
           case 'cmd_open_library':
             setLibraryModalOpen(true);
@@ -818,7 +900,13 @@ export function AppLayout() {
             openTab(createSnapshotsTab());
             return;
           case 'cmd_open_migrations':
-            openTab(createMigrationsTab(activeTab?.namespace));
+            openTab(createMigrationsTab(activeNamespace));
+            return;
+          case 'cmd_new_branch':
+            if (activeConnection) openCreateBranchDialog(activeConnection);
+            return;
+          case 'cmd_branch_changes':
+            if (activeBranch) void showBranchChanges(activeBranch);
             return;
           case 'cmd_open_replay':
             if (sessionId) openTab(createReplayTab());
@@ -833,10 +921,10 @@ export function AppLayout() {
             await handleOpenNotebook();
             return;
           case 'cmd_convert_to_notebook':
-            if (sessionId && activeTab?.type === 'query') {
+            if (sessionId && activeTab?.type === 'query' && !isForeignTab) {
               const draft = queryDrafts[activeTab.id] ?? '';
               const nbTab = createNotebookTab(undefined, undefined, draft);
-              nbTab.namespace = activeTab.namespace;
+              nbTab.namespace = activeNamespace;
               openTab(nbTab);
             }
             return;
@@ -879,7 +967,10 @@ export function AppLayout() {
             });
             refreshSidebar();
           } else {
-            notify.error(t('sidebar.connectionToFailed', { name: conn.name }), r.error);
+            notify.error(
+              t('sidebar.connectionToFailed', { name: conn.name }),
+              r.error && describeBranchError(t, r.error)
+            );
           }
         } catch {
           notify.error(t('sidebar.connectError'));
@@ -923,7 +1014,7 @@ export function AppLayout() {
             setSettingsOpen(true);
             return;
           case 'feat_er':
-          case 'feat_virtual_relations':
+            handleOpenErDiagram();
             return;
         }
       }
@@ -935,18 +1026,22 @@ export function AppLayout() {
       toggleTheme,
       activeTabId,
       handleCloseTab,
-      activeTab?.namespace,
+      activeNamespace,
       activeTab?.type,
       activeTab?.id,
       queryDrafts,
       handleConnected,
       handleOpenDiff,
+      handleOpenErDiagram,
       handleOpenNotebook,
       handleToggleSandbox,
       refreshSidebar,
       projectId,
       handleRunPluginCommand,
       driver,
+      activeConnection,
+      activeBranch,
+      showBranchChanges,
     ]
   );
 
@@ -974,17 +1069,13 @@ export function AppLayout() {
             onOpenReplay={sessionId ? () => openTab(createReplayTab()) : undefined}
             onOpenFederation={sessionId ? () => openTab(createFederationTab()) : undefined}
             onOpenMigrations={handleOpenMigrations}
-            onOpenErDiagram={
-              sessionId && activeTab?.namespace && getDriverMetadata(driver).supportsSQL
-                ? handleOpenErDiagram
-                : undefined
-            }
+            onOpenErDiagram={canOpenErDiagram ? handleOpenErDiagram : undefined}
             onToggleSidebar={toggleSidebar}
             onRefreshData={canRefreshData ? () => emitUiEvent(UI_EVENT_REFRESH_TABLE) : undefined}
             onExportData={
               canExportData ? () => emitUiEvent(UI_EVENT_EXPORT_DATA, { format: 'csv' }) : undefined
             }
-            onToggleSandbox={sessionId ? handleToggleSandbox : undefined}
+            onToggleSandbox={sessionId && canUseSandbox ? handleToggleSandbox : undefined}
             sandboxActive={sandboxActive}
             onToggleZenMode={toggleZenMode}
             readOnly={activeConnection?.read_only || false}
@@ -1030,7 +1121,7 @@ export function AppLayout() {
                 onNewNotebook={handleNewNotebook}
                 onDisconnect={handleDisconnect}
                 schemaRefreshTrigger={schemaRefreshTrigger}
-                activeNamespace={activeTab?.namespace}
+                activeNamespace={activeNamespace}
                 style={{ width: sidebarWidth, minWidth: sidebarWidth }}
               />
               <ResizeHandle
@@ -1069,7 +1160,8 @@ export function AppLayout() {
                         const conn =
                           activeConnection?.id === id
                             ? activeConnection
-                            : savedConnections.find(c => c.id === id);
+                            : (savedConnections.find(c => c.id === id) ??
+                              branches.find(b => b.connection.id === id)?.connection);
                         return conn
                           ? { name: conn.name, environment: conn.environment }
                           : undefined;
@@ -1102,6 +1194,11 @@ export function AppLayout() {
               <ErrorBoundary fallbackLabel={t('errorBoundary.panelCrashed')}>
                 <Suspense fallback={<LazyTabFallback />}>
                   <AppContent
+                    connectionName={
+                      savedConnections.find(saved => saved.id === activeTab?.connectionId)?.name
+                    }
+                    isUnreachable={activeTab?.id === unreachableTabId}
+                    onConnectTab={connectActiveTab}
                     sessionId={sessionId}
                     driver={driver}
                     driverCapabilities={driverCapabilities}
@@ -1164,14 +1261,18 @@ export function AppLayout() {
         </Suspense>
       )}
 
+      {sandboxExitDialog}
+
       <AppOverlays
         onConnected={handleConnected}
         onConnectionSaved={handleConnectionSaved}
         onSearchSelect={handleSearchSelect}
+        driver={driver}
         onSelectLibraryQuery={query => {
           if (sessionId) openTab(createQueryTab(query));
         }}
         onNavigateToTable={(ns, table, filter) => handleTableSelect(ns, table, undefined, filter)}
+        branches={branches}
         paletteCommands={paletteCommands}
         paletteFeatures={paletteFeatures}
         sessionId={sessionId}
@@ -1200,6 +1301,10 @@ export function AppLayout() {
 // --- AppContent: main content area based on active tab ---
 
 interface AppContentProps {
+  /** Of the connection of the tab, which may not be the active one. */
+  connectionName?: string;
+  isUnreachable: boolean;
+  onConnectTab: () => void;
   sessionId: string | null;
   driver: Driver;
   driverCapabilities: DriverCapabilities | null;
@@ -1253,6 +1358,9 @@ function LazyTabFallback() {
 }
 
 function AppContent({
+  connectionName,
+  isUnreachable,
+  onConnectTab,
   sessionId,
   driver,
   driverCapabilities,
@@ -1305,6 +1413,17 @@ function AppContent({
         onRestoreSession={onRestoreSession}
         onDiscardRecovery={recovery.discard}
         onOpenSearch={onOpenSearch}
+      />
+    );
+  }
+
+  if (activeTab && belongsToAnotherConnection(activeTab, activeConnection?.id)) {
+    return (
+      <ConnectionUnavailable
+        connectionName={connectionName}
+        isConnecting={!isUnreachable}
+        query={queryDrafts[activeTab.id]}
+        onRetry={onConnectTab}
       />
     );
   }
@@ -1385,6 +1504,10 @@ function AppContent({
     );
   }
 
+  if (activeTab?.type === 'branch-changes' && activeTab.branchId) {
+    return <BranchChangesView key={activeTab.branchId} branchId={activeTab.branchId} />;
+  }
+
   if (activeTab?.type === 'migrations') {
     return (
       <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -1434,10 +1557,10 @@ function AppContent({
           connectionName={activeConnection?.name}
           connectionDatabase={activeConnection?.database}
           activeNamespace={activeTab.namespace}
-          initialPath={activeTab.notebookPath}
           initialQuery={queryDrafts[activeTab.id] ?? activeTab.initialQuery}
           onSchemaChange={onSchemaChange}
           onDirtyChange={dirty => onUpdateTab(activeTab.id, { notebookDirty: dirty })}
+          onPathChange={path => onUpdateTab(activeTab.id, { notebookPath: path ?? undefined })}
         />
       </div>
     );
@@ -1463,10 +1586,12 @@ function AppContent({
   if (activeTab?.type === 'federation') {
     return (
       <div className="flex-1 min-h-0 flex flex-col">
-        <FederationViewer
-          key={activeTab.id}
-          initialQuery={queryDrafts[activeTab.id] ?? activeTab.initialQuery}
-        />
+        <LicenseGate feature="federation">
+          <FederationViewer
+            key={activeTab.id}
+            initialQuery={queryDrafts[activeTab.id] ?? activeTab.initialQuery}
+          />
+        </LicenseGate>
       </div>
     );
   }

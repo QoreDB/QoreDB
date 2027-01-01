@@ -18,7 +18,7 @@ use crate::policy::SafetyPolicy;
 use crate::query as service_query;
 use crate::ratelimit::QueryRateLimiter;
 
-use super::compare::{Observed, SlowerThresholds, classify};
+use super::compare::{Observed, SlowerThresholds, classify, row_count};
 use super::digest::compute_digest;
 use super::types::{ReplayEntry, ReplayEntryResult, ReplayVerdict, query_preview};
 
@@ -193,7 +193,7 @@ pub async fn replay_entry(
         }
         None => (None, false),
     };
-    let row_count = outcome.result.as_ref().map(|r| r.rows.len() as i64);
+    let row_count = outcome.result.as_ref().map(row_count);
 
     let verdict = classify(
         &entry.expected,

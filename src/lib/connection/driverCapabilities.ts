@@ -292,6 +292,11 @@ export function isDocumentDatabase(driver: Driver | string): boolean {
   return getDriverMetadata(driver).isDocumentBased;
 }
 
+/** Pending changes are drawn in the row grid; documents have an editor of their own. */
+export function supportsSandbox(driver: Driver | string): boolean {
+  return !isDocumentDatabase(driver);
+}
+
 /**
  * MySQL wire family: same dialect, same `information_schema`, same DDL.
  * MariaDB and PlanetScale differ from MySQL in ways the UI does not model.

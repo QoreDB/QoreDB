@@ -81,6 +81,18 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
+  // The application can stay open past the end of a subscription.
+  useEffect(() => {
+    if (!status.expires_at || status.is_expired) return;
+    const timer = window.setInterval(() => {
+      if (Date.now() < Date.parse(status.expires_at ?? '')) return;
+      getLicenseStatus()
+        .then(setStatus)
+        .catch(error => console.warn('Failed to read the license again', error));
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [status]);
+
   const activate = useCallback(
     async (key: string): Promise<LicenseStatus> => {
       const previousTier = activePaidTier(status);

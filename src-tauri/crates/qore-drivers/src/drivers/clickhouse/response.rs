@@ -14,9 +14,9 @@
 
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::types::{ColumnInfo, QueryResult, Row, Value};
-use serde_json::Value as JsonValue;
+use serde_json::value::RawValue;
 
-use super::types::{build_column_info, json_to_value};
+use super::types::{build_column_info, raw_to_value};
 
 pub fn parse_query_result(body: &str, execution_time_ms: f64) -> EngineResult<QueryResult> {
     let mut lines = body
@@ -62,7 +62,7 @@ pub fn parse_query_result(body: &str, execution_time_ms: f64) -> EngineResult<Qu
 
     let mut rows = Vec::new();
     for line in lines {
-        let cells: Vec<JsonValue> = serde_json::from_str(line)
+        let cells: Vec<&RawValue> = serde_json::from_str(line)
             .map_err(|e| EngineError::execution_error(format!("Invalid ClickHouse row: {e}")))?;
         if cells.len() != types.len() {
             return Err(EngineError::execution_error(format!(
@@ -74,8 +74,9 @@ pub fn parse_query_result(body: &str, execution_time_ms: f64) -> EngineResult<Qu
         let values: Vec<Value> = cells
             .iter()
             .zip(types.iter())
-            .map(|(cell, t)| json_to_value(t, cell))
-            .collect();
+            .map(|(cell, t)| raw_to_value(t, cell))
+            .collect::<serde_json::Result<_>>()
+            .map_err(|e| EngineError::execution_error(format!("Invalid ClickHouse row: {e}")))?;
         rows.push(Row { values });
     }
 

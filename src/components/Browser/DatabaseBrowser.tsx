@@ -63,6 +63,7 @@ import {
 } from '@/lib/connection/driverCapabilities';
 import { buildDropTableSQL, buildTruncateTableSQL } from '@/lib/ddl';
 import { supportsVisualDdl } from '@/lib/ddl/typeDefinitions';
+import { errorText } from '@/lib/errorText';
 import { emitTableChange, onTableChange } from '@/lib/events/tableEvents';
 import { notify } from '@/lib/notify';
 import {
@@ -464,7 +465,7 @@ function useDatabaseBrowserData({
         }
       } catch (err) {
         if (requestId === collectionRequestId.current) {
-          setError(err instanceof Error ? err.message : 'Failed to load database info');
+          setError(errorText(err, 'Failed to load database info'));
         }
       } finally {
         if (requestId === collectionRequestId.current) {

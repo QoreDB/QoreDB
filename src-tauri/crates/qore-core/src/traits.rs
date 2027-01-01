@@ -46,6 +46,11 @@ pub trait DataEngine: Send + Sync {
     /// Returns a human-readable name for this driver
     fn driver_name(&self) -> &'static str;
 
+    /// Local branches of a database, for the engines that can hold one.
+    fn branches(&self) -> Option<&dyn crate::branch::BranchEngine> {
+        None
+    }
+
     /// Tests the connection without establishing a persistent session
     ///
     /// Use this to validate credentials before saving a connection.
@@ -498,6 +503,7 @@ pub trait DataEngine: Send + Sync {
             explain: self.supports_explain(),
             explain_prefix: self.explain_prefix().map(str::to_string),
             maintenance: self.supports_maintenance(),
+            row_history: self.supports_safe_row_capture(),
             pagination: self.pagination_capability(),
         }
     }
@@ -513,6 +519,67 @@ pub trait DataEngine: Send + Sync {
         Err(EngineError::not_supported(
             "Transactions are not supported by this driver",
         ))
+    }
+
+    /// Same as `begin_transaction`, with the foreign keys left aside until the
+    /// end. SQLite rebuilds a table by dropping it, which would otherwise delete
+    /// the rows that refer to it. Only the caller can check the result.
+    async fn begin_without_foreign_keys(&self, session: SessionId) -> EngineResult<()> {
+        let _ = session;
+        Err(EngineError::not_supported(
+            "Foreign keys cannot be turned off with this driver",
+        ))
+    }
+
+    /// Same as `begin_transaction`, with a `BEGIN` that the user wrote with
+    /// options, such as an isolation level.
+    async fn begin_transaction_with(
+        &self,
+        session: SessionId,
+        statement: &str,
+    ) -> EngineResult<()> {
+        let _ = (session, statement);
+        Err(EngineError::not_supported(
+            "Transaction options are not supported by this driver",
+        ))
+    }
+
+    /// Keeps one connection for the statements that carry `query_id`, until
+    /// `release_connection`: a session may have several, and what a script sets
+    /// or creates for its session must be there for its next statement. `false`
+    /// when the driver has no such thing or the session's transaction, which
+    /// already has its connection, is open.
+    async fn pin_connection(
+        &self,
+        session: SessionId,
+        namespace: Option<&Namespace>,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let _ = (session, namespace, query_id);
+        Ok(false)
+    }
+
+    /// Closes the connection kept for `query_id`. Returns whether that rolled
+    /// back a transaction, for the drivers that can tell.
+    async fn release_connection(
+        &self,
+        session: SessionId,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let _ = (session, query_id);
+        Ok(false)
+    }
+
+    /// Whether the transaction of the session is open. `None` when the driver
+    /// does not follow it.
+    async fn has_open_transaction(&self, session: SessionId) -> Option<bool> {
+        let _ = session;
+        None
+    }
+
+    /// Applies a change of the connection's read-only setting to an open session.
+    async fn set_read_only(&self, session: SessionId, read_only: bool) {
+        let _ = (session, read_only);
     }
 
     /// Commit the current transaction.

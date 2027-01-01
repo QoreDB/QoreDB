@@ -25,6 +25,8 @@ import { Input } from '@/components/ui/input';
 import { useShareLinks } from '@/hooks/useShareLinks';
 import { useStreamingExport } from '@/hooks/useStreamingExport';
 import type { ExportConfig } from '@/lib/export';
+import { exactJsonText } from '@/lib/query/exactInt';
+import { knownMutationError } from '@/lib/query/mutationErrors';
 import { deleteRow, type RowData as TauriRowData } from '@/lib/tauri';
 import { cn } from '@/lib/utils';
 import {
@@ -177,6 +179,7 @@ export function DocumentResults({
   onEditDocument,
   onRowsDeleted,
   exportQuery,
+  exportView,
   exportNamespace,
   infiniteScrollTotalRows,
   infiniteScrollTotalRowsSource,
@@ -232,7 +235,7 @@ export function DocumentResults({
       const cached = cache.get(row);
       if (cached) return cached;
       const doc = normalizeDocument(result, row.values);
-      const json = JSON.stringify(doc ?? null, null, 2);
+      const json = exactJsonText(doc ?? null, 2);
       const idRaw =
         doc && typeof doc === 'object' && !Array.isArray(doc)
           ? (doc as Record<string, unknown>)._id
@@ -327,7 +330,7 @@ export function DocumentResults({
         toast.success(t('grid.deleteSuccess', { count: 1 }));
         onRowsDeleted?.();
       } else {
-        toast.error(res.error || t('grid.deleteError'));
+        toast.error(knownMutationError(res.error, t) || res.error || t('grid.deleteError'));
       }
     } catch {
       toast.error(t('grid.deleteError'));
@@ -338,12 +341,12 @@ export function DocumentResults({
 
   const handleStreamingExportConfirm = useCallback(
     async (config: ExportConfig) => {
-      const exportId = await startStreamingExport(config);
+      const exportId = await startStreamingExport({ ...config, table_view: exportView });
       if (exportId) {
         setStreamingDialogOpen(false);
       }
     },
-    [startStreamingExport]
+    [startStreamingExport, exportView]
   );
 
   const handleShareExportConfirm = useCallback(
@@ -359,13 +362,14 @@ export function DocumentResults({
         table_name: config.table_name,
         batch_size: config.batch_size,
         limit: config.limit,
+        table_view: exportView,
       });
 
       if (shareUrl) {
         setShareDialogOpen(false);
       }
     },
-    [exportQuery, resolvedNamespace, startShareExport]
+    [exportQuery, exportView, resolvedNamespace, startShareExport]
   );
 
   const totalTimeMs = (result as { total_time_ms?: number }).total_time_ms;

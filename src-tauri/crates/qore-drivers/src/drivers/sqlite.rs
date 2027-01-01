@@ -16,8 +16,11 @@
 //! Same architecture as PostgreSQL/MySQL: dedicated connection acquired from pool
 //! on BEGIN and released on COMMIT/ROLLBACK.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -29,7 +32,10 @@ use sqlx::sqlite::{
 use sqlx::{Column, Executor, Row, SqlSafeStr, SqliteConnection, Statement, TypeInfo, ValueRef};
 use tokio::sync::{Mutex, RwLock};
 
+use crate::bytes;
 use crate::create_table_sql;
+use crate::pinned::{PinnedConnections, StatementConnection, is_open};
+use qore_core::branch::{BranchEngine, UNTOUCHED_FILE_OPTION};
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamEvent, StreamSender};
@@ -39,9 +45,9 @@ use qore_core::types::{
     MaintenanceOperationInfo, MaintenanceOperationType, MaintenanceRequest, MaintenanceResult,
     Namespace, PaginatedQueryResult, PaginationCapability, QueryId, QueryResult, Row as QRow,
     RowData, RowInsertResult, SchemaGap, SchemaGapKind, SearchMode, SessionId, SnapshotSupport,
-    SortDirection, TableColumn, TableIndex, TableQueryOptions, TableSchema, Trigger, TriggerEvent,
-    TriggerList, TriggerListOptions, TriggerOperationResult, TriggerTiming, TruncateAllResult,
-    Value,
+    SortDirection, TableColumn, TableIndex, TableQueryOptions, TableSchema, Trigger,
+    TriggerDefinition, TriggerEvent, TriggerList, TriggerListOptions, TriggerOperationResult,
+    TriggerTiming, TruncateAllResult, Value,
 };
 use qore_sql::safety;
 
@@ -50,15 +56,42 @@ pub struct SqliteSession {
     pub pool: SqlitePool,
     pub transaction_conn: Mutex<Option<PoolConnection<Sqlite>>>,
     pub db_path: String,
+    pinned: PinnedConnections<PoolConnection<Sqlite>>,
+    /// Shared with the pool, which applies it to its connections.
+    read_only: Arc<AtomicBool>,
 }
 
 impl SqliteSession {
-    pub fn new(pool: SqlitePool, db_path: String) -> Self {
+    pub fn new(pool: SqlitePool, db_path: String, read_only: Arc<AtomicBool>) -> Self {
         Self {
             pool,
             transaction_conn: Mutex::new(None),
             db_path,
+            pinned: PinnedConnections::default(),
+            read_only,
         }
+    }
+
+    async fn acquire(&self) -> EngineResult<PoolConnection<Sqlite>> {
+        self.pool
+            .acquire()
+            .await
+            .map_err(|e| EngineError::connection_failed(e.to_string()))
+    }
+
+    async fn statement_connection(
+        &self,
+        query_id: QueryId,
+    ) -> EngineResult<StatementConnection<'_, PoolConnection<Sqlite>>> {
+        if let Some(pinned) = self.pinned.get(query_id).await? {
+            return Ok(StatementConnection::Pinned(pinned));
+        }
+        let transaction = self.transaction_conn.lock().await;
+        if transaction.is_some() {
+            return Ok(StatementConnection::Transaction(transaction));
+        }
+        drop(transaction);
+        Ok(StatementConnection::Pooled(self.acquire().await?))
     }
 }
 
@@ -81,6 +114,7 @@ impl SqliteDriver {
         returning_columns: &[String],
     ) -> EngineResult<RowInsertResult> {
         let sqlite_session = self.get_session(session).await?;
+        let data = &*Self::restore_bytes(&sqlite_session, table, data).await?;
 
         let table_name = Self::quote_ident(table);
 
@@ -171,13 +205,35 @@ impl SqliteDriver {
         min_connections: u32,
         acquire_timeout_secs: u64,
         run_test_query: bool,
+        read_only: Arc<AtomicBool>,
     ) -> EngineResult<SqlitePool> {
         let opts = Self::build_connect_options(config);
+        // SQLite itself then refuses a write that the analysis of the SQL missed.
+        async fn apply_read_only(
+            conn: &mut SqliteConnection,
+            read_only: bool,
+        ) -> Result<(), sqlx::Error> {
+            let pragma = match read_only {
+                true => "PRAGMA query_only = ON",
+                false => "PRAGMA query_only = OFF",
+            };
+            sqlx::query(pragma).execute(conn).await.map(|_| ())
+        }
+        let read_only_when_idle = Arc::clone(&read_only);
 
         let pool = SqlitePoolOptions::new()
             .max_connections(max_connections)
             .min_connections(min_connections)
             .acquire_timeout(std::time::Duration::from_secs(acquire_timeout_secs))
+            .after_connect(move |conn, _| {
+                let read_only = read_only.load(Ordering::Acquire);
+                Box::pin(apply_read_only(conn, read_only))
+            })
+            // The setting of the connection may have changed since.
+            .before_acquire(move |conn, _| {
+                let read_only = read_only_when_idle.load(Ordering::Acquire);
+                Box::pin(async move { apply_read_only(conn, read_only).await.map(|()| true) })
+            })
             .connect_with(opts)
             .await
             .map_err(|e| EngineError::connection_failed(e.to_string()))?;
@@ -192,7 +248,7 @@ impl SqliteDriver {
         Ok(pool)
     }
 
-    async fn get_session(&self, session: SessionId) -> EngineResult<Arc<SqliteSession>> {
+    pub(crate) async fn get_session(&self, session: SessionId) -> EngineResult<Arc<SqliteSession>> {
         let sessions = self.sessions.read().await;
         sessions
             .get(&session)
@@ -232,26 +288,167 @@ impl SqliteDriver {
             .await
     }
 
+    /// SQLite ignores the setting of the foreign keys inside a transaction.
+    async fn begin(
+        &self,
+        session: SessionId,
+        statement: &str,
+        foreign_keys: bool,
+    ) -> EngineResult<()> {
+        let sqlite_session = self.get_session(session).await?;
+        let mut tx = sqlite_session.transaction_conn.lock().await;
+
+        if tx.is_some() {
+            return Err(EngineError::transaction_error(
+                "A transaction is already active on this session",
+            ));
+        }
+
+        let mut conn = sqlite_session.pool.acquire().await.map_err(|e| {
+            EngineError::connection_failed(format!(
+                "Failed to acquire connection for transaction: {}",
+                e
+            ))
+        })?;
+
+        let failed =
+            |e| EngineError::execution_error(format!("Failed to begin transaction: {}", e));
+        if !foreign_keys {
+            sqlx::query("PRAGMA foreign_keys = OFF")
+                .execute(&mut *conn)
+                .await
+                .map_err(failed)?;
+        }
+        let begun = sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&mut *conn)
+            .await;
+        if let Err(error) = begun {
+            Self::enforce_foreign_keys(conn).await;
+            return Err(failed(error));
+        }
+
+        *tx = Some(conn);
+        Ok(())
+    }
+
+    /// Before the connection serves anything else.
+    async fn enforce_foreign_keys(mut conn: PoolConnection<Sqlite>) {
+        let enforced = sqlx::query("PRAGMA foreign_keys = ON")
+            .execute(&mut *conn)
+            .await;
+        if let Err(error) = enforced {
+            tracing::warn!(%error, "Closing a connection without foreign keys");
+            conn.close_on_drop();
+        }
+    }
+
+    /// Whether a transaction was open. SQLite ends some by itself, for instance
+    /// when the disk is full, and then refuses the `ROLLBACK`.
+    async fn roll_back(conn: &mut PoolConnection<Sqlite>) -> bool {
+        sqlx::query("ROLLBACK").execute(&mut **conn).await.is_ok()
+    }
+
     fn quote_ident(name: &str) -> String {
         format!("\"{}\"", name.replace('"', "\"\""))
     }
 
     fn build_connect_options(config: &ConnectionConfig) -> SqliteConnectOptions {
-        use std::str::FromStr;
-
-        let path = &config.host;
-
-        let conn_str = if path == ":memory:" {
-            "sqlite::memory:".to_string()
-        } else {
-            format!("sqlite:{}", path)
-        };
-
-        SqliteConnectOptions::from_str(&conn_str)
-            .unwrap_or_else(|_| SqliteConnectOptions::new().filename(path))
+        // A path is no URL: `%20` and `?` are part of the name of the file.
+        let options = Self::in_memory()
+            .filter(|_| Self::is_in_memory(&config.host))
+            .unwrap_or_else(|| SqliteConnectOptions::new().filename(&config.host))
+            .busy_timeout(std::time::Duration::from_secs(30));
+        if config
+            .options
+            .get(UNTOUCHED_FILE_OPTION)
+            .is_some_and(|value| value == "1")
+        {
+            return options.read_only(true);
+        }
+        // The journal mode is written in the file: reading it changes nothing.
+        if config.read_only {
+            return options;
+        }
+        options
             .create_if_missing(true)
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-            .busy_timeout(std::time::Duration::from_secs(30))
+    }
+
+    fn in_memory() -> Option<SqliteConnectOptions> {
+        "sqlite::memory:".parse().ok()
+    }
+
+    fn is_in_memory(path: &str) -> bool {
+        matches!(path.trim(), ":memory:" | "sqlite::memory:")
+    }
+
+    /// `row` with the bytes of the columns declared to hold some. A type binds
+    /// nothing here: what is not bytes is stored as the text it is.
+    async fn restore_bytes<'a>(
+        session: &SqliteSession,
+        table: &str,
+        row: &'a RowData,
+    ) -> EngineResult<Cow<'a, RowData>> {
+        if !bytes::has_text(row) {
+            return Ok(Cow::Borrowed(row));
+        }
+        let mut binary = Self::binary_columns(session, table).await?;
+        binary.retain(|name, declared| {
+            let text = row.columns.get(name).and_then(Value::as_text);
+            // Hexadecimal digits in a BINARY(16) are no base64: it would not fit.
+            text.and_then(bytes::from_text)
+                .is_some_and(|bytes| declared_length(declared).is_none_or(|n| bytes.len() <= n))
+        });
+        let written_as_bytes = binary.into_keys().collect();
+        bytes::restore(row, &written_as_bytes)
+    }
+
+    /// The columns declared to hold bytes, with their type. They can hold anything
+    /// all the same.
+    async fn binary_columns(
+        session: &SqliteSession,
+        table: &str,
+    ) -> EngineResult<HashMap<String, String>> {
+        let query = sqlx::query_as::<_, (String, String)>(
+            "SELECT name, type FROM pragma_table_info(?) \
+             WHERE type LIKE '%BLOB%' OR type LIKE '%BINARY%'",
+        )
+        .bind(table);
+        let mut transaction = session.transaction_conn.lock().await;
+        let names = match transaction.as_mut() {
+            Some(conn) => query.fetch_all(&mut **conn).await,
+            None => query.fetch_all(&session.pool).await,
+        }
+        .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        Ok(names.into_iter().collect())
+    }
+
+    /// The condition that finds the value shown in `column`, and what it binds.
+    ///
+    /// Bytes are shown as base64, whatever the declared type of their column. In
+    /// a `BLOB` column, a text is too. Each term can use an index.
+    fn key_condition(
+        column: &str,
+        value: &Value,
+        binary: &HashMap<String, String>,
+        bound: &mut Vec<Value>,
+    ) -> String {
+        let is_text_shown_as_bytes = binary
+            .get(column)
+            .is_some_and(|declared| is_decoded_as_blob(declared));
+        let column = Self::quote_ident(column);
+        let Some(key) = value.as_text().and_then(bytes::from_text) else {
+            bound.push(value.clone());
+            return format!("{column} = ?");
+        };
+        let key = Value::Bytes(key);
+        if is_text_shown_as_bytes {
+            bound.extend([key.clone(), key]);
+            format!("({column} = ? OR {column} = CAST(? AS TEXT))")
+        } else {
+            bound.extend([value.clone(), key]);
+            format!("({column} = ? OR {column} = ?)")
+        }
     }
 
     fn bind_param<'q>(
@@ -290,7 +487,11 @@ impl SqliteDriver {
             "INTEGER" => row.try_get::<i64, _>(idx).map(Value::Int),
             "REAL" => row.try_get::<f64, _>(idx).map(Value::Float),
             "BLOB" => row.try_get::<Vec<u8>, _>(idx).map(Value::Bytes),
-            _ => row.try_get::<String, _>(idx).map(Value::Text),
+            _ => row
+                .try_get::<String, _>(idx)
+                .map(Value::Text)
+                // Not every text is valid UTF-8, and it is no NULL all the same.
+                .or_else(|_| row.try_get::<Vec<u8>, _>(idx).map(Value::Bytes)),
         };
         decoded.unwrap_or(Value::Null)
     }
@@ -309,7 +510,7 @@ impl SqliteDriver {
     fn validate_path(path: &str) -> EngineResult<()> {
         let path = path.trim();
 
-        if path == ":memory:" || path == "sqlite::memory:" {
+        if Self::is_in_memory(path) {
             return Ok(());
         }
 
@@ -340,10 +541,44 @@ impl SqliteDriver {
     }
 }
 
+/// Whether connecting would create the file that is not at `path`.
+pub(super) fn check_new_file(path: &Path, read_only: bool) -> EngineResult<()> {
+    if read_only {
+        return Err(EngineError::connection_failed(format!(
+            "The file '{}' does not exist",
+            path.display()
+        )));
+    }
+    let folder = path.parent().filter(|folder| *folder != Path::new(""));
+    match folder.is_none_or(Path::is_dir) {
+        true => Ok(()),
+        false => Err(EngineError::connection_failed(format!(
+            "The folder of '{}' does not exist",
+            path.display()
+        ))),
+    }
+}
+
 impl Default for SqliteDriver {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Whether SQLx takes a column of this declared type for a `BLOB`, so that even
+/// a text comes out of it as bytes. `BINARY(16)` is a type that it does not know.
+fn is_decoded_as_blob(declared: &str) -> bool {
+    let declared = declared.to_ascii_lowercase();
+    declared.contains("blob")
+        && !["int", "char", "clob", "text"]
+            .iter()
+            .any(|other| declared.contains(other))
+}
+
+/// The `n` of a type declared as `BINARY(n)`.
+fn declared_length(declared: &str) -> Option<usize> {
+    let (_, after) = declared.split_once('(')?;
+    after.split_once(')')?.0.trim().parse().ok()
 }
 
 /// Per-column typed decoder.
@@ -400,10 +635,10 @@ impl SqliteDecoder {
                 Ok(None) => Value::Null,
                 Err(_) => SqliteDriver::extract_value(row, idx),
             },
-            Self::Bool => match row.try_get::<Option<bool>, _>(idx) {
-                Ok(Some(v)) => Value::Bool(v),
-                Ok(None) => Value::Null,
-                Err(_) => SqliteDriver::extract_value(row, idx),
+            // The column can hold any integer, and `2` is no boolean.
+            Self::Bool => match SqliteDriver::extract_value(row, idx) {
+                Value::Int(flag @ (0 | 1)) => Value::Bool(flag == 1),
+                value => value,
             },
             Self::Text => match row.try_get::<Option<String>, _>(idx) {
                 Ok(Some(v)) => Value::Text(v),
@@ -418,6 +653,68 @@ impl SqliteDecoder {
             Self::Fallback => SqliteDriver::extract_value(row, idx),
         }
     }
+}
+
+/// When a trigger fires, read from its header: its body names other events.
+fn trigger_moment(sql: &str) -> (TriggerTiming, TriggerEvent) {
+    let mut words = Vec::new();
+    let mut rest = sql.trim_start();
+    // Longest header: CREATE TEMP TRIGGER IF NOT EXISTS schema.name INSTEAD OF INSERT
+    while words.len() < 11 {
+        let Some(first) = rest.chars().next() else {
+            break;
+        };
+        let end = match first {
+            '-' if rest.starts_with("--") => rest.find('\n').map(|at| (at + 1, false)),
+            '/' if rest.starts_with("/*") => rest.find("*/").map(|at| (at + 2, false)),
+            '"' | '\'' | '`' | '[' => {
+                let close = if first == '[' { ']' } else { first };
+                let mut end = rest[1..].find(close).map(|at| at + 2);
+                // A doubled quote belongs to the name.
+                while let Some(at) = end.filter(|at| rest[*at..].starts_with(close)) {
+                    end = rest[at + 1..].find(close).map(|next| at + next + 2);
+                }
+                end.map(|at| (at, true))
+            }
+            c if c.is_alphanumeric() || c == '_' => Some((
+                rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                    .unwrap_or(rest.len()),
+                true,
+            )),
+            c => Some((c.len_utf8(), c == '.')),
+        };
+        let Some((end, kept)) = end else { break };
+        if kept {
+            words.push(rest[..end].to_uppercase());
+        }
+        rest = rest[end..].trim_start();
+    }
+
+    let mut words = words.iter().map(String::as_str).peekable();
+    words.by_ref().find(|word| *word == "TRIGGER");
+    if words.peek() == Some(&"IF") {
+        words.by_ref().take(3).for_each(drop);
+    }
+    words.next();
+    if words.peek() == Some(&".") {
+        words.by_ref().take(2).for_each(drop);
+    }
+    let timing = match words.peek() {
+        Some(&"BEFORE") => TriggerTiming::Before,
+        Some(&"INSTEAD") => TriggerTiming::InsteadOf,
+        // SQLite's own default is BEFORE when the header says nothing.
+        Some(&"INSERT" | &"UPDATE" | &"DELETE") => TriggerTiming::Before,
+        _ => TriggerTiming::After,
+    };
+    let event = words
+        .find_map(|word| match word {
+            "INSERT" => Some(TriggerEvent::Insert),
+            "UPDATE" => Some(TriggerEvent::Update),
+            "DELETE" => Some(TriggerEvent::Delete),
+            _ => None,
+        })
+        .unwrap_or(TriggerEvent::Insert);
+    (timing, event)
 }
 
 fn build_decoders(cols: &[SqliteColumn]) -> Vec<SqliteDecoder> {
@@ -444,9 +741,25 @@ impl DataEngine for SqliteDriver {
         "SQLite"
     }
 
+    fn branches(&self) -> Option<&dyn BranchEngine> {
+        Some(self)
+    }
+
     async fn test_connection(&self, config: &ConnectionConfig) -> EngineResult<()> {
         Self::validate_path(&config.host)?;
-        let pool = Self::create_pool(config, 1, 0, 10, true).await?;
+        let connects_read_only = config.read_only;
+        let mut config = config.clone();
+        config.read_only = true;
+        // A test leaves nothing behind, neither the file nor its journal mode.
+        let path = Path::new(&config.host);
+        // SQLite itself reads a URI.
+        let is_uri = config.host.starts_with("file:");
+        if !is_uri && !Self::is_in_memory(&config.host) && !path.exists() {
+            check_new_file(path, connects_read_only)?;
+            config.host = ":memory:".into();
+        }
+        let read_only = Arc::new(AtomicBool::new(true));
+        let pool = Self::create_pool(&config, 1, 0, 10, true, read_only).await?;
         pool.close().await;
         Ok(())
     }
@@ -458,17 +771,19 @@ impl DataEngine for SqliteDriver {
         let min_connections = config.pool_min_connections.unwrap_or(0);
         let acquire_timeout = config.pool_acquire_timeout_secs.unwrap_or(30);
 
+        let read_only = Arc::new(AtomicBool::new(config.read_only));
         let pool = Self::create_pool(
             config,
             max_connections,
             min_connections,
             acquire_timeout as u64,
             false,
+            Arc::clone(&read_only),
         )
         .await?;
 
         let session_id = SessionId::new();
-        let session = Arc::new(SqliteSession::new(pool, config.host.clone()));
+        let session = Arc::new(SqliteSession::new(pool, config.host.clone(), read_only));
 
         let mut sessions = self.sessions.write().await;
         sessions.insert(session_id, session);
@@ -486,8 +801,12 @@ impl DataEngine for SqliteDriver {
 
         {
             let mut tx = session.transaction_conn.lock().await;
-            tx.take();
+            if let Some(mut conn) = tx.take() {
+                Self::roll_back(&mut conn).await;
+            }
         }
+        session.pinned.cancel(None);
+        session.pinned.clear();
 
         session.pool.close().await;
         Ok(())
@@ -533,8 +852,8 @@ impl DataEngine for SqliteDriver {
         let count_query = r#"
             SELECT COUNT(*)
             FROM sqlite_master
-            WHERE type = 'table'
-            AND name NOT LIKE 'sqlite_%'
+            WHERE type IN ('table', 'view')
+            AND substr(name, 1, 7) != 'sqlite_'
             AND ($1 IS NULL OR name LIKE $2)
         "#;
 
@@ -551,7 +870,7 @@ impl DataEngine for SqliteDriver {
             SELECT name, type
             FROM sqlite_master
             WHERE type IN ('table', 'view')
-            AND name NOT LIKE 'sqlite_%'
+            AND substr(name, 1, 7) != 'sqlite_'
             AND ($1 IS NULL OR name LIKE $2)
             ORDER BY name
         "#
@@ -648,29 +967,8 @@ impl DataEngine for SqliteDriver {
         let triggers = rows
             .into_iter()
             .map(|(name, table_name, sql)| {
-                let sql_upper = sql.as_deref().unwrap_or("").to_uppercase();
-
-                let timing = if sql_upper.contains("INSTEAD OF") {
-                    TriggerTiming::InsteadOf
-                } else if sql_upper.contains("BEFORE") {
-                    TriggerTiming::Before
-                } else {
-                    TriggerTiming::After
-                };
-
-                let mut events = Vec::new();
-                if sql_upper.contains("INSERT") {
-                    events.push(TriggerEvent::Insert);
-                }
-                if sql_upper.contains("UPDATE") {
-                    events.push(TriggerEvent::Update);
-                }
-                if sql_upper.contains("DELETE") {
-                    events.push(TriggerEvent::Delete);
-                }
-                if events.is_empty() {
-                    events.push(TriggerEvent::Insert);
-                }
+                let (timing, event) = trigger_moment(sql.as_deref().unwrap_or(""));
+                let events = vec![event];
 
                 Trigger {
                     namespace: namespace.clone(),
@@ -692,6 +990,36 @@ impl DataEngine for SqliteDriver {
 
     fn supports_triggers(&self) -> bool {
         true
+    }
+
+    async fn get_trigger_definition(
+        &self,
+        session: SessionId,
+        namespace: &Namespace,
+        trigger_name: &str,
+    ) -> EngineResult<TriggerDefinition> {
+        let sqlite_session = self.get_session(session).await?;
+        let (table_name, definition): (String, String) = sqlx::query_as(
+            "SELECT tbl_name, sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+        )
+        .bind(trigger_name)
+        .fetch_optional(&sqlite_session.pool)
+        .await
+        .map_err(|e| EngineError::execution_error(e.to_string()))?
+        .ok_or_else(|| {
+            EngineError::execution_error(format!("Trigger '{trigger_name}' not found"))
+        })?;
+        let (timing, event) = trigger_moment(&definition);
+        Ok(TriggerDefinition {
+            name: trigger_name.to_string(),
+            namespace: namespace.clone(),
+            table_name,
+            timing,
+            events: vec![event],
+            definition,
+            enabled: true,
+            function_name: None,
+        })
     }
 
     async fn drop_trigger(
@@ -774,12 +1102,6 @@ impl DataEngine for SqliteDriver {
         }
         let sqlite_session = self.get_session(session).await?;
 
-        let mut conn = sqlite_session
-            .pool
-            .acquire()
-            .await
-            .map_err(|e| EngineError::connection_failed(e.to_string()))?;
-
         let returns_rows = safety::returns_rows(self.driver_id(), query)
             .unwrap_or_else(|_| safety::is_select_prefix(query));
 
@@ -793,7 +1115,8 @@ impl DataEngine for SqliteDriver {
             return Ok(());
         }
 
-        let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(&mut *conn);
+        let mut conn = sqlite_session.statement_connection(query_id).await?;
+        let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(&mut **conn);
         let mut columns_sent = false;
         let mut decoders: Vec<SqliteDecoder> = Vec::new();
         let mut row_count = 0;
@@ -842,7 +1165,7 @@ impl DataEngine for SqliteDriver {
         if !columns_sent && stream_error.is_none() && !sender.is_closed() {
             // An empty result still has a schema. Prepare again only here;
             // populated results keep the runtime types used by their decoders.
-            let statement = (&mut *conn)
+            let statement = (&mut **conn)
                 .prepare(sqlx::AssertSqlSafe(query).into_sql_str())
                 .await
                 .map_err(|e| EngineError::execution_error(e.to_string()))?;
@@ -889,7 +1212,7 @@ impl DataEngine for SqliteDriver {
         session: SessionId,
         _namespace: Option<Namespace>,
         query: &str,
-        _query_id: QueryId,
+        query_id: QueryId,
     ) -> EngineResult<QueryResult> {
         // Block ATTACH DATABASE (mounts arbitrary files past the read-only
         // flag) and the specific destructive PRAGMA assignments
@@ -905,136 +1228,59 @@ impl DataEngine for SqliteDriver {
         let returns_rows = safety::returns_rows(self.driver_id(), query)
             .unwrap_or_else(|_| safety::is_select_prefix(query));
 
-        let mut tx_guard = sqlite_session.transaction_conn.lock().await;
-
-        let result = if let Some(ref mut conn) = *tx_guard {
-            if returns_rows {
-                let sqlite_rows: Vec<SqliteRow> = sqlx::query(sqlx::AssertSqlSafe(query))
-                    .fetch_all(&mut **conn)
-                    .await
-                    .map_err(|e| {
-                        let msg = e.to_string();
-                        if msg.contains("syntax") {
-                            EngineError::syntax_error(msg)
-                        } else {
-                            EngineError::execution_error(msg)
-                        }
-                    })?;
-
-                let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
-
-                if sqlite_rows.is_empty() {
-                    Ok(QueryResult {
-                        columns: Vec::new(),
-                        rows: Vec::new(),
-                        affected_rows: None,
-                        execution_time_ms,
-                    })
-                } else {
-                    let columns = Self::get_column_info(&sqlite_rows[0]);
-                    let decoders = build_decoders(sqlite_rows[0].columns());
-                    let rows: Vec<QRow> = sqlite_rows
-                        .iter()
-                        .map(|r| convert_row_with_decoders(r, &decoders))
-                        .collect();
-
-                    Ok(QueryResult {
-                        columns,
-                        rows,
-                        affected_rows: None,
-                        execution_time_ms,
-                    })
-                }
+        let query_error = |e: sqlx::Error| {
+            let msg = e.to_string();
+            if msg.contains("syntax") {
+                EngineError::syntax_error(msg)
             } else {
-                Self::refresh_schema(conn, query).await?;
-                let result = sqlx::query(sqlx::AssertSqlSafe(query))
-                    .execute(&mut **conn)
-                    .await
-                    .map_err(|e| {
-                        let msg = e.to_string();
-                        if msg.contains("syntax") {
-                            EngineError::syntax_error(msg)
-                        } else {
-                            EngineError::execution_error(msg)
-                        }
-                    })?;
-
-                let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
-
-                Ok(QueryResult::with_affected_rows(
-                    result.rows_affected(),
-                    execution_time_ms,
-                ))
-            }
-        } else {
-            // Use pool
-            let mut conn = sqlite_session
-                .pool
-                .acquire()
-                .await
-                .map_err(|e| EngineError::connection_failed(e.to_string()))?;
-
-            if returns_rows {
-                let sqlite_rows: Vec<SqliteRow> = sqlx::query(sqlx::AssertSqlSafe(query))
-                    .fetch_all(&mut *conn)
-                    .await
-                    .map_err(|e| {
-                        let msg = e.to_string();
-                        if msg.contains("syntax") {
-                            EngineError::syntax_error(msg)
-                        } else {
-                            EngineError::execution_error(msg)
-                        }
-                    })?;
-
-                let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
-
-                if sqlite_rows.is_empty() {
-                    Ok(QueryResult {
-                        columns: Vec::new(),
-                        rows: Vec::new(),
-                        affected_rows: None,
-                        execution_time_ms,
-                    })
-                } else {
-                    let columns = Self::get_column_info(&sqlite_rows[0]);
-                    let decoders = build_decoders(sqlite_rows[0].columns());
-                    let rows: Vec<QRow> = sqlite_rows
-                        .iter()
-                        .map(|r| convert_row_with_decoders(r, &decoders))
-                        .collect();
-
-                    Ok(QueryResult {
-                        columns,
-                        rows,
-                        affected_rows: None,
-                        execution_time_ms,
-                    })
-                }
-            } else {
-                Self::refresh_schema(&mut conn, query).await?;
-                let result = sqlx::query(sqlx::AssertSqlSafe(query))
-                    .execute(&mut *conn)
-                    .await
-                    .map_err(|e| {
-                        let msg = e.to_string();
-                        if msg.contains("syntax") {
-                            EngineError::syntax_error(msg)
-                        } else {
-                            EngineError::execution_error(msg)
-                        }
-                    })?;
-
-                let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
-
-                Ok(QueryResult::with_affected_rows(
-                    result.rows_affected(),
-                    execution_time_ms,
-                ))
+                EngineError::execution_error(msg)
             }
         };
+        let mut conn = sqlite_session.statement_connection(query_id).await?;
 
-        result
+        if returns_rows {
+            let sqlite_rows: Vec<SqliteRow> = sqlx::query(sqlx::AssertSqlSafe(query))
+                .fetch_all(&mut **conn)
+                .await
+                .map_err(query_error)?;
+
+            let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
+            let Some(first) = sqlite_rows.first() else {
+                return Ok(QueryResult {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    affected_rows: None,
+                    execution_time_ms,
+                });
+            };
+            let decoders = build_decoders(first.columns());
+            return Ok(QueryResult {
+                columns: Self::get_column_info(first),
+                rows: sqlite_rows
+                    .iter()
+                    .map(|r| convert_row_with_decoders(r, &decoders))
+                    .collect(),
+                affected_rows: None,
+                execution_time_ms,
+            });
+        }
+
+        Self::refresh_schema(&mut conn, query).await?;
+        let executed = sqlx::query(sqlx::AssertSqlSafe(query))
+            .execute(&mut **conn)
+            .await;
+        // A script that stops within its own transaction would leave it open on
+        // a connection of the pool, and the file locked.
+        if executed.is_err()
+            && matches!(conn, StatementConnection::Pooled(_))
+            && query.to_ascii_lowercase().contains("begin")
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut **conn).await;
+        }
+        Ok(QueryResult::with_affected_rows(
+            executed.map_err(query_error)?.rows_affected(),
+            start.elapsed().as_micros() as f64 / 1000.0,
+        ))
     }
 
     async fn describe_table(
@@ -1066,6 +1312,7 @@ impl DataEngine for SqliteDriver {
             gaps.push(SchemaGap {
                 kind,
                 name: name.to_string(),
+                detail: None,
             })
         };
         // A virtual table, or text that was not understood: what only the text
@@ -1306,6 +1553,11 @@ impl DataEngine for SqliteDriver {
 
         let mut where_clauses: Vec<String> = Vec::new();
         let mut bind_values: Vec<Value> = Vec::new();
+        let binary = if bytes::may_filter(&options.filters) {
+            Self::binary_columns(&sqlite_session, table).await?
+        } else {
+            HashMap::new()
+        };
 
         if let Some(filters) = &options.filters {
             for filter in filters {
@@ -1313,8 +1565,15 @@ impl DataEngine for SqliteDriver {
 
                 let clause = match filter.operator {
                     FilterOperator::Eq => {
+                        // As shown, or as typed.
+                        let shown = Self::key_condition(
+                            &filter.column,
+                            &filter.value,
+                            &binary,
+                            &mut bind_values,
+                        );
                         bind_values.push(filter.value.clone());
-                        format!("{} = ?", col_ident)
+                        format!("({shown} OR {col_ident} = ?)")
                     }
                     FilterOperator::Neq => {
                         bind_values.push(filter.value.clone());
@@ -1451,23 +1710,23 @@ impl DataEngine for SqliteDriver {
 
         // Cursor binds stay out of `bind_values`: the count must keep counting
         // the filtered set, not what is left after the boundary.
-        let keyset = options
-            .keyset_applies()
-            .then(|| {
-                KeysetPlan::new(
-                    options.sort_column.as_deref(),
-                    matches!(options.sort_direction, Some(SortDirection::Desc)),
-                    options.effective_keyset_columns(),
-                )
-            })
-            .flatten();
+        let keyset = KeysetPlan::new(
+            options.sort_column.as_deref(),
+            matches!(options.sort_direction, Some(SortDirection::Desc)),
+            options.effective_keyset_columns(),
+        );
         let mut cursor_values: Vec<Value> = Vec::new();
         let mut cursor_sql = String::new();
         if let (Some(plan), Some(encoded)) = (keyset.as_ref(), options.cursor.as_deref()) {
-            cursor_sql = plan.predicate(|col| Self::quote_ident(col), |_| "?".to_string());
-            // `?` consumes one bound value per occurrence, and the expanded
-            // predicate names each earlier key again in every later branch.
-            cursor_values = plan.positional_values(&plan.decode(encoded)?.values);
+            let boundary = plan.decode(encoded)?.values;
+            cursor_sql = plan.predicate(
+                &boundary,
+                |col| Self::quote_ident(col),
+                |index| {
+                    cursor_values.push(boundary[index].clone());
+                    "?".to_string()
+                },
+            );
         }
 
         let total_rows = if options.wants_exact_total() {
@@ -1503,11 +1762,12 @@ impl DataEngine for SqliteDriver {
                 (false, false) => format!("{} AND {}", where_sql, cursor_sql),
             };
             format!(
-                "SELECT * FROM {} {} ORDER BY {} LIMIT {}",
+                "SELECT * FROM {} {} ORDER BY {} LIMIT {} OFFSET {}",
                 table_ident,
                 data_where,
                 plan.order_by(|col| Self::quote_ident(col)),
-                fetch_size
+                fetch_size,
+                options.rows_to_skip()
             )
         } else {
             format!(
@@ -1579,7 +1839,7 @@ impl DataEngine for SqliteDriver {
         let mut paginated =
             PaginatedQueryResult::from_optional_total(result, total_rows, page, page_size);
 
-        if let Some(plan) = keyset.as_ref() {
+        if let Some(plan) = keyset.as_ref().filter(|_| options.keyset_applies()) {
             // Minted after truncation: the over-fetched row would otherwise
             // become the boundary and skip one row per page.
             let next_cursor = paginated
@@ -1613,14 +1873,19 @@ impl DataEngine for SqliteDriver {
         let limit = limit.max(1).min(50);
 
         let table_ref = Self::quote_ident(&foreign_key.referenced_table);
-        let column_ref = Self::quote_ident(&foreign_key.referenced_column);
+        let binary = Self::binary_columns(&sqlite_session, &foreign_key.referenced_table).await?;
+        let mut bound = Vec::new();
         let sql = format!(
-            "SELECT * FROM {} WHERE {} = ? LIMIT {}",
-            table_ref, column_ref, limit
+            "SELECT * FROM {} WHERE {} LIMIT {}",
+            table_ref,
+            Self::key_condition(&foreign_key.referenced_column, value, &binary, &mut bound),
+            limit
         );
 
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
-        query = Self::bind_param(query, value);
+        for value in &bound {
+            query = Self::bind_param(query, value);
+        }
 
         let start = Instant::now();
         let mut tx_guard = sqlite_session.transaction_conn.lock().await;
@@ -1680,31 +1945,62 @@ impl DataEngine for SqliteDriver {
     }
 
     async fn begin_transaction(&self, session: SessionId) -> EngineResult<()> {
+        self.begin(session, "BEGIN", true).await
+    }
+
+    async fn begin_without_foreign_keys(&self, session: SessionId) -> EngineResult<()> {
+        self.begin(session, "BEGIN", false).await
+    }
+
+    async fn begin_transaction_with(
+        &self,
+        session: SessionId,
+        statement: &str,
+    ) -> EngineResult<()> {
+        self.begin(session, statement, true).await
+    }
+
+    async fn pin_connection(
+        &self,
+        session: SessionId,
+        _namespace: Option<&Namespace>,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
         let sqlite_session = self.get_session(session).await?;
-        let mut tx = sqlite_session.transaction_conn.lock().await;
-
-        if tx.is_some() {
-            return Err(EngineError::transaction_error(
-                "A transaction is already active on this session",
-            ));
+        if sqlite_session.transaction_conn.lock().await.is_some() {
+            return Ok(false);
         }
+        let mut conn = sqlite_session.acquire().await?;
+        // What the script leaves behind must not reach the other queries. A
+        // database in memory only lasts as long as its connection.
+        if !Self::is_in_memory(&sqlite_session.db_path) {
+            conn.close_on_drop();
+        }
+        sqlite_session.pinned.insert(query_id, conn);
+        Ok(true)
+    }
 
-        let mut conn = sqlite_session.pool.acquire().await.map_err(|e| {
-            EngineError::connection_failed(format!(
-                "Failed to acquire connection for transaction: {}",
-                e
-            ))
-        })?;
+    async fn release_connection(
+        &self,
+        session: SessionId,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let sqlite_session = self.get_session(session).await?;
+        match sqlite_session.pinned.remove(query_id).await {
+            Some(mut conn) => Ok(Self::roll_back(&mut conn).await),
+            None => Ok(false),
+        }
+    }
 
-        sqlx::query("BEGIN")
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| {
-                EngineError::execution_error(format!("Failed to begin transaction: {}", e))
-            })?;
+    async fn set_read_only(&self, session: SessionId, read_only: bool) {
+        if let Ok(sqlite_session) = self.get_session(session).await {
+            sqlite_session.read_only.store(read_only, Ordering::Release);
+        }
+    }
 
-        *tx = Some(conn);
-        Ok(())
+    async fn has_open_transaction(&self, session: SessionId) -> Option<bool> {
+        let sqlite_session = self.get_session(session).await.ok()?;
+        Some(is_open(&sqlite_session.transaction_conn).await)
     }
 
     async fn commit(&self, session: SessionId) -> EngineResult<()> {
@@ -1715,12 +2011,15 @@ impl DataEngine for SqliteDriver {
             .take()
             .ok_or_else(|| EngineError::transaction_error("No active transaction to commit"))?;
 
-        sqlx::query("COMMIT")
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| {
-                EngineError::execution_error(format!("Failed to commit transaction: {}", e))
-            })?;
+        if let Err(e) = sqlx::query("COMMIT").execute(&mut *conn).await {
+            // The connection goes back to the pool: not with an open transaction.
+            Self::roll_back(&mut conn).await;
+            Self::enforce_foreign_keys(conn).await;
+            return Err(EngineError::execution_error(format!(
+                "Failed to commit transaction: {e}"
+            )));
+        }
+        Self::enforce_foreign_keys(conn).await;
 
         Ok(())
     }
@@ -1733,12 +2032,8 @@ impl DataEngine for SqliteDriver {
             .take()
             .ok_or_else(|| EngineError::transaction_error("No active transaction to rollback"))?;
 
-        sqlx::query("ROLLBACK")
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| {
-                EngineError::execution_error(format!("Failed to rollback transaction: {}", e))
-            })?;
+        Self::roll_back(&mut conn).await;
+        Self::enforce_foreign_keys(conn).await;
 
         Ok(())
     }
@@ -1799,6 +2094,7 @@ impl DataEngine for SqliteDriver {
             return Ok(QueryResult::with_affected_rows(0, 0.0));
         }
 
+        let data = &*Self::restore_bytes(&sqlite_session, table, data).await?;
         let table_name = Self::quote_ident(table);
 
         let mut data_keys: Vec<&String> = data.columns.keys().collect();
@@ -1812,9 +2108,11 @@ impl DataEngine for SqliteDriver {
             .map(|k| format!("{}=?", Self::quote_ident(k)))
             .collect();
 
+        let binary = Self::binary_columns(&sqlite_session, table).await?;
+        let mut key = Vec::new();
         let where_clauses: Vec<String> = pk_keys
             .iter()
-            .map(|k| format!("{}=?", Self::quote_ident(k)))
+            .map(|k| Self::key_condition(k, &primary_key.columns[*k], &binary, &mut key))
             .collect();
 
         let sql = format!(
@@ -1833,8 +2131,7 @@ impl DataEngine for SqliteDriver {
         }
 
         // Bind PK values
-        for k in &pk_keys {
-            let val = primary_key.columns.get(*k).unwrap();
+        for val in &key {
             query = Self::bind_param(query, val);
         }
 
@@ -1874,9 +2171,11 @@ impl DataEngine for SqliteDriver {
         let mut pk_keys: Vec<&String> = primary_key.columns.keys().collect();
         pk_keys.sort();
 
+        let binary = Self::binary_columns(&sqlite_session, table).await?;
+        let mut key = Vec::new();
         let where_clauses: Vec<String> = pk_keys
             .iter()
-            .map(|k| format!("{}=?", Self::quote_ident(k)))
+            .map(|k| Self::key_condition(k, &primary_key.columns[*k], &binary, &mut key))
             .collect();
 
         let sql = format!(
@@ -1886,8 +2185,7 @@ impl DataEngine for SqliteDriver {
         );
 
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
-        for k in &pk_keys {
-            let val = primary_key.columns.get(*k).unwrap();
+        for val in &key {
             query = Self::bind_param(query, val);
         }
 
@@ -2042,7 +2340,7 @@ impl DataEngine for SqliteDriver {
 
         let tables: Vec<String> = sqlx::query_scalar::<_, String>(
             "SELECT name FROM sqlite_master \
-             WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \
+             WHERE type = 'table' AND substr(name, 1, 7) != 'sqlite_' \
              ORDER BY name",
         )
         .fetch_all(&sqlite_session.pool)
@@ -2123,15 +2421,174 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    fn config(path: impl AsRef<Path>, read_only: bool) -> ConnectionConfig {
+        serde_json::from_value(serde_json::json!({
+            "driver": "sqlite", "host": path.as_ref(), "port": 0, "username": "", "password": "",
+            "database": null, "ssl": false, "environment": "development", "read_only": read_only,
+        }))
+        .unwrap()
+    }
+
     async fn memory() -> (SqliteDriver, SessionId, Namespace) {
         let driver = SqliteDriver::new();
-        let config: ConnectionConfig = serde_json::from_value(serde_json::json!({
-            "driver": "sqlite", "host": ":memory:", "port": 0, "username": "", "password": "",
-            "database": null, "ssl": false, "environment": "development", "read_only": false,
-        }))
-        .unwrap();
-        let session = driver.connect(&config).await.unwrap();
+        let session = driver.connect(&config(":memory:", false)).await.unwrap();
         (driver, session, Namespace::new("main"))
+    }
+
+    #[tokio::test]
+    async fn a_script_leaves_a_database_in_memory_as_it_is() {
+        for name in [":memory:", "sqlite::memory:", " :memory: "] {
+            let driver = SqliteDriver::new();
+            let session = driver.connect(&config(name, false)).await.unwrap();
+            let run = async |sql: &str| driver.execute(session, sql, QueryId::new()).await;
+            run("CREATE TABLE t (id INT)").await.unwrap();
+            let script = QueryId::new();
+            assert!(driver.pin_connection(session, None, script).await.unwrap());
+            driver.release_connection(session, script).await.unwrap();
+            run("SELECT * FROM t").await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_is_opened_by_its_name_and_left_as_it_is() {
+        let folder = tempdir().unwrap();
+        let driver = SqliteDriver::new();
+        let absent = folder.path().join("a%20b#c.db");
+        driver
+            .test_connection(&config(&absent, false))
+            .await
+            .unwrap();
+        assert!(!absent.exists());
+        assert!(
+            driver
+                .test_connection(&config(&absent, true))
+                .await
+                .is_err()
+        );
+        let lost = folder.path().join("absent").join("a.db");
+        assert!(driver.test_connection(&config(lost, false)).await.is_err());
+        assert!(driver.connect(&config(&absent, true)).await.is_err());
+
+        let created = SqliteConnectOptions::new()
+            .filename(&absent)
+            .create_if_missing(true);
+        let pool = SqlitePool::connect_with(created).await.unwrap();
+        sqlx::query("CREATE TABLE t (id INT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let plain = folder.path().join("plain.db");
+        std::fs::copy(&absent, &plain).unwrap();
+        #[cfg(unix)]
+        driver
+            .test_connection(&config(format!("file:{}", plain.display()), false))
+            .await
+            .unwrap();
+
+        let journal = |bytes: Vec<u8>| bytes[18..20].to_vec();
+        let before = journal(std::fs::read(&absent).unwrap());
+        for read_only in [true, false] {
+            driver
+                .test_connection(&config(&absent, read_only))
+                .await
+                .unwrap();
+        }
+        let session = driver.connect(&config(&absent, true)).await.unwrap();
+        let listed = driver
+            .execute(session, "SELECT name FROM sqlite_master", QueryId::new())
+            .await
+            .unwrap();
+        assert_eq!(listed.rows.len(), 1);
+        driver.disconnect(session).await.unwrap();
+        assert_eq!(journal(std::fs::read(&absent).unwrap()), before);
+
+        let session = driver.connect(&config(&absent, false)).await.unwrap();
+        driver.disconnect(session).await.unwrap();
+        assert_ne!(journal(std::fs::read(&absent).unwrap()), before);
+    }
+
+    #[tokio::test]
+    async fn a_value_is_shown_whatever_its_column_declares() {
+        let (driver, session, namespace) = memory().await;
+        for sql in [
+            "CREATE TABLE sqlitedata (flag BOOLEAN, txt TEXT)",
+            "INSERT INTO sqlitedata VALUES (1, 'a'), (2, CAST(x'ff41' AS TEXT)), (NULL, NULL)",
+        ] {
+            driver.execute(session, sql, QueryId::new()).await.unwrap();
+        }
+        let read = driver
+            .execute(session, "SELECT * FROM sqlitedata", QueryId::new())
+            .await
+            .unwrap();
+        let rows: Vec<_> = read.rows.into_iter().map(|row| row.values).collect();
+        assert_eq!(
+            rows,
+            [
+                [Value::Bool(true), Value::Text("a".into())],
+                [Value::Int(2), Value::Bytes(vec![0xff, 0x41])],
+                [Value::Null, Value::Null],
+            ]
+        );
+        let listed = driver
+            .list_collections(session, &namespace, CollectionListOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(listed.collections[0].name, "sqlitedata");
+    }
+
+    #[tokio::test]
+    async fn a_trigger_is_described_by_its_header() {
+        let (driver, session, namespace) = memory().await;
+        for sql in [
+            "CREATE TABLE t (id INT)",
+            "CREATE TABLE log (what TEXT)",
+            "CREATE TRIGGER del /* INSERT */ AFTER DELETE ON t \
+             BEGIN INSERT INTO log VALUES ('gone'); UPDATE log SET what = 'x'; END",
+            "CREATE TRIGGER IF NOT EXISTS main.\"an \"\"after\"\" insert\" UPDATE OF id ON t \
+             BEGIN DELETE FROM log; END",
+        ] {
+            driver.execute(session, sql, QueryId::new()).await.unwrap();
+        }
+        let triggers = driver
+            .list_triggers(session, &namespace, TriggerListOptions::default())
+            .await
+            .unwrap()
+            .triggers;
+        assert_eq!(triggers[0].timing, TriggerTiming::Before);
+        assert_eq!(triggers[0].events, [TriggerEvent::Update]);
+        assert_eq!(triggers[1].timing, TriggerTiming::After);
+        assert_eq!(triggers[1].events, [TriggerEvent::Delete]);
+
+        let source = driver
+            .get_trigger_definition(session, &namespace, "del")
+            .await
+            .unwrap();
+        assert_eq!(source.table_name, "t");
+        assert!(source.definition.starts_with("CREATE TRIGGER del"));
+        assert!(
+            driver
+                .get_trigger_definition(session, &namespace, "absent")
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_number_of_collections_includes_the_views() {
+        let (driver, session, namespace) = memory().await;
+        for sql in [
+            "CREATE TABLE t (id INT)",
+            "CREATE VIEW v AS SELECT id FROM t",
+        ] {
+            driver.execute(session, sql, QueryId::new()).await.unwrap();
+        }
+        let listed = driver
+            .list_collections(session, &namespace, CollectionListOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(listed.total_count as usize, listed.collections.len());
     }
 
     #[tokio::test]
@@ -2758,6 +3215,37 @@ mod tests {
         assert_eq!(result.rows.len(), 0);
 
         driver.disconnect(session_id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_script_that_fails_does_not_keep_its_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let driver = SqliteDriver::new();
+        let config = ConnectionConfig {
+            driver: "sqlite".into(),
+            host: dir.path().join("script.db").display().to_string(),
+            ..Default::default()
+        };
+        std::fs::File::create(&config.host).unwrap();
+        let session = driver.connect(&config).await.unwrap();
+        let run = |sql: &'static str| driver.execute(session, sql, QueryId::new());
+        run("CREATE TABLE t(id INTEGER PRIMARY KEY)").await.unwrap();
+        run("BEGIN; INSERT INTO t VALUES (1); INSERT INTO t VALUES (1); COMMIT;")
+            .await
+            .unwrap_err();
+        // On any connection of the pool, and nothing of the script remains.
+        for _ in 0..4 {
+            run("INSERT INTO t(id) SELECT coalesce(max(id), 10) + 1 FROM t")
+                .await
+                .unwrap();
+        }
+        let rows = run("SELECT count(*), min(id) FROM t").await.unwrap().rows;
+        assert!(matches!(
+            rows[0].values[..],
+            [Value::Int(4), Value::Int(11)]
+        ));
+        run("BEGIN; DELETE FROM t; COMMIT;").await.unwrap();
+        driver.disconnect(session).await.unwrap();
     }
 
     /// A column declared without a type leaves SQLx unable to infer a static

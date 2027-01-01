@@ -108,7 +108,7 @@ describe('generateDiffSqlPatch', () => {
     ).toThrow(/ambiguous/i);
   });
 
-  it('doubles backslashes for MySQL-family literals so data cannot close the string', () => {
+  it('writes a backslash for MySQL so that no session reads it as an escape', () => {
     const payload = "x\\'; DROP TABLE orders; -- ";
     const diff = compareResults(
       makeResult(['id', 'label'], []),
@@ -121,7 +121,9 @@ describe('generateDiffSqlPatch', () => {
       dialect: Driver.Mysql,
       keyColumns: ['id'],
     });
-    expect(mysql.sql).toContain("VALUES (1, 'x\\\\''; DROP TABLE orders; -- ');");
+    expect(mysql.sql).toContain(
+      "VALUES (1, _utf8mb4 X'785c273b2044524f50205441424c45206f72646572733b202d2d20');"
+    );
 
     const postgres = generateDiffSqlPatch(diff, {
       tableName: 'orders',

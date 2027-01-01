@@ -16,7 +16,9 @@
     "ssoFailed": "SSO 登录失败：{{error}}",
     "submitting": "请稍候…",
     "forgotPassword": "忘记密码？",
-    "forgotPasswordHelp": "请联系管理员重置您的密码。"
+    "forgotPasswordHelp": "请联系管理员重置您的密码。",
+    "serverToken": "服务器令牌",
+    "serverTokenHint": "服务器上 QORE_SERVER_TOKEN 的值。"
   },
   "cache": {
     "title": "查询结果缓存",
@@ -98,7 +100,9 @@
       "grantCta": "授予权限",
       "cellActions": "单元格操作",
       "cellRenderers": "单元格渲染器",
-      "allColumns": "所有列"
+      "allColumns": "所有列",
+      "signed": "已签名",
+      "unsigned": "未签名"
     },
     "themes": {
       "title": "插件主题",
@@ -147,7 +151,8 @@
           "title": "读取已配置的密钥",
           "description": "读取你在插件详情中配置的命名密钥。"
         }
-      }
+      },
+      "privateNetworksWarning": "⚠ 此插件请求访问内部地址（环回、专用网络、云元数据）。"
     },
     "secrets": {
       "saved": "密钥已保存",
@@ -218,7 +223,8 @@
     "discard": "放弃",
     "missingConnection": "未找到已保存的连接。",
     "restoreFailed": "恢复会话失败。",
-    "differentWorkspace": "上一个会话属于不同的工作区。请切换到该工作区以恢复它。"
+    "differentWorkspace": "上一个会话属于不同的工作区。请切换到该工作区以恢复它。",
+    "notebookToReopen": "无法重新读取笔记本“{{name}}”：请从文件中重新打开。"
   },
   "updates": {
     "available": "更新 {{version}} 可用",
@@ -283,6 +289,7 @@
     "updateSuccess": "连接已更新",
     "failedRetrieveCredentials": "获取凭据失败",
     "failedRetrieveCredentialsEdit": "获取编辑凭据失败",
+    "destinationChanged": "自保存密码以来，此连接的服务器已更改。请核对后重新输入密码，包括 SSH 和代理的密码。",
     "menu": {
       "testConnection": "测试连接",
       "edit": "编辑",
@@ -299,7 +306,8 @@
       "backup": "备份数据库…",
       "restore": "从备份恢复…",
       "credentialLoadFail": "加载连接详情失败",
-      "testTitleSuccess": "连接到 {{name}} 成功！"
+      "testTitleSuccess": "连接到 {{name}} 成功！",
+      "disconnect": "断开连接"
     },
     "url": {
       "useUrl": "使用 URL/DSN 连接",
@@ -458,6 +466,15 @@
       "clientCertHint": "提交给服务器的 PEM 证书（sslcert）。",
       "clientKey": "客户端私钥",
       "clientKeyHint": "与客户端证书匹配的未加密 PEM 私钥（sslkey）。"
+    },
+    "createFile": "新建数据库文件",
+    "unavailable": {
+      "connecting": "正在连接 {{name}}…",
+      "title": "{{name}} 未连接",
+      "description": "为避免显示其他连接的数据，此标签页保持隐藏。",
+      "retry": "重新连接",
+      "copyQuery": "复制查询",
+      "unknown": "此标签页的连接"
     }
   },
   "sidebar": {
@@ -631,10 +648,6 @@
     "notebooks": {
       "name": "笔记本",
       "description": "在单个文档中组合 SQL 查询和 Markdown 文档"
-    },
-    "virtualRelations": {
-      "name": "虚拟关系",
-      "description": "为没有约束的表定义自定义外键关系"
     },
     "sandbox": {
       "name": "沙盒模式",
@@ -944,7 +957,6 @@
       "featureNames": {
         "sandbox": "SQL 沙盒",
         "visual_diff": "可视化数据对比",
-        "er_diagram": "ER 图",
         "profiling": "查询性能分析",
         "custom_safety_rules": "自定义安全规则",
         "audit_advanced": "高级审计日志",
@@ -952,7 +964,6 @@
         "export_xlsx": "XLSX 导出",
         "export_parquet": "Parquet 导出",
         "query_library_advanced": "高级查询库",
-        "virtual_relations_auto_suggest": "自动建议虚拟关系",
         "data_time_travel": "数据时间旅行",
         "bulk_edit_unlimited": "无限批量编辑",
         "data_contracts": "数据合约",
@@ -961,7 +972,9 @@
         "index_suggestions": "索引建议",
         "schema_diff": "架构差异",
         "query_replay": "查询重放",
-        "column_masking": "列脱敏"
+        "column_masking": "列脱敏",
+        "branches": "无限本地分支",
+        "federation": "跨数据库联合查询"
       },
       "devOverrideTitle": "开发许可证覆盖",
       "devOverrideDescription": "覆盖许可证等级以进行开发测试。应用重启后重置。",
@@ -1156,7 +1169,7 @@
     "localData": {
       "title": "本地数据与磁盘空间",
       "description": "按类别查看 app_data_dir 的磁盘占用情况并按需清理本地数据。",
-      "securityNotice": "vault.enc 中的凭据与共享导出均使用 AES-256-GCM 静态加密。以下类别以本地文件存储，具有密钥脱敏与保留上限控制。",
+      "securityNotice": "密码保存在系统钥匙串中，绝不会写入这些文件。以下类别为未加密的本地文件；日志在保存时已去除密钥，并设有保留上限。",
       "totalUsage": "本地总占用：{{size}}",
       "fileCount": "{{count}} 个文件",
       "purge": "清理",
@@ -1185,6 +1198,10 @@
         "ai_models": {
           "title": "本地 AI 运行时与模型",
           "description": "已下载并经 SHA-256 校验的 Qore AI Local 运行时与 GGUF 模型权重 (ai-local/)。"
+        },
+        "branches": {
+          "title": "本地分支",
+          "description": "SQLite 和 DuckDB 数据库的副本（branches/），保留到您删除为止。清除会删除所有项目的所有分支。"
         }
       }
     }
@@ -1264,7 +1281,13 @@
     "diagramShowColumns": "显示另外 {{count}} 列",
     "diagramHideColumns": "显示更少列",
     "diagramEmpty": "没有可用于图表的表",
-    "diagramNoRelations": "未检测到关系"
+    "diagramNoRelations": "未检测到关系",
+    "actions": "操作",
+    "browseTables": "浏览所有表",
+    "createFirstTable": "创建第一个表",
+    "emptyHint": "创建表或打开 SQL 编辑器即可开始。",
+    "quickActions": "快捷操作",
+    "recentTables": "最近打开"
   },
   "connectionDashboard": {
     "title": "已连接到 {{name}}",
@@ -1370,7 +1393,13 @@
         "date": "日期",
         "null": "NULL"
       }
-    }
+    },
+    "success": "查询已执行，用时 {{time}} 毫秒",
+    "explainOneStatement": "执行计划一次只针对一条语句：请选中该语句或将光标置于其中。",
+    "redactedTitle": "缺少值",
+    "redactedText": "历史记录已将此查询中的值替换为 [REDACTED]。如果直接运行，将使用该文本而不是原来的值。",
+    "redactedRun": "仍然运行",
+    "cancelFailed": "无法取消查询"
   },
   "results": {
     "affectedRows": "{{count}} 行受影响，耗时 {{time}}毫秒",
@@ -1485,6 +1514,7 @@
     "updateConfirmDescription": "您即将更新 {{table}} 中的 {{column}}。",
     "updateConfirmLabel": "更新值",
     "updateSuccess": "行更新成功",
+    "rowNotFound": "没有更改任何行：该行已不存在、其键已更改，或触发器替换了该操作。请刷新表格。",
     "updateReloaded": "更改已保存。正在重新加载表格以保持视图一致。",
     "updateError": "更新行失败",
     "updateNoPrimaryKey": "内联编辑需要主键",
@@ -1531,7 +1561,8 @@
       "order_changedTooltip": "排序列值已更改；在下次刷新前保持当前位置固定显示。",
       "inserted": "新插入",
       "insertedTooltip": "本地新插入的行在下次刷新前固定在已加载页面顶部。"
-    }
+    },
+    "copySuccess": "已复制到剪贴板"
   },
   "export": {
     "dialogTitle": "流式导出",
@@ -1579,51 +1610,51 @@
     "cancelFailed": "取消导出失败"
   },
   "share": {
-    "dialogTitle": "Generate share link",
-    "fileName": "File name",
+    "dialogTitle": "生成分享链接",
+    "fileName": "文件名",
     "fileNamePlaceholder": "shared-results",
-    "fileNameRequired": "File name is required",
-    "warningTitle": "External upload",
-    "warningBody": "This export will leave your machine and be sent to the configured temporary sharing service.",
-    "confirmUpload": "I understand that this export will be uploaded outside QoreDB.",
-    "confirmRequired": "Please confirm the external upload before continuing.",
-    "generateLink": "Generate link",
-    "submitting": "Generating...",
-    "providerRequired": "Configure a share provider before generating links.",
-    "noSession": "No active session available for sharing.",
-    "prepareFailed": "Failed to prepare the share export.",
-    "exportFailed": "Failed to export data for sharing.",
-    "exportCancelled": "The share export was cancelled.",
-    "uploading": "Uploading export to share provider...",
-    "failed": "Failed to generate share link.",
-    "success": "Share link ready",
-    "successCopied": "Share link copied",
-    "open": "Open link",
+    "fileNameRequired": "文件名为必填项",
+    "warningTitle": "上传到外部服务",
+    "warningBody": "此导出将离开本机，并发送到已配置的临时分享服务。",
+    "confirmUpload": "我了解此导出将被上传到 QoreDB 之外。",
+    "confirmRequired": "请先确认上传到外部服务，然后再继续。",
+    "generateLink": "生成链接",
+    "submitting": "正在生成…",
+    "providerRequired": "请先配置分享提供商，再生成链接。",
+    "noSession": "没有可用于分享的活动会话。",
+    "prepareFailed": "准备分享导出失败。",
+    "exportFailed": "导出要分享的数据失败。",
+    "exportCancelled": "分享导出已取消。",
+    "uploading": "正在将导出上传到分享提供商…",
+    "failed": "生成分享链接失败。",
+    "success": "分享链接已就绪",
+    "successCopied": "分享链接已复制",
+    "open": "打开链接",
     "settings": {
-      "title": "Share links",
-      "description": "Configure an optional temporary upload provider for shareable export links.",
-      "enabled": "Enable temporary share links",
-      "enabledDescription": "Allows QoreDB to upload exports to the configured sharing provider.",
-      "providerName": "Provider name",
-      "providerNamePlaceholder": "My temporary share service",
-      "uploadUrl": "Upload URL",
+      "title": "分享链接",
+      "description": "配置可选的临时上传提供商，用于生成可分享的导出链接。",
+      "enabled": "启用临时分享链接",
+      "enabledDescription": "允许 QoreDB 将导出上传到已配置的分享提供商。",
+      "providerName": "提供商名称",
+      "providerNamePlaceholder": "我的临时分享服务",
+      "uploadUrl": "上传 URL",
       "uploadUrlPlaceholder": "https://share.example.com/upload",
-      "method": "HTTP method",
-      "bodyMode": "Request body",
+      "method": "HTTP 方法",
+      "bodyMode": "请求体",
       "bodyModeMultipart": "Multipart form-data",
-      "bodyModeBinary": "Raw binary body",
-      "fileField": "Multipart field name",
+      "bodyModeBinary": "原始二进制",
+      "fileField": "multipart 字段名",
       "fileFieldPlaceholder": "file",
-      "responsePath": "Response URL path",
+      "responsePath": "响应中的 URL 路径",
       "responsePathPlaceholder": "url",
-      "tokenTitle": "Bearer token",
-      "tokenOptional": "Optional. Saved securely in the OS keyring.",
-      "tokenConfigured": "Token configured in the OS keyring.",
-      "tokenPlaceholder": "Paste provider token",
-      "tokenSaveError": "Failed to save share token",
-      "tokenDeleteError": "Failed to delete share token",
-      "responseHint": "Leave the response path empty if the provider returns the final URL as plain text. Use dot notation such as link.url for JSON responses.",
-      "ready": "Ready"
+      "tokenTitle": "Bearer 令牌",
+      "tokenOptional": "可选。安全保存在系统钥匙串中。",
+      "tokenConfigured": "令牌已保存在系统钥匙串中。",
+      "tokenPlaceholder": "粘贴提供商的令牌",
+      "tokenSaveError": "保存分享令牌失败",
+      "tokenDeleteError": "删除分享令牌失败",
+      "responseHint": "如果提供商以纯文本返回最终 URL，请将响应路径留空。对于 JSON 响应，请使用点号表示法，例如 link.url。",
+      "ready": "就绪"
     }
   },
   "rowModal": {
@@ -1639,7 +1670,9 @@
     "addCustomField": "添加自定义字段",
     "fieldName": "字段名",
     "fieldType": "字段类型",
-    "fieldNamePlaceholder": "我的新字段"
+    "fieldNamePlaceholder": "我的新字段",
+    "customFields": "自定义字段",
+    "fieldExists": "已存在同名字段。"
   },
   "database": {
     "newTitle": "新建数据库",
@@ -1666,7 +1699,9 @@
     "charsetPlaceholder": "服务器默认",
     "collationLabel": "排序规则",
     "collationPlaceholder": "字符集默认",
-    "loadingOptions": "正在加载选项…"
+    "loadingOptions": "正在加载选项…",
+    "permissionDenied": "权限不足",
+    "permissionDeniedHint": "该用户需要创建数据库的权限。请联系管理员，或使用其他用户连接。"
   },
   "common": {
     "contextChanged": "上下文已更改。请重新执行操作。",
@@ -1701,7 +1736,12 @@
     "noResults": "未找到结果",
     "copied": "已复制",
     "none": "无",
-    "remove": "移除"
+    "remove": "移除",
+    "edit": "编辑",
+    "refresh": "刷新",
+    "retry": "重试",
+    "search": "搜索",
+    "next": "下一步"
   },
   "environment": {
     "label": "环境",
@@ -1731,7 +1771,12 @@
     "session": "会话",
     "noSession": "无活动会话",
     "transactionActive": "事务进行中",
-    "transactionStatements": "{{count}} 条语句待处理"
+    "transactionStatements": "{{count}} 条语句待处理",
+    "disconnectedAfterIdle": "闲置 30 分钟后已断开连接。",
+    "disconnectTitle": "断开连接？",
+    "disconnectConfirm": "断开连接",
+    "disconnectTransaction": "此连接上有一个未结束的事务，其更改将会丢失。",
+    "disconnectWorking": "此连接上仍有查询、导入或导出正在运行，它将被中断。"
   },
   "help": {
     "keepResults": "启用后，之前的查询结果将保留在编辑器下方的单独标签页中。适用于比较多个查询的结果。",
@@ -1777,7 +1822,7 @@
     }
   },
   "whatsNew": {
-    "title": "新功能",
+    "title": "QoreDB {{version}} 新功能",
     "titleWithVersion": "v{{version}} 的新功能",
     "subtitle": "快速了解上次使用以来的变化。",
     "dismiss": "知道了",
@@ -1828,7 +1873,8 @@
     "toggleSandbox": "切换沙盒模式",
     "pressToClose": "按 ? 或 Esc 关闭",
     "exitZenMode": "退出专注模式",
-    "aiInlineEdit": "行内 AI 编辑"
+    "aiInlineEdit": "行内 AI 编辑",
+    "toggleSidebar": "显示或隐藏侧边栏"
   },
   "toolbar": {
     "moreActions": "更多操作",
@@ -1870,7 +1916,10 @@
     "exportDiagnostic": "导出诊断日志（完整）",
     "exportSuccess": "日志已导出：{{name}}",
     "exportScrubbed": "凭据、令牌和您的主目录路径已在写入文件前移除。",
-    "exportError": "导出日志失败"
+    "exportError": "导出日志失败",
+    "noLogsHint": "本机诊断和崩溃信息仍会记录到磁盘，并包含在诊断导出中。",
+    "openFolder": "打开日志文件夹",
+    "openFolderError": "无法打开日志文件夹"
   },
   "paginationDiagnostics": {
     "title": "分页诊断",
@@ -1942,7 +1991,8 @@
       "empty": "没有映射字段",
       "failed": "无法加载映射",
       "subfield": "{{type}} 子字段"
-    }
+    },
+    "sequences": "序列"
   },
   "createTable": {
     "title": "创建表",
@@ -2088,20 +2138,21 @@
     "updateSuccess": "文档更新成功",
     "deleteConfirm": "确定要删除此文档吗？",
     "idLabel": "文档 ID (_id)",
-    "jsonLabel": "JSON 文档"
+    "jsonLabel": "JSON 文档",
+    "noTarget": "请先在查询中指明数据库和集合。"
   },
   "onboarding": {
     "skip": "跳过",
     "welcome": {
       "title": "欢迎使用 QoreDB",
       "subtitle": "面向现代开发者的通用数据库客户端。",
-      "tagline": "16 种驱动 · SQL + NoSQL · Rust 驱动 · 本地优先",
+      "tagline": "34 种驱动 · SQL + NoSQL · Rust 驱动 · 本地优先",
       "next": "开始导览"
     },
     "capabilities": {
       "title": "QoreDB 能做什么",
       "subtitle": "一款应用覆盖完整的数据库工作流 — 无需在多个工具间切换。",
-      "driversTitle": "16 种原生驱动",
+      "driversTitle": "34 种原生驱动",
       "driversDesc": "PostgreSQL、MySQL、SQL Server、SQLite、DuckDB、CockroachDB、ClickHouse、MongoDB、Redis 等。",
       "aiTitle": "AI 助手",
       "aiDesc": "结合完整的 Schema 上下文生成、修复和解释 SQL/MQL。支持自带 OpenAI、Anthropic 或本地 Ollama 密钥。",
@@ -2114,7 +2165,7 @@
       "title": "本地优先，默认安全",
       "subtitle": "生产数据需要谨慎的工具。以下是 QoreDB 的保护方式。",
       "vaultTitle": "凭据存储于系统密钥链",
-      "vaultDesc": "密码通过 Argon2 加密后存储在系统保管库中，从不以明文形式写入磁盘。",
+      "vaultDesc": "密码存储在系统钥匙串中，从不以明文形式写入磁盘。",
       "guardsTitle": "生产安全规则",
       "guardsDesc": "危险查询在生产环境中会被检测并需要二次确认。任意连接均可一键切换为只读模式。",
       "sandboxTitle": "沙盒模式",
@@ -2127,14 +2178,14 @@
       "subtitle": "QoreDB 是开源软件。Pro 专为能带来实际价值的工作负载而设计。",
       "freeLabel": "免费版",
       "freeFor": "个人项目与探索",
-      "freeBullet1": "全部 16 种数据库驱动",
+      "freeBullet1": "全部 34 种数据库驱动",
       "freeBullet2": "查询编辑器、笔记本、ER 图",
-      "freeBullet3": "自带 AI 密钥",
+      "freeBullet3": "迁移、查询库和全局搜索",
       "proLabel": "Pro",
       "proFor": "专业工作使用",
       "proBullet1": "沙盒模式、数据时间旅行、可视化差异对比",
       "proBullet2": "高级审计日志、性能分析、自定义安全规则",
-      "proBullet3": "数据合约、即时数据 API、高级导出",
+      "proBullet3": "使用自带密钥的 AI、跨数据库查询、即时数据 API",
       "footnote": "Pro 为一次性付款，永久授权。Team 为按席位订阅。"
     },
     "workspace": {
@@ -2549,7 +2600,6 @@
       "file": {
         "label": "文件",
         "newConnection": "新建连接",
-        "newWindow": "新建窗口",
         "openNotebook": "打开笔记本…",
         "settings": "设置",
         "quit": "退出"
@@ -2564,9 +2614,7 @@
       "data": {
         "label": "数据",
         "refresh": "刷新表",
-        "import": "导入…",
-        "export": "导出…",
-        "commit": "提交事务"
+        "export": "导出…"
       },
       "tools": {
         "label": "工具",
@@ -2787,26 +2835,19 @@
           "bullet2": "检测新增、删除和修改的单元格",
           "bullet3": "将差异导出为 CSV、JSON 或 SQL 补丁"
         },
-        "er_diagram": {
-          "title": "ER 图",
-          "description": "以交互式图表可视化表、外键和关系。",
-          "bullet1": "任意 Schema 大小的自动布局",
-          "bullet2": "点击跳转到指定表",
-          "bullet3": "导出为 PNG 或 SVG"
-        },
         "audit_advanced": {
           "title": "高级审计日志",
-          "description": "跟踪工作区中的每条查询、数据变更和连接操作。",
-          "bullet1": "无限历史记录（免费版上限 50 条）",
-          "bullet2": "按用户、驱动、严重级别筛选",
+          "description": "保存从 QoreDB 执行的所有查询和更改，并可搜索。",
+          "bullet1": "查找同一查询的所有执行记录",
+          "bullet2": "按环境、状态和文本筛选",
           "bullet3": "导出为 CSV 或 JSON"
         },
         "profiling": {
           "title": "查询性能分析",
-          "description": "每条查询的耗时、执行计划和资源建议。",
-          "bullet1": "EXPLAIN ANALYZE 并排显示",
+          "description": "您所运行查询的响应时间、慢查询和趋势。",
+          "bullet1": "延迟百分位数与慢查询",
           "bullet2": "检测缺失索引",
-          "bullet3": "跨时间对比运行结果"
+          "bullet3": "标记变慢的查询"
         },
         "ai": {
           "title": "AI 助手",
@@ -2818,14 +2859,14 @@
         "export_xlsx": {
           "title": "Excel 导出",
           "description": "将结果直接导出为带格式的原生 .xlsx 文件。",
-          "bullet1": "多工作表导出",
+          "bullet1": "可直接在 Excel 和 LibreOffice 中打开",
           "bullet2": "类型感知列",
           "bullet3": "流式处理大型结果集"
         },
         "export_parquet": {
           "title": "Parquet 导出",
           "description": "导出为列式 Parquet 格式，适用于分析流水线。",
-          "bullet1": "支持 Snappy、gzip、zstd 压缩",
+          "bullet1": "Snappy 压缩",
           "bullet2": "保留带类型的 Schema",
           "bullet3": "分块流式传输"
         },
@@ -2838,43 +2879,36 @@
         },
         "query_library_advanced": {
           "title": "高级查询库",
-          "description": "整理、搜索并参数化已保存的查询。",
-          "bullet1": "文件夹、标签、代码片段",
-          "bullet2": "变量与提示词",
-          "bullet3": "可在团队内共享"
-        },
-        "virtual_relations_auto_suggest": {
-          "title": "自动建议关系",
-          "description": "在 Schema 未声明外键时自动检测可能的外键关系。",
-          "bullet1": "跨表启发式匹配",
-          "bullet2": "确认后持久化为虚拟关系",
-          "bullet3": "增强 ER 图和 JOIN 工作流"
+          "description": "整理并参数化已保存的查询。",
+          "bullet1": "文件夹与标签",
+          "bullet2": "带类型和默认值的变量",
+          "bullet3": "导入和导出以便共享"
         },
         "data_time_travel": {
           "title": "数据时间旅行",
-          "description": "检查、对比并还原表的历史状态。",
-          "bullet1": "按需快照",
-          "bullet2": "按时间点浏览",
-          "bullet3": "还原行或整张表"
+          "description": "您在 QoreDB 中更改的行的历史，包含更改前后的值。",
+          "bullet1": "按表和按行的时间线",
+          "bullet2": "执行前可审阅的回滚 SQL",
+          "bullet3": "适用于 PostgreSQL、兼容数据库和 SQLite"
         },
         "bulk_edit_unlimited": {
           "title": "无限批量编辑",
           "description": "一次批量编辑数百行 — 免费版上限为 5 行。",
           "bullet1": "安全批量更新",
           "bullet2": "提交前预览",
-          "bullet3": "一键回滚"
+          "bullet3": "为整个选区设置同一个值"
         },
         "data_contracts": {
           "title": "数据合约",
-          "description": "在数据库间定义并强制执行 Schema 不变量。",
-          "bullet1": "尽早发现破坏性变更",
-          "bullet2": "每次连接时运行检查",
-          "bullet3": "跨版本进行版本管理"
+          "description": "定义数据必须遵守的规则并进行检查。",
+          "bullet1": "唯一性、范围、外键、自定义 SQL",
+          "bullet2": "在表格中编辑后重新检查",
+          "bullet3": "通过 Git 共享的 YAML 文件"
         },
         "instant_api": {
           "title": "即时数据 API",
-          "description": "在本地将任意表暴露为 REST 或 GraphQL 端点。",
-          "bullet1": "零配置",
+          "description": "在本地将查询暴露为 REST 端点。",
+          "bullet1": "每个端点独立令牌，并提供 OpenAPI 文档",
           "bullet2": "默认只读",
           "bullet3": "非常适合原型和演示"
         },
@@ -2891,13 +2925,26 @@
           "bullet1": "隐藏、部分或哈希模式，并自动检测敏感列名",
           "bullet2": "作用于所有返回行的路径，包括 MCP 和 CLI",
           "bullet3": "代理无法通过过滤、排序或别名读回脱敏列"
+        },
+        "branches": {
+          "title": "充分利用分支",
+          "description": "保留任意数量的分支，选择要屏蔽的内容，并将更改带回原数据库。",
+          "bullet1": "SQLite 和 DuckDB 数据库的无限分支",
+          "bullet2": "逐列屏蔽规则",
+          "bullet3": "不含冲突或屏蔽值的迁移和数据脚本"
+        },
+        "federation": {
+          "title": "跨数据库查询",
+          "description": "用一条 SQL 查询关联多个连接中的表。",
+          "bullet1": "PostgreSQL、MySQL、SQL Server、SQLite、MongoDB 等",
+          "bullet2": "只读取查询用到的列",
+          "bullet3": "已遮蔽的列保持遮蔽"
         }
       }
     },
     "features": {
       "sandbox": "沙盒模式需要 Pro 许可证。",
       "visual_diff": "可视化数据对比需要 Pro 许可证。",
-      "er_diagram": "ER 图需要 Pro 许可证。",
       "audit_advanced": "高级审计日志需要 Pro 许可证。",
       "profiling": "查询性能分析需要 Pro 许可证。",
       "ai": "AI 助手需要 Pro 许可证。",
@@ -2905,10 +2952,10 @@
       "export_parquet": "Parquet 导出需要 Pro 许可证。",
       "custom_safety_rules": "自定义安全规则需要 Pro 许可证。",
       "query_library_advanced": "高级查询库需要 Pro 许可证。",
-      "virtual_relations_auto_suggest": "自动建议虚拟关系需要 Pro 许可证。",
       "federation": "跨数据库联合查询需要 Pro 许可证。",
       "query_replay": "查询重放需要 Pro 许可证。",
-      "column_masking": "列脱敏需要 Pro 许可证。"
+      "column_masking": "列脱敏需要 Pro 许可证。",
+      "branches": "同时拥有多个分支需要 Pro 许可证。"
     }
   },
   "proDiscovery": {
@@ -3031,7 +3078,7 @@
       "dataTitle": "与 AI 共享的数据",
       "dataDescription": "控制哪些数据库上下文可以包含在 AI 请求中。",
       "localDataNotice": "{{provider}} 在本地处理请求，不会向云端 AI 提供商发送数据。",
-      "cloudDataNotice": "架构上下文和已启用的示例数据可能会发送给 {{provider}}。",
+      "cloudDataNotice": "架构上下文、您最常用的查询（不含具体值）以及已启用的示例数据可能会发送给 {{provider}}。",
       "local": "本地",
       "configured": "已配置",
       "notConfigured": "未配置",
@@ -3261,6 +3308,8 @@
     "disable": "禁用",
     "dropTitle": "删除触发器",
     "dropConfirm": "确定要删除表“{{table}}”上的触发器“{{name}}”吗？此操作不可撤销。",
+    "disableConfirm": "触发器“{{name}}”将不再在“{{table}}”上运行。",
+    "enableConfirm": "触发器“{{name}}”将重新在“{{table}}”上运行。",
     "dropSuccess": "触发器“{{name}}”已成功删除",
     "dropFailed": "删除触发器“{{name}}”失败",
     "enableSuccess": "触发器“{{name}}”已成功启用",
@@ -3301,6 +3350,169 @@
     "incomplete": "部分表无法描述，差异可能不完整。",
     "identical": "架构完全相同。"
   },
+  "branches": {
+    "menuItem": "创建分支…",
+    "orphans": "无对应连接的分支",
+    "createTitle": "{{name}} 的新分支",
+    "createDescription": "分支是数据库的本地副本，可以随意修改。原数据库只会被读取。",
+    "dataDescription": "敏感值在复制过程中被替换，绝不会写入分支。",
+    "name": "名称",
+    "duration": "到期",
+    "durationNever": "永不",
+    "durationDays_other": "{{count}} 天后",
+    "durationHint": "过期的分支仅会被标记，绝不会自动删除。",
+    "next": "下一步",
+    "create": "创建分支",
+    "retry": "重试",
+    "creating": "正在准备复制…",
+    "copying": "正在复制 {{table}}（已完成 {{done}}/{{total}} 个表）",
+    "createdPartially": "{{name}} 已创建，但缺少部分对象",
+    "analyzing": "正在查找敏感列…",
+    "maskedColumns": "敏感列",
+    "nothingDetected": "没有看起来敏感的列名。请检查将原样复制的列。",
+    "clearColumns": "原样复制的列（{{count}}）",
+    "filterColumns": "筛选列",
+    "linkedColumns": "由外键关联，一并处理",
+    "acknowledgeClear": "我同意将设为“原样”的已检测列的真实值写入此分支。",
+    "treatmentOf": "{{column}} 的处理方式",
+    "treatment": {
+      "substitute": "替换",
+      "null": "清空",
+      "clear": "原样"
+    },
+    "reason": {
+      "detected": "根据名称检测",
+      "rule": "您的选择",
+      "connection": "由连接设置屏蔽"
+    },
+    "problem": {
+      "unsupported": "此类型无法替换，且该列不能为空。请原样复制，或放弃创建分支。",
+      "computed": "此列由原样复制的列计算得出。请改为屏蔽那些列。"
+    },
+    "createdOn": "创建于 {{date}}",
+    "expiresOn": "到期于 {{date}}",
+    "expired": "已过期",
+    "actionsOf": "{{name}} 的操作",
+    "showChanges": "查看更改",
+    "changesTitle": "更改：{{name}}",
+    "reset": "重置…",
+    "resetTitle": "重置分支",
+    "resetDescription": "{{name}} 将恢复到创建时的状态，其中的所有更改都会丢失。",
+    "resetDone": "已重置 {{name}}",
+    "resetFailed": "无法重置分支",
+    "deleteTitle": "删除分支",
+    "deleteDescription": "将删除 {{name}} 及其中的所有更改。原数据库不受影响。",
+    "deleteDone": "已删除 {{name}}",
+    "deleteFailed": "无法删除分支",
+    "changesSince": "与 {{date}} 复制的 {{source}} 相比",
+    "refresh": "刷新",
+    "comparing": "正在比较…",
+    "sections": {
+      "rows": "行",
+      "schema": "架构",
+      "return": "带回"
+    },
+    "noRowChange": "此分支中没有行被更改。",
+    "noSchemaChange": "此分支中的架构没有更改。",
+    "tables": "表",
+    "change": "更改",
+    "kind": {
+      "inserted": "新增",
+      "updated": "修改",
+      "deleted": "删除"
+    },
+    "keyColumn": "键",
+    "maskedColumn": "在此分支中已屏蔽",
+    "conflict": {
+      "changedInSource": "原数据库中也已更改",
+      "deletedInSource": "已从原数据库删除",
+      "keyTaken": "该键在原数据库中已被使用",
+      "alreadyApplied": "原数据库中已存在"
+    },
+    "tableRemoved": "此表在分支中已不存在。",
+    "keyless": {
+      "noKey": "没有主键，无法区分此表中的行。",
+      "keyChanged": "此表的键在分支中已更改：不比较其中的行。",
+      "virtual": "此表由扩展管理：不比较其中的行。"
+    },
+    "contentDiffers": "其内容已更改。",
+    "uncomparedColumns": "因类型更改而未比较的列：{{columns}}",
+    "source": {
+      "newTable": "这是新表：原数据库中没有可比较的内容。",
+      "unreachable": "无法打开原数据库：不显示冲突。",
+      "schemaChanged": "此表在原数据库中已更改：不显示冲突。",
+      "keyMasked": "此表的键已屏蔽：无法在原数据库中找到对应的行。"
+    },
+    "shownRows": "已显示 {{shown}}/{{total}} 个更改的行",
+    "loadMore": "加载更多",
+    "return": {
+      "description": "QoreDB 会编写将此分支带回原数据库的脚本。不会执行任何操作：请先检查，然后先运行迁移，再运行数据脚本。",
+      "write": "编写脚本",
+      "rewrite": "重新编写",
+      "migration": "迁移",
+      "data": "数据",
+      "copy": "复制",
+      "saveMigration": "保存为迁移",
+      "saveData": "保存文件",
+      "saved": "脚本已保存",
+      "noData": "没有需要带回的行。",
+      "included": "新增：{{inserted}} · 修改：{{updated}} · 删除：{{deleted}}",
+      "alreadyApplied": "· 原数据库中已存在：{{count}}",
+      "sourceSchemaChanged": "自创建分支以来，原数据库的架构已更改。请确认迁移仍然适用。",
+      "unmarkedMasks": "QoreDB 会排除它能识别的被屏蔽的值。手动复制到其他列的短数字或被清空的列可能会漏过，请检查脚本。",
+      "triggers": "原数据库中的这些表带有触发器：{{tables}}。它们也会执行，而分支中已包含其自身触发器写入的内容。",
+      "excluded": "未包含",
+      "typeChanged": "类型已更改：未比较",
+      "moreRows": "以及另外 {{count}} 项",
+      "table": {
+        "noKey": "没有主键",
+        "keyChanged": "键已更改",
+        "keyMasked": "键已屏蔽",
+        "sourceSchemaChanged": "原数据库中已更改",
+        "maskRenamed": "被屏蔽的列或表已被重命名或替换",
+        "virtual": "虚拟表：不比较"
+      },
+      "row": {
+        "changedInSource": "原数据库中也已更改",
+        "deletedInSource": "已从原数据库删除",
+        "keyTaken": "该键已被使用",
+        "maskedValue": "包含被屏蔽的值",
+        "unwritable": "包含 SQL 无法表示的值",
+        "emptyKey": "键为空",
+        "keyChanged": "其键已更改，被屏蔽的值会丢失",
+        "referenced": "原数据库中仍有其他行引用它",
+        "referenceExcluded": "引用了被排除的行"
+      },
+      "maskedLost": "某个已脱敏的列或表被重命名或替换。迁移会删除原始数据库中的真实值，因此不提供该迁移：请直接在原始数据库中进行此更改。"
+    },
+    "errors": {
+      "branch_busy": "分支正在使用中。请关闭其标签页或等待查询完成后重试。",
+      "branch_cancelled": "创建已取消。",
+      "branch_creation_running": "正在创建另一个分支。请等待其完成。",
+      "branch_disk_full": "磁盘空间不足，无法创建分支。",
+      "branch_key_missing": "系统钥匙串中已没有此分支的屏蔽密钥。请重新创建分支。",
+      "branch_keyring": "无法将屏蔽密钥保存到系统钥匙串。",
+      "branch_limit_reached": "免费版在所有项目中同时只保留一个分支。请先删除它再创建新的。",
+      "branch_mask_refused": "数据库约束拒绝了替换值",
+      "branch_mask_required": "无法在此处取消连接的屏蔽规则。请在连接中修改。",
+      "branch_name_invalid": "请选择 1 到 80 个字符的名称。",
+      "branch_name_taken": "此连接已有同名分支。",
+      "branch_not_found": "此分支已不存在。",
+      "branch_other_databases": "此连接附加了其他数据库。请分离后重试。",
+      "branch_plan_blocked": "某些列既不能替换也不能清空。请选择处理方式。",
+      "branch_plan_changed": "架构在此期间已更改。请重新检查各列。",
+      "branch_pro_required": "此操作需要 Pro 许可证。",
+      "branch_return_masked": "架构定义中出现被屏蔽的值。未编写脚本。",
+      "branch_return_too_large": "更改的行过多：一个脚本最多包含 50,000 行。",
+      "branch_source_missing": "找不到原数据库文件。",
+      "branch_table_keyless": "没有键，无法列出此表的行。",
+      "branch_table_missing": "此表已不存在。请刷新更改。",
+      "branch_transaction_open": "此连接上有未结束的事务。请提交或回滚后重试。",
+      "branch_unreadable": "此分支的文件已损坏，或来自较新版本的 QoreDB。",
+      "branch_unsupported": "分支适用于 SQLite 和 DuckDB 文件。",
+      "schema_capture_incomplete": "部分表无法读取。未进行任何比较。"
+    }
+  },
   "migrations": {
     "title": "迁移",
     "description": "版本化的架构迁移，通过 Git 共享。",
@@ -3339,6 +3551,7 @@
     "generate": "生成",
     "generateHint": "根据自基线以来的架构变更生成迁移。",
     "baselineCaptured": "已捕获基线",
+    "baselineUnreadable": "基线文件无法读取，因此未被替换。请在 .qoredb/baselines 中修复或删除它。",
     "baselineInfo": "基线：{{count}} 个表 · {{time}}",
     "noChanges": "自基线以来没有架构变更",
     "generated": "已生成迁移",
@@ -3428,13 +3641,16 @@
     "checkLabel": "CHECK",
     "commentLabel": "注释",
     "expressionLabel": "表达式",
-    "notCompared": "未比较，因为 QoreDB 不读取其定义：",
+    "notCompared": "未比较，或存在差异但迁移脚本不会写出：",
+    "onlyTables": "不比较视图、例程和序列。",
     "legacyBaseline": "此基线来自旧版 QoreDB：无法检测长度、CHECK 和注释的变更。请重新捕获以进行完整比较。"
   },
   "snapshots": {
     "title": "快照",
     "save": "保存为快照",
     "saving": "正在保存…",
+    "savedPartial": "已保存部分快照：缺少部分行，无法据此生成 SQL 补丁",
+    "readOnSave": "保存时会读取所有行",
     "saveSuccess": "快照已保存",
     "saveError": "保存快照失败",
     "name": "名称",
@@ -3550,6 +3766,8 @@
     "success": "成功导入 {{count}} 行",
     "partial": "已导入 {{imported}} 行，失败 {{failed}} 行",
     "failed": "导入失败",
+    "errors": "未导入的行",
+    "nothingImported": "未导入任何行",
     "noFile": "请选择文件",
     "noMapping": "没有映射的列",
     "previewError": "预览文件失败",
@@ -3597,96 +3815,94 @@
     "revealFolder": "打开文件夹",
     "revealFolderFailed": "无法打开工作区文件夹。",
     "renamePrompt": "新名称：",
-    "leave": "离开"
+    "leave": "离开",
+    "switchCloses": "打开的标签页将被关闭，未保存的文本会丢失。"
   },
   "timeTravel": {
     "rollbackIncompleteCapture": "记录不完整：无法验证行或其主键，已跳过回滚。",
     "retry": "刷新",
     "requestFailed": "无法完成此历史记录请求，请重试。",
     "scopeHint": "仅显示此连接的历史记录。无法识别连接的旧记录会保留，但不会显示。",
-    "viewHistory": "View data history",
-    "title": "Data Time-Travel",
+    "viewHistory": "查看数据历史记录",
+    "title": "数据时间旅行",
     "timeline": {
       "events": "{{count}} 个事件",
-      "title": "Timeline",
-      "noEvents": "No mutations recorded for this table",
-      "loadMore": "Load more events",
-      "insert": "Inserted",
-      "update": "Updated",
-      "delete": "Deleted",
-      "rows": "{{count}} row",
-      "rows_other": "{{count}} rows",
-      "rawSql": "Raw SQL mutation"
+      "title": "时间线",
+      "noEvents": "此表没有已记录的更改",
+      "loadMore": "加载更多事件",
+      "insert": "已插入",
+      "update": "已更新",
+      "delete": "已删除",
+      "rows": "{{count}} 行",
+      "rawSql": "直接通过 SQL 更改"
     },
     "filters": {
-      "dateRange": "Date range",
-      "from": "From",
-      "to": "To",
-      "operation": "Operation",
-      "connection": "Connection",
-      "session": "Session",
-      "environment": "Environment",
-      "allOperations": "All operations",
-      "allConnections": "All connections",
-      "allSessions": "All sessions",
-      "searchPk": "Search by primary key..."
+      "dateRange": "日期范围",
+      "from": "从",
+      "to": "至",
+      "operation": "操作",
+      "connection": "连接",
+      "session": "会话",
+      "environment": "环境",
+      "allOperations": "所有操作",
+      "allConnections": "所有连接",
+      "allSessions": "所有会话",
+      "searchPk": "按主键搜索…"
     },
     "diff": {
-      "title": "Temporal diff",
-      "selectPoints": "Select two points in time to compare",
-      "stateAtT1": "State at {{time}}",
-      "stateAtT2": "State at {{time}}",
-      "compare": "Compare",
-      "noChanges": "No changes between these points"
+      "title": "时间点对比",
+      "selectPoints": "选择两个时间点进行对比",
+      "stateAtT1": "{{time}} 时的状态",
+      "stateAtT2": "{{time}} 时的状态",
+      "compare": "比较",
+      "noChanges": "这两个时间点之间没有更改"
     },
     "rowHistory": {
-      "title": "Row history",
-      "noHistory": "No history for this row",
-      "before": "Before",
-      "after": "After",
-      "changedColumns": "Changed columns"
+      "title": "行历史记录",
+      "noHistory": "此行没有历史记录",
+      "before": "更改前",
+      "after": "更改后",
+      "changedColumns": "已更改的列"
     },
     "rollback": {
-      "title": "Rollback SQL Preview",
-      "target": "Target: {{table}} @ {{time}}",
-      "statements": "{{count}} statement",
-      "statements_other": "{{count}} statements",
-      "warnings": "{{count}} warning",
-      "warnings_other": "{{count}} warnings",
-      "reviewWarning": "Review carefully before executing!",
-      "copyToClipboard": "Copy to clipboard",
-      "openInQueryTab": "Open in Query Tab",
-      "noBeforeImage": "Row {{pk}}: no before-image available (skipped)",
-      "binaryExcluded": "Column \"{{column}}\" is binary: excluded from restore",
-      "generateRollback": "Generate rollback SQL",
-      "rollbackToPoint": "Rollback to this point"
+      "title": "回滚 SQL 预览",
+      "target": "目标：{{table}} @ {{time}}",
+      "statements": "{{count}} 条语句",
+      "warnings": "{{count}} 条警告",
+      "reviewWarning": "执行前请仔细检查！",
+      "copyToClipboard": "复制到剪贴板",
+      "openInQueryTab": "在查询标签页中打开",
+      "noBeforeImage": "行 {{pk}}：没有更改前的值（已跳过）",
+      "binaryExcluded": "列“{{column}}”为二进制数据：不参与恢复",
+      "generateRollback": "生成回滚 SQL",
+      "rollbackToPoint": "回滚到此时间点"
     },
     "toolbar": {
-      "export": "Export changelog",
-      "clear": "Clear history",
-      "clearConfirm": "This will permanently delete all recorded changes for this table. Are you sure?",
-      "settings": "Time-Travel settings"
+      "export": "导出更改记录",
+      "clear": "清除历史记录",
+      "clearConfirm": "此表的所有已记录更改将被永久删除。确定要继续吗？",
+      "settings": "Time Travel 设置"
     },
     "settings": {
-      "title": "Time-Travel",
-      "enabled": "Enable change tracking",
-      "enabledDescription": "Record before/after state for every row you edit, insert or delete.",
-      "dataWarning": "When enabled, QoreDB records the before/after values of every row you modify. This data is stored locally on your machine. Adjust retention to match your data policy.",
-      "disabled": "Time-Travel is disabled",
-      "disabledDescription": "Enable it in Settings > Data > Time-Travel to start tracking changes.",
-      "retentionDays": "Retention period (days)",
-      "retentionDaysDescription": "How long to keep change history. Set 0 for unlimited.",
-      "maxEntries": "Maximum entries",
-      "maxEntriesDescription": "Maximum number of change records before rotation.",
-      "productionOnly": "Production only",
-      "productionOnlyDescription": "Only track changes in production environments.",
-      "excludedTables": "Excluded tables",
-      "excludedTablesDescription": "Comma-separated table names to exclude from tracking (exact match)."
+      "title": "Time Travel",
+      "enabled": "启用更改跟踪",
+      "enabledDescription": "记录您编辑、插入或删除的每一行在更改前后的状态。",
+      "dataWarning": "启用后，QoreDB 会记录您修改的每一行在更改前后的值。这些数据存储在本机。请根据您的数据策略调整保留期限。",
+      "disabled": "Time Travel 已禁用",
+      "disabledDescription": "请在 设置 > 隐私 > Time Travel 中启用，以开始跟踪更改。",
+      "retentionDays": "保留期限（天）",
+      "retentionDaysDescription": "更改历史记录的保留时长。0 = 无限制。",
+      "maxEntries": "最大条目数",
+      "maxEntriesDescription": "更改记录的最大数量，超出后将删除最早的记录。",
+      "productionOnly": "仅生产环境",
+      "productionOnlyDescription": "仅跟踪生产环境中的更改。",
+      "excludedTables": "排除的表",
+      "excludedTablesDescription": "不跟踪的表名，以逗号分隔（完全匹配）。"
     },
     "empty": {
-      "title": "No change history",
-      "description": "When you edit, insert, or delete rows in this table, QoreDB will record each change here.",
-      "hint": "Only changes made through QoreDB are tracked 2014 external modifications are not captured."
+      "title": "没有更改历史记录",
+      "description": "当您编辑、插入或删除此表中的行时，QoreDB 会在此记录每次更改。",
+      "hint": "仅跟踪通过 QoreDB 进行的更改 — 不会捕获外部修改。"
     }
   },
   "mongo": {
@@ -3847,6 +4063,9 @@
     },
     "schema": {
       "notWritten": "“{{table}}”还包含以下内容，但脚本中没有：{{objects}}"
+    },
+    "data": {
+      "deleted": "将删除“{{name}}”及其数据。如果只是重命名，请改为在目标库中重命名。"
     }
   },
   "backup": {
@@ -3872,7 +4091,27 @@
     "cancel": "取消",
     "cancelling": "取消中…",
     "outputDir": "输出目录",
-    "duckdbHint": "DuckDB EXPORT DATABASE 会写入一个包含 schema.sql 以及每张表对应一个文件的目录。"
+    "duckdbHint": "DuckDB EXPORT DATABASE 会写入一个包含 schema.sql 以及每张表对应一个文件的目录。",
+    "maskingWarning": "此连接设有脱敏规则，但备份仍会包含真实值。",
+    "leftOut": {
+      "routines": "备份不包含存储过程和函数：此账户无权读取。",
+      "events": "备份不包含计划事件：此账户无权读取。"
+    },
+    "errors": {
+      "backup_blocked_by_policy": "恢复已被安全规则阻止。",
+      "backup_confirmation_required": "恢复到此连接需要确认。",
+      "backup_database_required": "此连接未设置数据库。请编辑连接并选择一个。",
+      "backup_file_unreadable": "文件不存在、为空或无法读取。",
+      "backup_in_memory": "内存数据库无法备份或恢复。",
+      "backup_incomplete": "未能完整读取数据库，已保留之前的备份。",
+      "backup_read_only": "此连接为只读，已拒绝恢复。",
+      "backup_tls_not_offered": "此连接要求 TLS，但服务器未提供。",
+      "backup_tls_unsupported": "备份工具无法应用此连接的 TLS 设置。",
+      "backup_tool_missing": "未找到备份工具。请安装，或在设置中指定其路径。",
+      "backup_truncated": "此备份不完整。未恢复任何内容。",
+      "backup_secret_option": "此连接选项包含机密信息，备份工具会将其暴露给其他程序。",
+      "backup_other_databases": "文件中不包含此数据库。"
+    }
   },
   "contracts": {
     "title": "数据契约",
@@ -3975,7 +4214,8 @@
     "confirm": {
       "deleteTitle": "删除契约 \"{{name}}\"？",
       "deleteBody": "契约文件及其历史将被永久删除。"
-    }
+    },
+    "alert": "此更改违反了合约“{{name}}”"
   },
   "instantApi": {
     "title": "Instant Data API",
@@ -4089,7 +4329,8 @@
     "confirmLabel": "输入 \"{{name}}\" 以确认",
     "start": "开始恢复",
     "completed": "恢复成功完成。",
-    "duckdbHint": "请选择之前由 EXPORT DATABASE 生成的目录。"
+    "duckdbHint": "请选择之前由 EXPORT DATABASE 生成的目录。",
+    "failed": "恢复失败（代码 {{code}}）。出错前执行的语句可能仍然生效。"
   },
   "pluginLauncher": {
     "tooltip": "插件",
@@ -4125,5 +4366,64 @@
     "dropAfter": "{{value}} 后删除",
     "noPolicy": "无策略",
     "chunks_other": "{{count}} 个分块"
+  },
+  "marketplaceSection": {
+    "title": "浏览插件",
+    "description": "浏览并安装 QoreDB 公共注册表中的插件。安装前会将每个归档的 sha256 与目录核对。",
+    "empty": "没有符合筛选条件的插件。",
+    "error": "无法访问插件市场。请检查网络连接或重试。",
+    "filter": {
+      "all": "全部",
+      "declarative": "声明式",
+      "executable": "可执行"
+    },
+    "kind": {
+      "declarative": "声明式",
+      "executable": "可执行"
+    },
+    "install": "安装",
+    "installed": "已安装",
+    "installing": "正在安装…",
+    "loading": "正在加载目录…",
+    "openOnWeb": "在网页中打开",
+    "searchPlaceholder": "搜索插件…",
+    "toast": {
+      "installed": "已安装插件“{{name}}”"
+    },
+    "unsigned": "未签名"
+  },
+  "appLock": {
+    "title": "应用锁",
+    "description": "在启动时以及闲置一段时间后要求输入密码。",
+    "scope": "密码用于保护 QoreDB 窗口；凭据仍保存在系统钥匙串中。锁定会停止 Instant Data API。忘记的密码无法找回。",
+    "delay": "闲置后锁定",
+    "never": "从不",
+    "lockNow": "立即锁定",
+    "set": "设置密码",
+    "change": "更改密码",
+    "remove": "移除密码",
+    "removeDescription": "QoreDB 将重新无需密码即可打开。",
+    "rules": "至少 12 个字符，并包含数字和符号。请妥善保管：密码无法找回。",
+    "current": "当前密码",
+    "new": "新密码",
+    "confirm": "确认新密码",
+    "password": "密码",
+    "tooShort": "密码至少需要 12 个字符。",
+    "tooSimple": "密码至少需要包含一个数字和一个符号。",
+    "mismatch": "两次输入的密码不一致。",
+    "wrongPassword": "密码错误。",
+    "checking": "正在验证…",
+    "lockedTitle": "QoreDB 已锁定",
+    "unlock": "解锁",
+    "confirmTitle": "确认密码",
+    "confirmDescription": "编辑此连接会读取其已保存的密码。",
+    "done": {
+      "set": "应用锁已启用",
+      "change": "密码已更改",
+      "remove": "应用锁已停用"
+    },
+    "minutes_other": "{{count}} 分钟",
+    "keychainUnavailable": "保存密码的系统钥匙串没有响应。请解锁钥匙串或允许 QoreDB 使用它，然后重试。",
+    "retry": "重试"
   }
 }

@@ -71,8 +71,10 @@ export function DangerConfirmDialog({
         <div className="space-y-4">
           <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
             <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-            <div className="space-y-1">
-              <span>{description}</span>
+            <div className="min-w-0 space-y-1">
+              <p className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words">
+                {description}
+              </p>
               {warningInfo && <p className="font-medium">{warningInfo}</p>}
             </div>
           </div>

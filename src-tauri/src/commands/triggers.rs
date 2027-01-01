@@ -11,7 +11,10 @@ use super::{SharedStateExt, parse_session_id};
 use crate::engine::types::{
     EventDefinition, EventOperationResult, Namespace, TriggerDefinition, TriggerOperationResult,
 };
-use crate::interceptor::{QueryExecutionResult, SafetyAction, map_environment};
+use crate::interceptor::{
+    Environment, InterceptorPipeline, QueryContext, QueryExecutionResult, SafetyAction,
+    map_environment,
+};
 
 const READ_ONLY_BLOCKED: &str = "Operation blocked: read-only mode";
 const TRIGGERS_NOT_SUPPORTED: &str = "Trigger operations are not supported by this driver";
@@ -101,6 +104,37 @@ pub async fn get_trigger_definition(
     }
 }
 
+/// The rule that only warns, or why the action is refused, which is recorded.
+fn check_safety(
+    interceptor: &InterceptorPipeline,
+    context: &QueryContext,
+) -> Result<Option<String>, String> {
+    let checked = interceptor.pre_execute(context);
+    if checked.allowed {
+        return Ok(match checked.action {
+            SafetyAction::Warn => checked.triggered_rule,
+            _ => None,
+        });
+    }
+    interceptor.post_execute(
+        context,
+        &QueryExecutionResult {
+            success: false,
+            error: checked.message.clone(),
+            execution_time_ms: 0.0,
+            row_count: None,
+        },
+        true,
+        checked.triggered_rule.as_deref(),
+    );
+    let reason = checked.message.unwrap_or_default();
+    Err(match checked.action {
+        SafetyAction::Block => format!("{SAFETY_RULE_BLOCKED}: {reason}"),
+        SafetyAction::RequireConfirmation => format!("{DANGEROUS_BLOCKED}: {reason}"),
+        SafetyAction::Warn => "Warning triggered".to_string(),
+    })
+}
+
 /// Drops a trigger with safety interceptor integration
 #[tauri::command]
 #[instrument(
@@ -179,49 +213,15 @@ pub async fn drop_trigger(
         false,
     );
 
-    let safety_result = interceptor.pre_execute(&interceptor_context);
-    if !safety_result.allowed {
-        interceptor.post_execute(
-            &interceptor_context,
-            &QueryExecutionResult {
+    let safety_warning = match check_safety(&interceptor, &interceptor_context) {
+        Ok(warning) => warning,
+        Err(error) => {
+            return Ok(TriggerDropResponse {
                 success: false,
-                error: safety_result.message.clone(),
-                execution_time_ms: 0.0,
-                row_count: None,
-            },
-            true,
-            safety_result.triggered_rule.as_deref(),
-        );
-
-        let error_msg = match safety_result.action {
-            SafetyAction::Block => {
-                format!(
-                    "{}: {}",
-                    SAFETY_RULE_BLOCKED,
-                    safety_result.message.unwrap_or_default()
-                )
-            }
-            SafetyAction::RequireConfirmation => {
-                format!(
-                    "{}: {}",
-                    DANGEROUS_BLOCKED,
-                    safety_result.message.unwrap_or_default()
-                )
-            }
-            SafetyAction::Warn => "Warning triggered".to_string(),
-        };
-
-        return Ok(TriggerDropResponse {
-            success: false,
-            result: None,
-            error: Some(error_msg),
-        });
-    }
-
-    let safety_warning = if matches!(safety_result.action, SafetyAction::Warn) {
-        safety_result.triggered_rule.clone()
-    } else {
-        None
+                result: None,
+                error: Some(error),
+            });
+        }
     };
 
     let namespace = Namespace { database, schema };
@@ -282,8 +282,23 @@ pub async fn toggle_trigger(
     trigger_name: String,
     table_name: String,
     enable: bool,
+    acknowledged_dangerous: Option<bool>,
+    confirmation_token: Option<String>,
 ) -> Result<TriggerToggleResponse, String> {
-    let session_manager = state.session_manager().await;
+    let acknowledged = crate::commands::confirmation::acknowledge_dangerous(
+        &state,
+        &session_id,
+        acknowledged_dangerous,
+        confirmation_token.as_deref(),
+    )
+    .await?;
+    let (session_manager, interceptor) = {
+        let state = state.lock().await;
+        (
+            Arc::clone(&state.session_manager),
+            Arc::clone(&state.interceptor),
+        )
+    };
     let session = parse_session_id(&session_id)?;
 
     let read_only = session_manager
@@ -311,23 +326,62 @@ pub async fn toggle_trigger(
         });
     }
 
-    let namespace = Namespace { database, schema };
-
-    match driver
-        .toggle_trigger(session, &namespace, &trigger_name, &table_name, enable)
+    let environment = session_manager
+        .get_environment(session)
         .await
-    {
-        Ok(result) => Ok(TriggerToggleResponse {
-            success: true,
-            result: Some(result),
-            error: None,
-        }),
-        Err(e) => Ok(TriggerToggleResponse {
+        .unwrap_or_else(|_| "development".to_string());
+    // The rules only warn of an ALTER, and this one changes what every write does.
+    if matches!(map_environment(&environment), Environment::Production) && !acknowledged {
+        return Ok(TriggerToggleResponse {
             success: false,
             result: None,
-            error: Some(e.sanitized_message()),
-        }),
+            error: Some(DANGEROUS_BLOCKED.to_string()),
+        });
     }
+    let action = if enable { "ENABLE" } else { "DISABLE" };
+    let interceptor_context = interceptor.build_context(
+        &session_id,
+        &format!("ALTER TABLE {table_name} {action} TRIGGER {trigger_name}"),
+        driver.driver_id(),
+        map_environment(&environment),
+        read_only,
+        acknowledged,
+        Some(&database),
+        None,
+        false,
+    );
+    let safety_warning = match check_safety(&interceptor, &interceptor_context) {
+        Ok(warning) => warning,
+        Err(error) => {
+            return Ok(TriggerToggleResponse {
+                success: false,
+                result: None,
+                error: Some(error),
+            });
+        }
+    };
+
+    let namespace = Namespace { database, schema };
+    let toggled = driver
+        .toggle_trigger(session, &namespace, &trigger_name, &table_name, enable)
+        .await
+        .map_err(|e| e.sanitized_message());
+    interceptor.post_execute(
+        &interceptor_context,
+        &QueryExecutionResult {
+            success: toggled.as_ref().is_ok_and(|result| result.success),
+            error: toggled.as_ref().err().cloned(),
+            execution_time_ms: toggled.as_ref().map_or(0.0, |r| r.execution_time_ms),
+            row_count: None,
+        },
+        false,
+        safety_warning.as_deref(),
+    );
+    Ok(TriggerToggleResponse {
+        success: toggled.is_ok(),
+        error: toggled.as_ref().err().cloned(),
+        result: toggled.ok(),
+    })
 }
 
 #[tauri::command]
@@ -454,49 +508,15 @@ pub async fn drop_event(
         false,
     );
 
-    let safety_result = interceptor.pre_execute(&interceptor_context);
-    if !safety_result.allowed {
-        interceptor.post_execute(
-            &interceptor_context,
-            &QueryExecutionResult {
+    let safety_warning = match check_safety(&interceptor, &interceptor_context) {
+        Ok(warning) => warning,
+        Err(error) => {
+            return Ok(EventDropResponse {
                 success: false,
-                error: safety_result.message.clone(),
-                execution_time_ms: 0.0,
-                row_count: None,
-            },
-            true,
-            safety_result.triggered_rule.as_deref(),
-        );
-
-        let error_msg = match safety_result.action {
-            SafetyAction::Block => {
-                format!(
-                    "{}: {}",
-                    SAFETY_RULE_BLOCKED,
-                    safety_result.message.unwrap_or_default()
-                )
-            }
-            SafetyAction::RequireConfirmation => {
-                format!(
-                    "{}: {}",
-                    DANGEROUS_BLOCKED,
-                    safety_result.message.unwrap_or_default()
-                )
-            }
-            SafetyAction::Warn => "Warning triggered".to_string(),
-        };
-
-        return Ok(EventDropResponse {
-            success: false,
-            result: None,
-            error: Some(error_msg),
-        });
-    }
-
-    let safety_warning = if matches!(safety_result.action, SafetyAction::Warn) {
-        safety_result.triggered_rule.clone()
-    } else {
-        None
+                result: None,
+                error: Some(error),
+            });
+        }
     };
 
     let namespace = Namespace { database, schema };

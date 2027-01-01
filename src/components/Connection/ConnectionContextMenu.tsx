@@ -6,6 +6,7 @@ import {
   Download,
   Eraser,
   FileCode,
+  GitBranch,
   Loader2,
   LogOut,
   Pencil,
@@ -37,10 +38,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { openBackupDialog, openImportSqlDialog, openRestoreDialog } from '@/lib/stores/modalStore';
+import {
+  openBackupDialog,
+  openCreateBranchDialog,
+  openImportSqlDialog,
+  openRestoreDialog,
+} from '@/lib/stores/modalStore';
 import { CONNECTION_BACKUP_DRIVERS } from '@/lib/tauri/backup';
 import { TRUNCATE_ALL_DRIVERS, truncateAll } from '@/lib/tauri/maintenance';
-import type { SavedConnection } from '../../lib/tauri';
+import { type SavedConnection, supportsBranches } from '../../lib/tauri';
 import { DangerConfirmDialog } from '../Guard/DangerConfirmDialog';
 import { useConnectionActions } from './useConnectionActions';
 
@@ -156,6 +162,12 @@ export function ConnectionContextMenu({
             {duplicating ? <Loader2 size={14} className="animate-spin" /> : <Copy size={14} />}
             {t('connection.menu.duplicate')}
           </ContextMenuItem>
+          {supportsBranches(connection) && (
+            <ContextMenuItem onSelect={() => openCreateBranchDialog(connection)}>
+              <GitBranch size={14} />
+              {t('branches.menuItem')}
+            </ContextMenuItem>
+          )}
           {onToggleFavorite && (
             <ContextMenuItem onSelect={() => onToggleFavorite()}>
               <Star size={14} className={isFavorite ? 'fill-current text-yellow-500' : ''} />
@@ -175,10 +187,12 @@ export function ConnectionContextMenu({
                     <Download size={14} />
                     {t('connection.menu.backup')}
                   </ContextMenuItem>
-                  <ContextMenuItem onSelect={() => openRestoreDialog(connection)}>
-                    <Upload size={14} />
-                    {t('connection.menu.restore')}
-                  </ContextMenuItem>
+                  {!connection.read_only && (
+                    <ContextMenuItem onSelect={() => openRestoreDialog(connection)}>
+                      <Upload size={14} />
+                      {t('connection.menu.restore')}
+                    </ContextMenuItem>
+                  )}
                   {canImportSql && sessionId && (
                     <ContextMenuItem
                       onSelect={() =>

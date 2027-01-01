@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { confirmDialog } from '@/lib/stores/confirmStore';
 import type { Driver } from '../lib/connection/drivers';
 import { loadContract, runContract } from '../lib/contracts';
+import { confirmationReason, isMutationQuery } from '../lib/environment';
 import { exportToHtml, exportToMarkdown } from '../lib/notebook/notebookExport';
 import { importFromMarkdown, importFromSql } from '../lib/notebook/notebookImport';
 import {
@@ -17,9 +18,9 @@ import {
 } from '../lib/notebook/notebookInterCellRef';
 import {
   clearDraft,
-  consumePendingNotebook,
   loadDraft,
   openNotebookFromFile,
+  saveCopy,
   saveDraft,
   saveNotebookToFile,
 } from '../lib/notebook/notebookIO';
@@ -34,6 +35,7 @@ import {
   type NotebookVariable,
   type QoreNotebook,
 } from '../lib/notebook/notebookTypes';
+import { getOpenNotebook, keepNotebook, type OpenNotebook } from '../lib/notebook/openNotebooks';
 import { useWorkspaceStore } from '../lib/stores/workspaceStore';
 import { cancelQuery, executeQuery, type Namespace } from '../lib/tauri';
 import { useNotebookHistory } from './useNotebookHistory';
@@ -47,9 +49,9 @@ export interface UseNotebookOptions {
   environment?: string;
   readOnly?: boolean;
   initialNotebook?: QoreNotebook;
-  initialPath?: string;
   initialQuery?: string;
   onDirtyChange?: (dirty: boolean) => void;
+  onPathChange?: (path: string | null) => void;
 }
 
 export interface UseNotebookReturn {
@@ -114,34 +116,31 @@ function withoutResults(notebook: QoreNotebook): QoreNotebook {
 }
 
 export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
-  const { tabId, sessionId, namespace, initialPath, initialQuery, onDirtyChange } = options;
+  const { tabId, sessionId, namespace, initialQuery, onDirtyChange } = options;
   const { t } = useTranslation();
   const projectId = useWorkspaceStore(state => state.projectId);
 
-  const restoredDraftRef = useRef(false);
-  const [notebook, setNotebook] = useState<QoreNotebook>(() => {
-    // Priority: provided notebook > pending (opened from file menu) > draft > new with initialQuery > empty
-    if (options.initialNotebook) return withoutResults(options.initialNotebook);
-    if (initialPath) {
-      const pending = consumePendingNotebook(initialPath);
-      if (pending) return withoutResults(pending);
-    }
+  const [initial] = useState<OpenNotebook>(() => {
+    // Priority: provided notebook > already open > draft of an earlier run > new
+    const notebook = options.initialNotebook;
+    if (notebook) return { notebook, path: null, isDirty: false };
+    const open = getOpenNotebook(tabId);
+    if (open) return open;
     const draft = loadDraft(tabId);
-    if (draft) {
-      restoredDraftRef.current = true;
-      return withoutResults(draft);
-    }
-    if (initialQuery) {
-      const nb = createEmptyNotebook();
-      nb.cells[0].source = initialQuery;
-      return nb;
-    }
-    return createEmptyNotebook();
+    if (draft) return { notebook: draft, path: null, isDirty: true };
+    const created = createEmptyNotebook();
+    if (initialQuery) created.cells[0].source = initialQuery;
+    return { notebook: created, path: null, isDirty: false };
   });
-
-  const [path, setPath] = useState<string | null>(initialPath ?? null);
-  const [isDirty, setDirtyState] = useState(restoredDraftRef.current);
-  const dirtyRef = useRef(restoredDraftRef.current);
+  const [notebook, setNotebook] = useState(() => withoutResults(initial.notebook));
+  const [path, setPathState] = useState(initial.path);
+  const pathRef = useRef(initial.path);
+  const setPath = useCallback((path: string | null) => {
+    pathRef.current = path;
+    setPathState(path);
+  }, []);
+  const [isDirty, setDirtyState] = useState(initial.isDirty);
+  const dirtyRef = useRef(initial.isDirty);
   const setIsDirty = useCallback((dirty: boolean) => {
     dirtyRef.current = dirty;
     setDirtyState(dirty);
@@ -200,10 +199,31 @@ export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
     stopExecution,
   ]);
 
+  const onPathChangeRef = useRef(options.onPathChange);
+  onPathChangeRef.current = options.onPathChange;
+  useEffect(() => {
+    onPathChangeRef.current?.(path);
+  }, [path]);
+
   // --- Sync dirty state ---
   useEffect(() => {
     onDirtyChangeRef.current?.(isDirty);
   }, [isDirty]);
+
+  useEffect(
+    () => () => {
+      keepNotebook(tabId, {
+        notebook: notebookRef.current,
+        path: pathRef.current,
+        isDirty: dirtyRef.current,
+      });
+    },
+    [tabId]
+  );
+
+  useEffect(() => {
+    if (!isDirty && (path || initialQuery)) saveCopy(tabId, notebookRef.current);
+  }, [tabId, isDirty, path, initialQuery]);
 
   // --- Auto-save draft every 30s ---
   useEffect(() => {
@@ -482,13 +502,43 @@ export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
         const resolvedSource = resolveNotebookReferences(
           cell.source,
           notebookRef.current.variables,
-          notebookRef.current.cells
+          notebookRef.current.cells,
+          options.dialect
         );
-        const response = await executeQuery(sessionId, resolvedSource, {
-          namespace: cellNamespace,
-          queryId,
-          recordable: true,
-        });
+        const production = options.environment === 'production';
+        const database = cellNamespace?.database || options.connectionDatabase;
+        const confirmed = async (reason?: string) => {
+          const accepted = await confirmDialog({
+            title: t(production ? 'environment.confirmTitle' : 'environment.dangerousQueryTitle'),
+            description: resolvedSource,
+            confirmationLabel: production ? database || 'PROD' : undefined,
+            warningInfo:
+              [reason, production && t('environment.prodWarning')].filter(Boolean).join(' | ') ||
+              undefined,
+          });
+          if (!isCurrent()) return false;
+          if (accepted) return true;
+          // The cells that follow may count on this one.
+          abortRef.current?.abort();
+          updateCell(cellId, c => ({ ...c, executionState: 'idle' }));
+          return false;
+        };
+        const changesProduction =
+          production && isMutationQuery(resolvedSource, cell.type === 'mongo' ? 'mongodb' : 'sql');
+        if (changesProduction && !(await confirmed())) return;
+        const run = (acknowledgedDangerous: boolean) =>
+          executeQuery(sessionId, resolvedSource, {
+            acknowledgedDangerous,
+            namespace: cellNamespace,
+            queryId,
+            recordable: true,
+          });
+        let response = await run(changesProduction);
+        const reason = confirmationReason(response.error);
+        if (reason !== null && !changesProduction) {
+          if (!isCurrent() || !(await confirmed(reason))) return;
+          response = await run(true);
+        }
 
         if (!isCurrent()) return;
 
@@ -529,14 +579,14 @@ export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
             ...c,
             lastResult: {
               type: 'error',
-              error: response.error ?? t('query.unknownError'),
+              error: response.error ?? t('common.unknownError'),
             },
             executionState: 'error',
             executionCount: (c.executionCount ?? 0) + 1,
             executedAt: new Date().toISOString(),
             executionTimeMs: totalTimeMs,
           }));
-          throw new Error(response.error ?? t('query.unknownError'));
+          throw new Error(response.error ?? t('common.unknownError'));
         }
       } catch (err) {
         if (!isCurrent()) return;
@@ -562,7 +612,16 @@ export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
         }
       }
     },
-    [sessionId, namespace, updateCell, t, executeContractCell]
+    [
+      sessionId,
+      namespace,
+      updateCell,
+      t,
+      executeContractCell,
+      options.dialect,
+      options.environment,
+      options.connectionDatabase,
+    ]
   );
 
   const executeCell = useCallback(
@@ -791,7 +850,7 @@ export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
         fileOperationRef.current = false;
       }
     },
-    [tabId, t, setIsDirty]
+    [tabId, t, setIsDirty, setPath]
   );
 
   const save = useCallback(() => saveToPath(path), [path, saveToPath]);
@@ -857,7 +916,7 @@ export function useNotebook(options: UseNotebookOptions): UseNotebookReturn {
         fileOperationRef.current = false;
       }
     },
-    [tabId, t, clearHistory, stopExecution, setIsDirty]
+    [tabId, t, clearHistory, stopExecution, setIsDirty, setPath]
   );
 
   const openFromFile = useCallback(() => replaceFromFile(false), [replaceFromFile]);

@@ -5,13 +5,14 @@
 //! Detects cross-database table references in SQL queries (3-part identifiers
 //! like `connection.schema.table`) and rewrites them to DuckDB temp table names.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::ops::ControlFlow;
 
 use sqlparser::ast::{
     BinaryOperator, Distinct, Expr, FunctionArg, FunctionArgExpr, FunctionArguments, GroupByExpr,
-    JoinConstraint, JoinOperator, ObjectNamePart, OrderByKind, Query, Select, SelectItem,
-    SelectItemQualifiedWildcardKind, SetExpr, Statement, TableFactor, TableWithJoins,
-    UnaryOperator, Value as AstValue,
+    Ident, JoinConstraint, JoinOperator, ObjectNamePart, OrderByKind, Query, SelectItem,
+    SelectItemQualifiedWildcardKind, SetExpr, Statement, TableAlias, TableFactor, TableWithJoins,
+    UnaryOperator, Value as AstValue, Visit, VisitMut, Visitor, VisitorMut,
 };
 use sqlparser::dialect::GenericDialect;
 use sqlparser::parser::Parser;
@@ -123,10 +124,9 @@ pub fn parse_federation_refs(
     Ok(federated_refs)
 }
 
-/// Rewrites a SQL query, replacing 3-part table references with local DuckDB temp table names.
-///
-/// `mappings` maps the original dotted name (e.g., "prod_pg.public.users") to the local alias.
-pub fn rewrite_query(sql: &str, mappings: &HashMap<String, String>) -> EngineResult<String> {
+/// Rewrites a SQL query for DuckDB, each reference reading the temp table loaded
+/// for it: two references to one table may have been fetched differently.
+pub fn rewrite_query(sql: &str, refs: &[FederatedTableRef]) -> EngineResult<String> {
     let mut statements = Parser::parse_sql(&GenericDialect {}, sql.trim())
         .map_err(|e| EngineError::syntax_error(format!("Failed to parse federation query: {e}")))?;
 
@@ -137,7 +137,18 @@ pub fn rewrite_query(sql: &str, mappings: &HashMap<String, String>) -> EngineRes
     }
 
     let statement = &mut statements[0];
-    rewrite_statement(statement, mappings);
+    let ambiguous = find_ambiguous(statement);
+    let mut rewriter = Rewriter {
+        refs,
+        next: 0,
+        ambiguous,
+    };
+    let _ = statement.visit(&mut rewriter);
+    if rewriter.next != refs.len() {
+        return Err(EngineError::internal(
+            "The sources of the federation query could not be matched",
+        ));
+    }
 
     Ok(statement.to_string())
 }
@@ -151,301 +162,190 @@ pub fn build_dotted_name(parts: &[String]) -> String {
         .join(".")
 }
 
-/// Extracts all table references from a statement as (parts, optional_alias) pairs.
-/// Walks the AST manually to find all table references in FROM/JOIN clauses.
+/// Every table reference of three parts or more, wherever it stands, in the
+/// order `rewrite_query` meets them again.
 fn extract_table_refs(statement: &Statement) -> Vec<(Vec<String>, Option<String>)> {
-    let mut refs = Vec::new();
-    if let Statement::Query(query) = statement {
-        collect_query_refs(query, &mut refs);
-    }
-    refs
-}
-
-fn collect_query_refs(query: &Query, refs: &mut Vec<(Vec<String>, Option<String>)>) {
-    collect_set_expr_refs(&query.body, refs);
-    if let Some(ref with) = query.with {
-        for cte in &with.cte_tables {
-            collect_query_refs(&cte.query, refs);
-        }
-    }
-}
-
-fn collect_set_expr_refs(set_expr: &SetExpr, refs: &mut Vec<(Vec<String>, Option<String>)>) {
-    match set_expr {
-        SetExpr::Select(select) => collect_select_refs(select, refs),
-        SetExpr::Query(query) => collect_query_refs(query, refs),
-        SetExpr::SetOperation { left, right, .. } => {
-            collect_set_expr_refs(left, refs);
-            collect_set_expr_refs(right, refs);
-        }
-        _ => {}
-    }
-}
-
-fn collect_select_refs(select: &Select, refs: &mut Vec<(Vec<String>, Option<String>)>) {
-    for twj in &select.from {
-        collect_table_factor_refs(&twj.relation, refs);
-        for join in &twj.joins {
-            collect_table_factor_refs(&join.relation, refs);
-        }
-    }
-}
-
-fn collect_table_factor_refs(factor: &TableFactor, refs: &mut Vec<(Vec<String>, Option<String>)>) {
-    match factor {
-        TableFactor::Table { name, alias, .. } => {
-            let parts = name_parts(name);
-            if parts.len() >= 3 {
-                let sql_alias = alias.as_ref().map(|a| a.name.value.clone());
-                refs.push((parts, sql_alias));
-            }
-        }
-        TableFactor::Derived { subquery, .. } => {
-            collect_query_refs(subquery, refs);
-        }
-        TableFactor::NestedJoin {
-            table_with_joins, ..
-        } => {
-            collect_table_factor_refs(&table_with_joins.relation, refs);
-            for join in &table_with_joins.joins {
-                collect_table_factor_refs(&join.relation, refs);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Recursively rewrites table references in a statement.
-fn rewrite_statement(statement: &mut Statement, mappings: &HashMap<String, String>) {
-    if let Statement::Query(query) = statement {
-        rewrite_query_ast(query, mappings);
-    }
-}
-
-fn rewrite_query_ast(query: &mut Query, mappings: &HashMap<String, String>) {
-    rewrite_set_expr(&mut query.body, mappings);
-
-    if let Some(ref mut with) = query.with {
-        for cte in &mut with.cte_tables {
-            rewrite_query_ast(&mut cte.query, mappings);
-        }
-    }
-
-    if let Some(ref mut order_by) = query.order_by {
-        if let OrderByKind::Expressions(ref mut exprs) = order_by.kind {
-            for expr_with_alias in exprs {
-                rewrite_expr(&mut expr_with_alias.expr, mappings);
-            }
-        }
-    }
-}
-
-fn rewrite_set_expr(set_expr: &mut SetExpr, mappings: &HashMap<String, String>) {
-    match set_expr {
-        SetExpr::Select(select) => rewrite_select(select, mappings),
-        SetExpr::Query(query) => rewrite_query_ast(query, mappings),
-        SetExpr::SetOperation { left, right, .. } => {
-            rewrite_set_expr(left, mappings);
-            rewrite_set_expr(right, mappings);
-        }
-        _ => {}
-    }
-}
-
-fn rewrite_select(select: &mut Select, mappings: &HashMap<String, String>) {
-    for table_with_joins in &mut select.from {
-        rewrite_table_with_joins(table_with_joins, mappings);
-    }
-
-    for item in &mut select.projection {
-        if let SelectItem::UnnamedExpr(expr) | SelectItem::ExprWithAlias { expr, .. } = item {
-            rewrite_expr(expr, mappings);
-        }
-    }
-
-    if let Some(ref mut selection) = select.selection {
-        rewrite_expr(selection, mappings);
-    }
-
-    if let sqlparser::ast::GroupByExpr::Expressions(ref mut exprs, _) = select.group_by {
-        for expr in exprs {
-            rewrite_expr(expr, mappings);
-        }
-    }
-
-    if let Some(ref mut having) = select.having {
-        rewrite_expr(having, mappings);
-    }
-}
-
-fn rewrite_table_with_joins(twj: &mut TableWithJoins, mappings: &HashMap<String, String>) {
-    rewrite_table_factor(&mut twj.relation, mappings);
-    for join in &mut twj.joins {
-        rewrite_table_factor(&mut join.relation, mappings);
-        match &mut join.join_operator {
-            JoinOperator::Join(constraint)
-            | JoinOperator::Inner(constraint)
-            | JoinOperator::Left(constraint)
-            | JoinOperator::LeftOuter(constraint)
-            | JoinOperator::Right(constraint)
-            | JoinOperator::RightOuter(constraint)
-            | JoinOperator::FullOuter(constraint)
-            | JoinOperator::Semi(constraint)
-            | JoinOperator::LeftSemi(constraint)
-            | JoinOperator::RightSemi(constraint)
-            | JoinOperator::Anti(constraint)
-            | JoinOperator::LeftAnti(constraint)
-            | JoinOperator::RightAnti(constraint) => {
-                if let JoinConstraint::On(expr) = constraint {
-                    rewrite_expr(expr, mappings);
+    struct Collector(Vec<(Vec<String>, Option<String>)>);
+    impl Visitor for Collector {
+        type Break = ();
+        fn pre_visit_table_factor(&mut self, factor: &TableFactor) -> ControlFlow<()> {
+            if let TableFactor::Table { name, alias, .. } = factor {
+                let parts = name_parts(name);
+                if parts.len() >= 3 {
+                    self.0
+                        .push((parts, alias.as_ref().map(|a| a.name.value.clone())));
                 }
             }
-            _ => {}
+            ControlFlow::Continue(())
         }
     }
+    let mut collector = Collector(Vec::new());
+    let _ = statement.visit(&mut collector);
+    collector.0
 }
 
-fn rewrite_table_factor(factor: &mut TableFactor, mappings: &HashMap<String, String>) {
-    match factor {
-        TableFactor::Table { name, .. } => {
-            let parts = name_parts(name);
-            if parts.len() >= 3 {
-                let dotted = build_dotted_name(&parts);
-                if let Some(local_alias) = mappings.get(&dotted) {
-                    name.0 = vec![ObjectNamePart::Identifier(sqlparser::ast::Ident::new(
-                        local_alias.clone(),
-                    ))];
+/// Dotted names of the sources without an alias that share the name of their
+/// table with another relation of the same FROM.
+fn find_ambiguous(statement: &Statement) -> HashSet<String> {
+    /// The tables a FROM names itself, those of its subqueries left out.
+    fn tables_of<'a>(table: &'a TableWithJoins, found: &mut Vec<&'a TableFactor>) {
+        for relation in
+            std::iter::once(&table.relation).chain(table.joins.iter().map(|j| &j.relation))
+        {
+            match relation {
+                TableFactor::NestedJoin {
+                    table_with_joins, ..
+                } => tables_of(table_with_joins, found),
+                table => found.push(table),
+            }
+        }
+    }
+
+    struct Finder(HashSet<String>);
+    impl Finder {
+        fn visit_set(&mut self, set_expr: &SetExpr) {
+            let select = match set_expr {
+                SetExpr::Select(select) => select,
+                SetExpr::SetOperation { left, right, .. } => {
+                    self.visit_set(left);
+                    return self.visit_set(right);
+                }
+                _ => return,
+            };
+            let mut factors = Vec::new();
+            for table in &select.from {
+                tables_of(table, &mut factors);
+            }
+            // What each relation is called, and its full name without an alias.
+            let names: Vec<(String, Option<String>)> = factors
+                .into_iter()
+                .filter_map(|factor| match factor {
+                    TableFactor::Table {
+                        alias: Some(alias), ..
+                    }
+                    | TableFactor::Derived {
+                        alias: Some(alias), ..
+                    } => Some((alias.name.value.to_lowercase(), None)),
+                    TableFactor::Table { name, .. } => {
+                        let parts = name_parts(name);
+                        let own = parts.last()?.to_lowercase();
+                        Some((own, Some(build_dotted_name(&parts))))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for (own, dotted) in &names {
+                if let Some(dotted) = dotted
+                    && names.iter().filter(|(other, _)| other == own).count() > 1
+                {
+                    self.0.insert(dotted.clone());
                 }
             }
         }
-        TableFactor::Derived { subquery, .. } => {
-            rewrite_query_ast(subquery, mappings);
+    }
+    impl Visitor for Finder {
+        type Break = ();
+        fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<()> {
+            self.visit_set(&query.body);
+            ControlFlow::Continue(())
         }
-        TableFactor::NestedJoin {
-            table_with_joins, ..
-        } => {
-            rewrite_table_with_joins(table_with_joins, mappings);
-        }
-        _ => {}
+    }
+    let mut finder = Finder(HashSet::new());
+    let _ = statement.visit(&mut finder);
+    finder.0
+}
+
+struct Rewriter<'a> {
+    refs: &'a [FederatedTableRef],
+    next: usize,
+    ambiguous: HashSet<String>,
+}
+
+impl Rewriter<'_> {
+    /// How the query designates a source once rewritten: the name of its table,
+    /// as SQL does, unless that does not tell it apart.
+    fn visible_name(&self, dotted: &str) -> Option<&str> {
+        let source = self.refs.iter().find(|r| ref_dotted_name(r) == dotted)?;
+        Some(match self.ambiguous.contains(dotted) {
+            true => &source.local_alias,
+            false => &source.table,
+        })
+    }
+
+    /// `alias.db[.schema].table.column`: the longest table name first, so that
+    /// the four-part names win.
+    fn shorten(&self, parts: &[Ident], min_rest: usize) -> Option<Vec<Ident>> {
+        let longest = parts.len().checked_sub(min_rest)?;
+        (3..=longest).rev().find_map(|length| {
+            let names: Vec<String> = parts[..length].iter().map(|i| i.value.clone()).collect();
+            let dotted = build_dotted_name(&names);
+            let named: Vec<&FederatedTableRef> = self
+                .refs
+                .iter()
+                .filter(|r| ref_dotted_name(r) == dotted)
+                .collect();
+            let visible = match named.as_slice() {
+                [source] if source.sql_alias.is_some() => source.sql_alias.as_deref()?,
+                // Several aliases: the full name does not say which one.
+                sources if sources.iter().all(|r| r.sql_alias.is_some()) => return None,
+                _ => self.visible_name(&dotted)?,
+            };
+            let mut short = vec![Ident::with_quote('"', visible)];
+            short.extend(parts[length..].iter().cloned());
+            Some(short)
+        })
     }
 }
 
-fn rewrite_expr(expr: &mut Expr, mappings: &HashMap<String, String>) {
-    match expr {
-        Expr::CompoundIdentifier(idents) => {
-            // Qualified column reference: alias.db[.schema].table.col (4 or 5 parts).
-            // Try the longest table prefix first so PostgreSQL 4-part names win.
-            if idents.len() >= 4 {
-                let max_prefix = idents.len() - 1;
-                let min_prefix = 3usize;
+impl VisitorMut for Rewriter<'_> {
+    type Break = ();
 
-                for prefix_len in (min_prefix..=max_prefix).rev() {
-                    let candidate: Vec<String> = idents[..prefix_len]
-                        .iter()
-                        .map(|i| i.value.to_lowercase())
-                        .collect();
-                    let dotted = candidate.join(".");
+    fn pre_visit_table_factor(&mut self, factor: &mut TableFactor) -> ControlFlow<()> {
+        if let TableFactor::Table { name, alias, .. } = factor {
+            let dotted = build_dotted_name(&name_parts(name));
+            let source = self.refs.get(self.next);
+            if let Some(source) = source.filter(|r| ref_dotted_name(r) == dotted) {
+                let local = &source.local_alias;
+                let visible = self.visible_name(&dotted).unwrap_or(local);
+                if alias.is_none() && visible != local {
+                    *alias = Some(TableAlias {
+                        explicit: true,
+                        name: Ident::with_quote('"', visible),
+                        columns: Vec::new(),
+                    });
+                }
+                name.0 = vec![ObjectNamePart::Identifier(Ident::new(local.clone()))];
+                self.next += 1;
+            }
+        }
+        ControlFlow::Continue(())
+    }
 
-                    if let Some(local_alias) = mappings.get(&dotted) {
-                        let mut new_idents = vec![sqlparser::ast::Ident::new(local_alias.clone())];
-                        new_idents.extend(idents[prefix_len..].iter().cloned());
-                        *idents = new_idents;
-                        break;
+    fn pre_visit_query(&mut self, query: &mut Query) -> ControlFlow<()> {
+        if let SetExpr::Select(select) = query.body.as_mut() {
+            for item in &mut select.projection {
+                if let SelectItem::QualifiedWildcard(
+                    SelectItemQualifiedWildcardKind::ObjectName(name),
+                    _,
+                ) = item
+                {
+                    let parts: Vec<Ident> = name_parts(name).into_iter().map(Ident::new).collect();
+                    if let Some(short) = self.shorten(&parts, 0) {
+                        name.0 = short.into_iter().map(ObjectNamePart::Identifier).collect();
                     }
                 }
             }
         }
-        Expr::BinaryOp { left, right, .. } => {
-            rewrite_expr(left, mappings);
-            rewrite_expr(right, mappings);
-        }
-        Expr::UnaryOp { expr: inner, .. } => {
-            rewrite_expr(inner, mappings);
-        }
-        Expr::Nested(inner) => {
-            rewrite_expr(inner, mappings);
-        }
-        Expr::Function(func) => {
-            if let FunctionArguments::List(ref mut arg_list) = func.args {
-                for arg in &mut arg_list.args {
-                    if let sqlparser::ast::FunctionArg::Unnamed(
-                        sqlparser::ast::FunctionArgExpr::Expr(e),
-                    ) = arg
-                    {
-                        rewrite_expr(e, mappings);
-                    }
-                }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
+        if let Expr::CompoundIdentifier(parts) = expr {
+            if let Some(short) = self.shorten(parts, 1) {
+                *parts = short;
             }
         }
-        Expr::Cast { expr: inner, .. } => {
-            rewrite_expr(inner, mappings);
-        }
-        Expr::IsNull(inner)
-        | Expr::IsNotNull(inner)
-        | Expr::IsTrue(inner)
-        | Expr::IsFalse(inner) => {
-            rewrite_expr(inner, mappings);
-        }
-        Expr::Between {
-            expr: inner,
-            low,
-            high,
-            ..
-        } => {
-            rewrite_expr(inner, mappings);
-            rewrite_expr(low, mappings);
-            rewrite_expr(high, mappings);
-        }
-        Expr::InList {
-            expr: inner, list, ..
-        } => {
-            rewrite_expr(inner, mappings);
-            for item in list {
-                rewrite_expr(item, mappings);
-            }
-        }
-        Expr::InSubquery {
-            expr: inner,
-            subquery,
-            ..
-        } => {
-            rewrite_expr(inner, mappings);
-            rewrite_query_ast(subquery, mappings);
-        }
-        Expr::Subquery(subquery) => {
-            rewrite_query_ast(subquery, mappings);
-        }
-        Expr::Case {
-            operand,
-            conditions,
-            else_result,
-            ..
-        } => {
-            if let Some(op) = operand {
-                rewrite_expr(op, mappings);
-            }
-            for case_when in conditions {
-                rewrite_expr(&mut case_when.condition, mappings);
-                rewrite_expr(&mut case_when.result, mappings);
-            }
-            if let Some(else_r) = else_result {
-                rewrite_expr(else_r, mappings);
-            }
-        }
-        Expr::Like {
-            expr: inner,
-            pattern,
-            ..
-        }
-        | Expr::ILike {
-            expr: inner,
-            pattern,
-            ..
-        } => {
-            rewrite_expr(inner, mappings);
-            rewrite_expr(pattern, mappings);
-        }
-        _ => {}
+        ControlFlow::Continue(())
     }
 }
 
@@ -570,7 +470,16 @@ pub fn analyze_source_optimizations(
         }
     }
 
-    if nullable_in_outer_join.len() != refs.len() {
+    let relations = select.from.iter().flat_map(|twj| {
+        std::iter::once(&twj.relation).chain(twj.joins.iter().map(|j| &j.relation))
+    });
+    let line_up = relations.zip(refs).all(|(relation, r)| match relation {
+        TableFactor::Table { name, .. } => {
+            build_dotted_name(&name_parts(name)) == ref_dotted_name(r)
+        }
+        _ => false,
+    });
+    if nullable_in_outer_join.len() != refs.len() || !line_up {
         return default_analysis();
     }
 
@@ -683,12 +592,12 @@ pub fn analyze_source_optimizations(
 
     let mut results = Vec::with_capacity(refs.len());
     for i in 0..refs.len() {
-        let columns = if fallback_all_columns || wildcard_source[i] || columns_per_source[i].is_empty()
-        {
-            None
-        } else {
-            Some(columns_per_source[i].clone())
-        };
+        let columns =
+            if fallback_all_columns || wildcard_source[i] || columns_per_source[i].is_empty() {
+                None
+            } else {
+                Some(columns_per_source[i].clone())
+            };
         results.push(SourceOptimizationAnalysis {
             columns,
             predicates: predicates_per_source[i].clone(),
@@ -961,10 +870,7 @@ fn resolve_compound_column(
 }
 
 /// Resolves an AST expression that is a simple column reference to `(source_idx, column_name)`.
-fn resolve_simple_column_expr(
-    expr: &Expr,
-    refs: &[FederatedTableRef],
-) -> Option<(usize, String)> {
+fn resolve_simple_column_expr(expr: &Expr, refs: &[FederatedTableRef]) -> Option<(usize, String)> {
     match expr {
         Expr::Nested(inner) => resolve_simple_column_expr(inner, refs),
         Expr::Identifier(ident) if refs.len() == 1 => Some((0, ident.value.clone())),
@@ -1186,17 +1092,7 @@ mod tests {
         let sql = "SELECT * FROM prod_pg.public.users u JOIN analytics_mongo.analytics.events e ON e.user_id = u.id";
         let refs = parse_federation_refs(sql, &aliases()).unwrap();
 
-        let mut mappings = HashMap::new();
-        for r in &refs {
-            let dotted = build_dotted_name(&[
-                r.connection_alias.clone(),
-                r.namespace.database.clone(),
-                r.table.clone(),
-            ]);
-            mappings.insert(dotted, r.local_alias.clone());
-        }
-
-        let rewritten = rewrite_query(sql, &mappings).unwrap();
+        let rewritten = rewrite_query(sql, &refs).unwrap();
         assert!(rewritten.contains("__fed_users_0"));
         assert!(rewritten.contains("__fed_events_1"));
         assert!(!rewritten.contains("prod_pg"));
@@ -1222,27 +1118,45 @@ mod tests {
         let sql = "SELECT prod_pg.testdb.public.users.email FROM prod_pg.testdb.public.users";
         let refs = parse_federation_refs(sql, &aliases()).unwrap();
 
-        let mut mappings = HashMap::new();
-        for r in &refs {
-            let dotted = if let Some(schema) = &r.namespace.schema {
-                build_dotted_name(&[
-                    r.connection_alias.clone(),
-                    r.namespace.database.clone(),
-                    schema.clone(),
-                    r.table.clone(),
-                ])
-            } else {
-                build_dotted_name(&[
-                    r.connection_alias.clone(),
-                    r.namespace.database.clone(),
-                    r.table.clone(),
-                ])
-            };
-            mappings.insert(dotted, r.local_alias.clone());
-        }
+        let rewritten = rewrite_query(sql, &refs).unwrap();
+        assert_eq!(
+            rewritten,
+            r#"SELECT "users".email FROM __fed_users_0 AS "users""#
+        );
+    }
 
-        let rewritten = rewrite_query(sql, &mappings).unwrap();
-        assert!(rewritten.contains("__fed_users_0.email"));
-        assert!(!rewritten.contains("prod_pg.testdb.public.users.email"));
+    #[test]
+    fn each_reference_reads_its_own_table() {
+        for (sql, expected) in [
+            (
+                "SELECT a.x FROM prod_pg.public.t a JOIN prod_pg.public.t b ON a.boss = b.id",
+                "SELECT a.x FROM __fed_t_0 a JOIN __fed_t_1 b ON a.boss = b.id",
+            ),
+            (
+                "SELECT t.x, prod_pg.public.t.* FROM prod_pg.public.t WHERE id IN (SELECT id FROM local_sqlite.main.u)",
+                r#"SELECT t.x, "t".* FROM __fed_t_0 AS "t" WHERE id IN (SELECT id FROM __fed_u_1 AS "u")"#,
+            ),
+            (
+                "SELECT t.x FROM prod_pg.public.t WHERE t.id IN (SELECT boss FROM prod_pg.public.t)",
+                r#"SELECT t.x FROM __fed_t_0 AS "t" WHERE t.id IN (SELECT boss FROM __fed_t_1 AS "t")"#,
+            ),
+            (
+                "SELECT 1 FROM prod_pg.a.t JOIN prod_pg.b.t ON prod_pg.a.t.id = prod_pg.b.t.id",
+                r#"SELECT 1 FROM __fed_t_0 JOIN __fed_t_1 ON "__fed_t_0".id = "__fed_t_1".id"#,
+            ),
+        ] {
+            let refs = parse_federation_refs(sql, &aliases()).unwrap();
+            assert_eq!(rewrite_query(sql, &refs).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn a_source_in_a_subquery_is_not_taken_for_one_of_the_from() {
+        let sql = "SELECT (SELECT max(z.id) FROM prod_pg.public.z z WHERE z.id > 5) \
+                   FROM local_table t WHERE t.id = 3";
+        let refs = parse_federation_refs(sql, &aliases()).unwrap();
+        let analysis = analyze_source_optimizations(sql, &refs);
+        assert_eq!(analysis.len(), 1);
+        assert!(analysis[0].predicates.is_empty() && analysis[0].columns.is_none());
     }
 }

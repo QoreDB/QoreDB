@@ -8,7 +8,9 @@ mod drivers;
 pub mod files;
 mod history;
 mod runner;
+mod script;
 mod service;
+mod sqlite;
 
 pub use access::{MigrationAccess, open_session};
 pub use drivers::{SCHEMA_MIGRATION_DRIVERS, SCHEMA_TARGET_DRIVERS};

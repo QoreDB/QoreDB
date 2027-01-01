@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { knownMutationError } from '@/lib/query/mutationErrors';
 import type { TableCellUpdateHandler } from '@/lib/query/tableRowUpdate';
 import { type Environment, type Namespace, updateRow, type Value } from '@/lib/tauri';
 import type { RowData } from '../utils/dataGridUtils';
@@ -32,7 +33,7 @@ export interface UseInlineEditReturn {
   editingCell: { rowId: string; columnId: string } | null;
   editingValue: string;
   setEditingValue: (value: string) => void;
-  editInputRef: React.RefObject<HTMLInputElement | null>;
+  editInputRef: React.RefObject<HTMLTextAreaElement | null>;
   isUpdating: boolean;
   startInlineEdit: (row: RowData, rowId: string, columnId: string, value: Value) => void;
   commitInlineEdit: () => Promise<void>;
@@ -102,7 +103,7 @@ export function useInlineEdit({
   } | null>(null);
 
   // Refs for synchronous access in callbacks
-  const editInputRef = useRef<HTMLInputElement>(null);
+  const editInputRef = useRef<HTMLTextAreaElement>(null);
   const skipCommitRef = useRef(false);
   const editingCellRef = useRef<{ rowId: string; columnId: string } | null>(null);
   const editingRowRef = useRef<RowData | null>(null);
@@ -261,7 +262,10 @@ export function useInlineEdit({
           toast.success(t('grid.updateSuccess'));
           if (!onUpdateCell) onRowsUpdated?.();
         } else {
-          toast.error(t('grid.updateError'));
+          const known = knownMutationError(res.error, t);
+          toast.error(known ?? t('grid.updateError'), {
+            description: known ? undefined : res.error,
+          });
         }
       } catch {
         toast.error(t('grid.updateError'));

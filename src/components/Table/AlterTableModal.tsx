@@ -24,7 +24,9 @@ import {
   type IndexDef,
   type TableDefinition,
 } from '@/lib/ddl';
+import { confirmationReason } from '@/lib/environment';
 import { notify } from '@/lib/notify';
+import { confirmDialog } from '@/lib/stores/confirmStore';
 import { executeQuery, type Namespace, readTableDefinition } from '@/lib/tauri';
 import { cn } from '@/lib/utils';
 import { ChecksEditor } from './ChecksEditor';
@@ -285,8 +287,22 @@ export function AlterTableModal({
 
     setApplying(true);
     try {
+      let acknowledgedDangerous = false;
       for (const stmt of script.statements) {
-        const r = await executeQuery(sessionId, stmt, { namespace });
+        let r = await executeQuery(sessionId, stmt, { namespace, acknowledgedDangerous });
+        const reason = confirmationReason(r.error);
+        if (!r.success && reason !== null && !acknowledgedDangerous) {
+          // Asked once, for the whole of what is shown.
+          acknowledgedDangerous = await confirmDialog({
+            title: t('environment.dangerousQueryTitle'),
+            description: script.statements.join('\n'),
+            confirmationLabel: originalTableName,
+            warningInfo: reason || undefined,
+            confirmLabel: t('alterTable.apply'),
+          });
+          if (!acknowledgedDangerous) return;
+          r = await executeQuery(sessionId, stmt, { namespace, acknowledgedDangerous });
+        }
         if (!r.success) {
           notify.error(t('alterTable.failed'), r.error);
           return;

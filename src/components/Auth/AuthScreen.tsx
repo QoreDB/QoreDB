@@ -23,6 +23,7 @@ export function AuthScreen({ status, ssoError, onAuthenticated }: AuthScreenProp
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [serverToken, setServerToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [showForgot, setShowForgot] = useState(false);
   const [error, setError] = useState<string | undefined>(
@@ -46,7 +47,7 @@ export function AuthScreen({ status, ssoError, onAuthenticated }: AuthScreenProp
 
     setBusy(true);
     try {
-      if (setup) await webRegister(email, password);
+      if (setup) await webRegister(email, password, serverToken.trim());
       await webLogin(email, password);
       onAuthenticated();
     } catch (err) {
@@ -111,6 +112,24 @@ export function AuthScreen({ status, ssoError, onAuthenticated }: AuthScreenProp
                 autoComplete="new-password"
                 required
               />
+            </div>
+          )}
+
+          {setup && status.setupTokenRequired && (
+            <div className="flex flex-col">
+              <Label htmlFor="auth-server-token">{t('auth.serverToken')}</Label>
+              <Input
+                id="auth-server-token"
+                type="password"
+                value={serverToken}
+                onChange={e => setServerToken(e.target.value)}
+                autoComplete="off"
+                aria-describedby="auth-server-token-hint"
+                required
+              />
+              <p id="auth-server-token-hint" className="mt-1 text-xs text-muted-foreground">
+                {t('auth.serverTokenHint')}
+              </p>
             </div>
           )}
 

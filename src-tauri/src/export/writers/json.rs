@@ -4,7 +4,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use tokio::fs::File;
 use tokio::io::BufWriter;
 
-use crate::engine::types::{ColumnInfo, Row, Value};
+use crate::engine::types::{ColumnInfo, Row, Value, distinct_names};
 use crate::export::writers::ExportWriter;
 use crate::export::writers::counting::CountingWriter;
 
@@ -13,6 +13,7 @@ pub struct JsonWriter {
     started: bool,
     rows_written: u64,
     scratch: Vec<u8>,
+    names: Vec<String>,
 }
 
 impl JsonWriter {
@@ -22,6 +23,7 @@ impl JsonWriter {
             started: false,
             rows_written: 0,
             scratch: Vec::with_capacity(1024),
+            names: Vec::new(),
         }
     }
 
@@ -53,17 +55,21 @@ impl JsonWriter {
 
 #[async_trait::async_trait]
 impl ExportWriter for JsonWriter {
-    async fn write_header(&mut self, _columns: &[ColumnInfo]) -> Result<(), String> {
+    async fn write_header(&mut self, columns: &[ColumnInfo]) -> Result<(), String> {
+        self.names = distinct_names(columns);
         self.ensure_started().await
     }
 
     async fn write_row(&mut self, columns: &[ColumnInfo], row: &Row) -> Result<(), String> {
         self.ensure_started().await?;
 
+        if self.names.len() != columns.len() {
+            self.names = distinct_names(columns);
+        }
         let mut obj = serde_json::Map::with_capacity(columns.len());
-        for (idx, col) in columns.iter().enumerate() {
+        for (idx, name) in self.names.iter().enumerate() {
             let value = row.values.get(idx).unwrap_or(&Value::Null);
-            obj.insert(col.name.to_string(), Self::value_to_json(value));
+            obj.insert(name.clone(), Self::value_to_json(value));
         }
 
         let json = serde_json::Value::Object(obj);

@@ -35,6 +35,7 @@ export type ShortcutId =
   | 'fulltextSearch'
   | 'refreshData'
   | 'toggleSandbox'
+  | 'toggleSidebar'
   | 'aiInlineEdit';
 
 export interface ShortcutDefinition {

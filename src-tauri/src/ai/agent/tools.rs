@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use qore_core::{Namespace, QueryResult, SessionId};
 use qore_service::agent_tools::{self, AgentToolContext};
 use qore_service::interceptor::QuerySource;
+use qore_service::masking_guard::hides_sensitive_values;
 use serde_json::{Value, json};
 
 use super::types::AgentTool;
@@ -241,17 +242,21 @@ pub async fn execute(
             (Err(e), _) | (_, Err(e)) => Err(e),
         },
         "run_query" | "run_mutation" => match require_str(input, "query") {
-            Ok(query) => agent_tools::run_query(
-                ctx,
-                session,
-                query,
-                None,
-                acknowledged,
-                Some(TOOL_TIMEOUT_MS),
-                QuerySource::Ai,
-            )
-            .await
-            .map(|result| format_query_result(&result, redact_sensitive)),
+            Ok(query) => {
+                let redaction = redaction_for(ctx, session, query, redact_sensitive).await;
+                agent_tools::run_query(
+                    ctx,
+                    session,
+                    query,
+                    None,
+                    acknowledged,
+                    Some(TOOL_TIMEOUT_MS),
+                    QuerySource::Ai,
+                )
+                .await
+                .map(|result| format_query_result(&result, redaction))
+                .map_err(|error| withhold_values(error, query, redaction))
+            }
             Err(e) => Err(e),
         },
         other => Err(format!("Unknown tool: {other}")),
@@ -306,6 +311,11 @@ async fn run_federated_query(
         .map(|(session_id, display_name)| (display_name, session_id))
         .collect();
 
+    let redaction = match redact_sensitive {
+        true if hides_sensitive_values("duckdb", query) => Redaction::AllText,
+        true => Redaction::SensitiveColumns,
+        false => Redaction::None,
+    };
     let (result, meta) = agent_tools::run_federated_query(
         ctx,
         &sources,
@@ -313,9 +323,10 @@ async fn run_federated_query(
         Some(TOOL_TIMEOUT_MS),
         QuerySource::Ai,
     )
-    .await?;
+    .await
+    .map_err(|error| withhold_values(error, query, redaction))?;
 
-    let mut payload = query_result_payload(&result, redact_sensitive);
+    let mut payload = query_result_payload(&result, redaction);
     payload["sources"] = Value::Array(
         meta.source_results
             .iter()
@@ -346,17 +357,98 @@ fn require_str<'a>(input: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("Missing required argument `{key}`"))
 }
 
-/// Rows sent back to the model: sensitive columns masked (unless the user
-/// opted in to sharing them), long cells clamped, row count capped.
-fn format_query_result(result: &QueryResult, redact_sensitive: bool) -> String {
-    query_result_payload(result, redact_sensitive).to_string()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Redaction {
+    /// The user opted in to sharing sensitive columns.
+    None,
+    SensitiveColumns,
+    /// The query renames or combines a sensitive column, so the name of a result
+    /// column no longer tells what it holds.
+    AllText,
 }
 
-fn query_result_payload(result: &QueryResult, redact_sensitive: bool) -> Value {
+async fn redaction_for(
+    ctx: &AgentToolContext,
+    session: SessionId,
+    query: &str,
+    redact_sensitive: bool,
+) -> Redaction {
+    if !redact_sensitive {
+        return Redaction::None;
+    }
+    match ctx.session_manager.get_driver(session).await {
+        Ok(driver) if !hides_sensitive_values(driver.driver_id(), query) => {
+            Redaction::SensitiveColumns
+        }
+        _ => Redaction::AllText,
+    }
+}
+
+/// Numbers and booleans stay, so that counting still answers.
+fn withhold_text(value: Value) -> Value {
+    match value {
+        Value::String(_) | Value::Array(_) | Value::Object(_) => {
+            Value::String("<redacted>".to_string())
+        }
+        other => other,
+    }
+}
+
+/// An error can quote the value that it stumbles on: a failed conversion, a
+/// duplicate key. What the query itself says stays.
+fn withhold_values(error: String, query: &str, redaction: Redaction) -> String {
+    const PAIRS: [(char, char); 5] = [
+        ('\'', '\''),
+        ('"', '"'),
+        ('`', '`'),
+        ('(', ')'),
+        ('\u{ab}', '\u{bb}'),
+    ];
+    if redaction != Redaction::AllText {
+        return error;
+    }
+    let mut kept = String::with_capacity(error.len());
+    let mut rest = error.as_str();
+    while let Some((at, open)) = rest
+        .char_indices()
+        .find(|(_, c)| PAIRS.iter().any(|(open, _)| open == c))
+    {
+        let start = at + open.len_utf8();
+        let (_, close) = PAIRS[PAIRS.iter().position(|pair| pair.0 == open).unwrap_or(0)];
+        // The value may hold the same character: up to the last one, then.
+        let end = rest[start..]
+            .rfind(close)
+            .map_or(rest.len(), |end| start + end);
+        let first_end = rest[start..].find(close).map_or(end, |end| start + end);
+        let quoted = &rest[start..first_end];
+        kept.push_str(&rest[..start]);
+        if !quoted.trim().is_empty() && query.contains(quoted) {
+            kept.push_str(quoted);
+            rest = &rest[first_end..];
+        } else {
+            kept.push_str("<redacted>");
+            rest = &rest[end..];
+        }
+        if let Some(after) = rest.strip_prefix(close) {
+            kept.push(close);
+            rest = after;
+        }
+    }
+    kept.push_str(rest);
+    kept
+}
+
+/// Rows sent back to the model: sensitive columns masked (unless the user
+/// opted in to sharing them), long cells clamped, row count capped.
+fn format_query_result(result: &QueryResult, redaction: Redaction) -> String {
+    query_result_payload(result, redaction).to_string()
+}
+
+fn query_result_payload(result: &QueryResult, redaction: Redaction) -> Value {
     let sensitive: Vec<bool> = result
         .columns
         .iter()
-        .map(|c| redact_sensitive && crate::redaction::is_sensitive_column(&c.name))
+        .map(|c| redaction != Redaction::None && crate::redaction::is_sensitive_column(&c.name))
         .collect();
     let total = result.rows.len();
     let rows: Vec<Vec<Value>> = result
@@ -370,6 +462,8 @@ fn query_result_payload(result: &QueryResult, redact_sensitive: bool) -> Value {
                 .map(|(i, v)| {
                     if sensitive.get(i).copied().unwrap_or(false) {
                         Value::String("<redacted>".to_string())
+                    } else if redaction == Redaction::AllText {
+                        withhold_text(v.to_json())
                     } else {
                         clamp_cell(v.to_json())
                     }
@@ -378,13 +472,22 @@ fn query_result_payload(result: &QueryResult, redact_sensitive: bool) -> Value {
         })
         .collect();
 
-    json!({
+    let mut payload = json!({
         "columns": result.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
         "rows": rows,
         "row_count": total,
         "truncated": total > MAX_ROWS_TO_MODEL,
         "affected_rows": result.affected_rows,
-    })
+    });
+    if redaction == Redaction::AllText {
+        payload["note"] = Value::String(
+            "Text is withheld: the query uses a sensitive column other than as a plain column. \
+             Select columns under their own name, without `*` in a set operation, to read the \
+             others."
+                .to_string(),
+        );
+    }
+    payload
 }
 
 fn clamp_cell(value: Value) -> Value {
@@ -420,6 +523,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_error_does_not_tell_a_sensitive_value() {
+        let withheld = |error: &str, query: &str| {
+            assert!(hides_sensitive_values("postgres", query), "{query}");
+            withhold_values(error.into(), query, Redaction::AllText)
+        };
+        let cast = "SELECT CAST(password AS integer) FROM users";
+        for (error, query, expected) in [
+            (
+                "invalid input syntax for type integer: \"hun\"ter2\"",
+                cast,
+                "invalid input syntax for type integer: \"<redacted>\"",
+            ),
+            (
+                "Could not convert string 'it's me' to INT32",
+                "SELECT 1 FROM users WHERE password::integer = 1",
+                "Could not convert string '<redacted>' to INT32",
+            ),
+            (
+                "Key (password)=(hunter2) already exists.",
+                "INSERT INTO copies (password) SELECT password || '' FROM users",
+                "Key (password)=(<redacted>) already exists.",
+            ),
+            (
+                "function \"CAST\" failed on \"users\"",
+                cast,
+                "function \"CAST\" failed on \"users\"",
+            ),
+        ] {
+            assert_eq!(withheld(error, query), expected);
+        }
+    }
+
+    #[test]
+    fn a_renamed_sensitive_column_leaves_only_the_numbers() {
+        let column = |name: &str| ColumnInfo {
+            name: name.into(),
+            data_type: "text".into(),
+            nullable: false,
+            masked: false,
+        };
+        let result = QueryResult {
+            columns: vec![column("x"), column("total")],
+            rows: vec![Row {
+                values: vec![
+                    qore_core::Value::Text("a@b.c".into()),
+                    qore_core::Value::Int(3),
+                ],
+            }],
+            affected_rows: None,
+            execution_time_ms: 1.0,
+        };
+        let sent = |redaction| query_result_payload(&result, redaction)["rows"].clone();
+        assert_eq!(sent(Redaction::AllText), json!([["<redacted>", 3]]));
+        assert_eq!(sent(Redaction::None), json!([["a@b.c", 3]]));
+    }
+
+    #[test]
     fn query_result_masks_sensitive_columns_and_caps_rows() {
         let result = QueryResult {
             columns: vec![
@@ -447,14 +607,17 @@ mod tests {
             affected_rows: None,
             execution_time_ms: 1.0,
         };
-        let payload: Value = serde_json::from_str(&format_query_result(&result, true)).unwrap();
+        let payload: Value =
+            serde_json::from_str(&format_query_result(&result, Redaction::SensitiveColumns))
+                .unwrap();
         assert_eq!(payload["rows"].as_array().unwrap().len(), MAX_ROWS_TO_MODEL);
         assert_eq!(payload["row_count"], 60);
         assert_eq!(payload["truncated"], true);
         assert_eq!(payload["rows"][0][0], "<redacted>");
         assert_eq!(payload["rows"][0][1], "city-0");
 
-        let opted_in: Value = serde_json::from_str(&format_query_result(&result, false)).unwrap();
+        let opted_in: Value =
+            serde_json::from_str(&format_query_result(&result, Redaction::None)).unwrap();
         assert_eq!(opted_in["rows"][0][0], "a@b.c");
     }
 

@@ -20,6 +20,7 @@ import {
   type ShortcutId,
   setOverride,
 } from '@/lib/shortcuts';
+import { getAppLockState } from '@/lib/stores/appLockStore';
 import { SettingsCard } from '../SettingsCard';
 
 interface KeyboardShortcutsSectionProps {
@@ -69,6 +70,8 @@ function ShortcutRecorder({
     if (!recording) return;
 
     function handler(e: KeyboardEvent) {
+      // The key goes to the password when the application locks meanwhile.
+      if (getAppLockState().status !== 'open') return;
       e.preventDefault();
       e.stopPropagation();
 

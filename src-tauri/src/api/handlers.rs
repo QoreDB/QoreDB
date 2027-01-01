@@ -144,6 +144,13 @@ pub async fn handle_endpoint(
         ))
     })?;
 
+    // Endpoints of an older version were not checked when they were created.
+    extract_placeholders(&endpoint.query_source)
+        .and_then(|names| {
+            let driver = dialect.safety_driver_id();
+            check_placeholder_positions(driver, &endpoint.query_source, &names, &endpoint.params)
+        })
+        .map_err(ApiError::BadRequest)?;
     let final_sql = substitute_params(&endpoint, &params, dialect)?;
 
     let analysis = sql_safety::analyze_sql(dialect.safety_driver_id(), &final_sql)
@@ -247,6 +254,12 @@ pub(crate) fn validate_endpoint_definition(
     let dialect = ParamDialect::from_driver_id(driver_id)
         .ok_or_else(|| format!("driver {driver_id} is not supported by Instant Data API"))?;
     let placeholders = extract_placeholders(query_source)?;
+    check_placeholder_positions(
+        dialect.safety_driver_id(),
+        query_source,
+        &placeholders,
+        params,
+    )?;
     let mut declared = HashSet::with_capacity(params.len());
     let mut values = HashMap::with_capacity(params.len());
 
@@ -309,6 +322,50 @@ pub(crate) fn validate_endpoint_definition(
         return Err("Instant Data API endpoint queries must return rows".to_string());
     }
     Ok(())
+}
+
+/// A placeholder stands for a whole value. In a string, a quoted name or a
+/// comment, the value of a request would end it and be read as SQL. A number
+/// cannot: `INTERVAL '{{days}} days'` is safe.
+fn check_placeholder_positions(
+    driver_id: &str,
+    query_source: &str,
+    placeholders: &[String],
+    params: &[EndpointParam],
+) -> Result<(), String> {
+    const MARK: &str = "qoredb_placeholder_";
+    if query_source.contains(MARK) {
+        return Err(format!("a query cannot contain `{MARK}`"));
+    }
+    let marked =
+        placeholders
+            .iter()
+            .enumerate()
+            .fold(query_source.to_string(), |sql, (index, name)| {
+                let is_text = params
+                    .iter()
+                    .find(|param| param.name == *name)
+                    .is_none_or(|param| matches!(param.kind, EndpointParamType::String));
+                let mark = match is_text {
+                    true => format!(" {MARK}{index} "),
+                    false => "0".to_string(),
+                };
+                sql.replace(&format!("{{{{{name}}}}}"), &mark)
+            });
+    let expected = marked.matches(MARK).count();
+    let bare = sql_safety::bare_words(driver_id, &marked)
+        .map_err(|error| format!("invalid query: {error}"))?
+        .iter()
+        .filter(|word| word.starts_with(MARK))
+        .count();
+    match bare == expected {
+        true => Ok(()),
+        false => Err(
+            "a parameter stands for a whole value: write it outside of quotes and comments, for \
+             example `LIKE '%' || {{name}} || '%'`"
+                .to_string(),
+        ),
+    }
 }
 
 fn valid_param_name(name: &str) -> bool {
@@ -378,10 +435,19 @@ impl ParamDialect {
     }
 }
 
+/// In `5-{{n}}`, a bare sign would open a comment.
+fn number_literal(number: impl ToString) -> String {
+    let number = number.to_string();
+    match number.starts_with('-') {
+        true => format!("({number})"),
+        false => number,
+    }
+}
+
 fn type_param(param: &EndpointParam, raw: &str, dialect: ParamDialect) -> Result<String, ApiError> {
     match param.kind {
         EndpointParamType::String => string_literal(raw, dialect),
-        EndpointParamType::Integer => raw.parse::<i64>().map(|n| n.to_string()).map_err(|_| {
+        EndpointParamType::Integer => raw.parse::<i64>().map(number_literal).map_err(|_| {
             ApiError::BadRequest(format!(
                 "parameter {} must be an integer (got {:?})",
                 param.name, raw
@@ -391,7 +457,7 @@ fn type_param(param: &EndpointParam, raw: &str, dialect: ParamDialect) -> Result
             .parse::<f64>()
             .ok()
             .filter(|n| n.is_finite())
-            .map(|n| n.to_string())
+            .map(number_literal)
             .ok_or_else(|| {
                 ApiError::BadRequest(format!(
                     "parameter {} must be a finite float (got {:?})",
@@ -424,14 +490,15 @@ fn string_literal(raw: &str, dialect: ParamDialect) -> Result<String, ApiError> 
             format!("E'{escaped}'")
         }
         // A UTF-8 hex expression avoids both quote and backslash ambiguity,
-        // including sessions using NO_BACKSLASH_ESCAPES.
+        // including sessions using NO_BACKSLASH_ESCAPES. The introducer, unlike
+        // CONVERT, can be compared with a column of any collation.
         ParamDialect::MySql => {
             let hex = raw
                 .as_bytes()
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
-            format!("CONVERT(X'{hex}' USING utf8mb4)")
+            format!("_utf8mb4 X'{hex}'")
         }
         // All three honour backslash escapes inside a literal.
         ParamDialect::ClickHouse | ParamDialect::Snowflake | ParamDialect::BigQuery => {
@@ -595,11 +662,12 @@ fn rows_to_json(
     columns: &[qore_core::types::ColumnInfo],
     rows: &[qore_core::types::Row],
 ) -> Vec<JsonValue> {
+    let names = qore_core::types::distinct_names(columns);
     rows.iter()
         .map(|row| {
             let mut obj = serde_json::Map::with_capacity(columns.len());
-            for (col, val) in columns.iter().zip(row.values.iter()) {
-                obj.insert(col.name.to_string(), val.to_json());
+            for (name, val) in names.iter().zip(row.values.iter()) {
+                obj.insert(name.clone(), val.to_json());
             }
             JsonValue::Object(obj)
         })
@@ -921,6 +989,31 @@ mod tests {
     }
 
     #[test]
+    fn a_negative_number_opens_no_comment() {
+        let param = |name: &str, kind| EndpointParam {
+            name: name.into(),
+            kind,
+            required: true,
+            default: None,
+        };
+        let e = ep(
+            "SELECT 5-{{n}}, 5-{{x}} FROM t WHERE id = {{id}}",
+            vec![
+                param("n", EndpointParamType::Integer),
+                param("x", EndpointParamType::Float),
+                param("id", EndpointParamType::Integer),
+            ],
+        );
+        let vals = HashMap::from([
+            ("n".to_string(), "-1".to_string()),
+            ("x".to_string(), "-2.5".to_string()),
+            ("id".to_string(), "7".to_string()),
+        ]);
+        let sql = substitute_params(&e, &vals, ParamDialect::Postgres).unwrap();
+        assert_eq!(sql, "SELECT 5-(-1), 5-(-2.5) FROM t WHERE id = 7");
+    }
+
+    #[test]
     fn mysql_string_param_cannot_escape_the_literal() {
         let p = EndpointParam {
             name: "name".into(),
@@ -936,7 +1029,7 @@ mod tests {
 
         assert_eq!(
             sql,
-            "SELECT * FROM users WHERE name = CONVERT(X'5c27204f5220313d31202d2d20' USING utf8mb4)"
+            "SELECT * FROM users WHERE name = _utf8mb4 X'5c27204f5220313d31202d2d20'"
         );
         assert!(!sql.contains("OR 1=1 --"));
         let analysis = sql_safety::analyze_sql("mysql", &sql).expect("valid MySQL query");
@@ -1096,6 +1189,22 @@ mod tests {
         )
         .unwrap_err();
         assert!(unterminated.contains("unterminated"));
+    }
+
+    #[test]
+    fn only_a_number_may_stand_inside_a_literal() {
+        let validate = |kind| {
+            let days = EndpointParam {
+                name: "days".into(),
+                kind,
+                required: true,
+                default: None,
+            };
+            let query = "SELECT now() - INTERVAL '{{days}} days'";
+            validate_endpoint_definition("postgres", query, &[days], 100)
+        };
+        assert_eq!(validate(EndpointParamType::Integer), Ok(()));
+        assert!(validate(EndpointParamType::String).is_err());
     }
 
     #[test]

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
+import { exactJsonText } from '@/lib/query/exactInt';
 import type { ColumnInfo, QueryResult, Row, Value } from './tauri';
 
 export type DiffRowStatus = 'unchanged' | 'added' | 'removed' | 'modified';
@@ -242,7 +243,7 @@ export function compareResults(
 
 export function formatDiffValue(value: Value): string {
   if (value === null) return 'NULL';
-  if (typeof value === 'object') return JSON.stringify(value);
+  if (typeof value === 'object') return exactJsonText(value);
   return String(value);
 }
 

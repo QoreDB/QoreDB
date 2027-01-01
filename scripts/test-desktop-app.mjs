@@ -12,6 +12,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 const app = resolve(process.argv[2] ?? 'src-tauri/target/debug/qoredb');
 assert.ok(existsSync(app), `No application at ${app}`);
@@ -20,7 +21,7 @@ const work = mkdtempSync(join(tmpdir(), 'qoredb-desktop-'));
 const shots = process.env.QOREDB_UI_SCREENSHOTS ?? work;
 mkdirSync(shots, { recursive: true });
 const env = { ...process.env };
-let crashDir;
+let profile;
 if (process.platform === 'linux') {
   for (const [name, dir] of [
     ['XDG_CONFIG_HOME', 'config'],
@@ -30,16 +31,19 @@ if (process.platform === 'linux') {
     env[name] = join(work, dir);
     mkdirSync(env[name]);
   }
-  crashDir = join(env.XDG_DATA_HOME, 'com.qoredb.app/logs');
+  profile = join(env.XDG_DATA_HOME, 'com.qoredb.app');
 } else {
   // These systems resolve the profile directory without asking the environment.
   assert.ok(process.env.CI, 'Outside CI this would write to your own QoreDB profile');
-  crashDir =
+  profile =
     process.platform === 'darwin'
-      ? join(homedir(), 'Library/Application Support/com.qoredb.app/logs')
-      : join(process.env.LOCALAPPDATA, 'com.qoredb.app/logs');
+      ? join(homedir(), 'Library/Application Support/com.qoredb.app')
+      : join(process.env.LOCALAPPDATA, 'com.qoredb.app');
 }
+const crashDir = join(profile, 'logs');
 
+const LEFT = 0;
+const RIGHT = 2;
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const crashReports = () =>
   existsSync(crashDir) ? readdirSync(crashDir).filter(name => name.startsWith('qoredb-crash')) : [];
@@ -109,11 +113,12 @@ async function launch() {
     const outcome = await request('POST', `${path}/execute/async`, {
       script: `const [command, args, done] = arguments;
         const tauri = window.__TAURI_INTERNALS__;
-        if (command === 'execute_query') args.onStream = '__CHANNEL__:' + tauri.transformCallback(() => {});
-        tauri.invoke(command, args).then(ok => done({ ok }), error => done({ error: String(error) }));`,
+        const channel = { execute_query: 'onStream', create_branch: 'onProgress' }[command];
+        if (channel) args[channel] = '__CHANNEL__:' + tauri.transformCallback(() => {});
+        tauri.invoke(command, args).then(ok => done({ ok }), error => done({ failure: String(error) }));`,
       args: [command, args],
     });
-    if (outcome.error !== undefined) throw new Error(`${command}: ${outcome.error}`);
+    if (outcome.failure !== undefined) throw new Error(`${command}: ${outcome.failure}`);
     if (outcome.ok?.success === false) throw new Error(`${command}: ${outcome.ok.error}`);
     return outcome.ok;
   };
@@ -127,11 +132,11 @@ async function launch() {
     click: async xpath => request('POST', `${path}/element/${await wait(xpath)}/click`, {}),
     type: async (xpath, text) =>
       request('POST', `${path}/element/${await wait(xpath)}/value`, { text }),
-    doubleClick: async xpath => {
-      const press = [
-        { type: 'pointerDown', button: 0 },
-        { type: 'pointerUp', button: 0 },
-      ];
+    press: async (xpath, ...buttons) => {
+      const press = buttons.flatMap(button => [
+        { type: 'pointerDown', button },
+        { type: 'pointerUp', button },
+      ]);
       const origin = { [ELEMENT]: await wait(xpath) };
       await request('POST', `${path}/actions`, {
         actions: [
@@ -140,7 +145,6 @@ async function launch() {
             id: 'mouse',
             actions: [
               { type: 'pointerMove', duration: 0, origin, x: 0, y: 0 },
-              ...press,
               ...press,
             ],
           },
@@ -229,8 +233,8 @@ async function drive() {
     await page.screenshot('table');
     console.log('PASS a table opens in the grid');
 
-    await page.doubleClick(`${cell}/*`);
-    await page.type(`//tbody//input[not(@type='checkbox')]`, ' renamed\uE007');
+    await page.press(`${cell}/*`, LEFT, LEFT);
+    await page.type(`//tbody//textarea`, ' renamed\uE007');
     session = await connect('sqlite');
     const stored = await until('the edited value on disk', async () => {
       const [[name]] = await query(session, 'select name from products where id = 1');
@@ -238,6 +242,16 @@ async function drive() {
     });
     assert.match(stored, /renamed/);
     console.log('PASS a cell edited in the grid is written to the database');
+
+    const runLedger = last =>
+      query(
+        session,
+        `begin; create table ledger (id integer primary key); insert into ledger values (1); insert into ledger values (${last}); commit;`
+      );
+    await assert.rejects(runLedger(1), /rolled back/);
+    await runLedger(2);
+    assert.deepEqual(await query(session, 'select count(*) from ledger'), [[2]]);
+    console.log('PASS a script is one transaction, rolled back when it fails');
 
     // https://github.com/QoreDB/QoreDB/issues/85
     const scroll = action =>
@@ -267,6 +281,93 @@ async function drive() {
     await sleep(1500);
     assert.equal(await scroll(), before);
     console.log('PASS sorting keeps the horizontal position');
+
+    await query(
+      session,
+      'create table customers (id integer primary key, email text not null, city text)'
+    );
+    await query(
+      session,
+      `insert into customers values (1, 'ada@example.com', 'Paris'), (2, 'alan@example.com', 'Lyon')`
+    );
+    const originals = await query(session, 'select * from customers order by id');
+    const menu = async (item, action) => {
+      // A dialog that fades out still covers the interface, and takes the click.
+      await until('the end of the dialog', () =>
+        page.run(() => !document.querySelector('[data-slot="dialog-overlay"]'))
+      );
+      // Disabled while the interface reconnects, without a menu.
+      await page.press(`//button[not(@disabled)][.//span[normalize-space()='${item}']]`, RIGHT);
+      await page.click(`//*[@role='menuitem'][starts-with(normalize-space(), '${action}')]`);
+    };
+    await menu('Shop sqlite', 'Create a branch');
+    await page.click(`//button[normalize-space()='Next']`);
+    await page.wait(`//p[starts-with(normalize-space(), 'customers.email')]`);
+    await page.screenshot('branch-masks');
+    await page.click(`//button[normalize-space()='Create the branch' and not(@disabled)]`);
+    await page.wait(`//button[@aria-expanded='true'][.//span[normalize-space()='Shop sqlite-1']]`);
+
+    const [branch] = await page.ipc('list_branches', { projectId: 'default' });
+    const inBranch = async sql => {
+      const { session_id } = await page.ipc('connect_saved_connection', {
+        projectId: 'default',
+        connectionId: branch.connection.id,
+      });
+      const rows = await query(session_id, sql);
+      await page.ipc('disconnect', { sessionId: session_id });
+      return rows;
+    };
+    const masked = await inBranch('select * from customers order by id');
+    assert.deepEqual(
+      masked.map(row => [row[0], row[2]]),
+      originals.map(row => [row[0], row[2]])
+    );
+    masked.forEach((row, rank) => {
+      assert.notEqual(row[1], originals[rank][1]);
+    });
+    await inBranch(`update customers set city = 'Nice' where id = 1`);
+    await inBranch('delete from customers where id = 2');
+    await inBranch('create table notes (id integer primary key, body text)');
+    assert.deepEqual(await query(session, 'select * from customers order by id'), originals);
+
+    await menu('Shop sqlite-1', 'Show changes');
+    await page.wait(`//td[contains(., 'Paris') and contains(., 'Nice')]`);
+    await page.wait(`//th[@scope='row'][contains(., 'Deleted')]`);
+    await page.screenshot('branch-rows');
+    await page.click(`//button[@role='tab'][starts-with(normalize-space(), 'Schema')]`);
+    await page.wait(`//*[contains(text(), 'notes')]`);
+    await page.screenshot('branch-schema');
+    await assert.rejects(
+      page.ipc('create_branch', {
+        projectId: 'default',
+        input: { connectionId: 'desktop-duckdb', name: 'second' },
+      }),
+      /branch_limit_reached/
+    );
+    await assert.rejects(
+      page.ipc('write_branch_return', { projectId: 'default', branchId: branch.id }),
+      /branch_pro_required/
+    );
+
+    await menu('Shop sqlite-1', 'Reset');
+    await page.click(`//button[normalize-space()='Reset…']`);
+    await until('the reset', async () =>
+      isDeepStrictEqual(await inBranch('select * from customers order by id'), masked)
+    );
+    await menu('Shop sqlite-1', 'Delete');
+    await page.click(`//button[normalize-space()='Delete']`);
+    await until(
+      'the deletion',
+      async () => (await page.ipc('list_branches', { projectId: 'default' })).length === 0
+    );
+    assert.deepEqual(readdirSync(join(profile, 'branches')), ['.lock']);
+
+    const { id: duckBranch } = await page.ipc('create_branch', {
+      projectId: 'default',
+      input: { connectionId: 'desktop-duckdb', name: 'duck' },
+    });
+    await page.ipc('delete_branch', { projectId: 'default', branchId: duckBranch });
+    console.log('PASS a branch masks, shows its changes, resets and leaves nothing behind');
 
     const project = join(work, 'project');
     mkdirSync(project);

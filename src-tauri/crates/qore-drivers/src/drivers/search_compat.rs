@@ -13,22 +13,27 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use qore_core::cursor::{Cursor, KeysetPlan};
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{StreamEvent, StreamSender};
 use qore_core::types::{
     Collection, CollectionList, CollectionListOptions, CollectionType, ColumnInfo,
-    ConnectionConfig, Namespace, PaginatedQueryResult, PaginationCapability, QueryId, QueryResult,
-    Row, RowData, SearchMode, SessionId, SnapshotSupport, SortDirection, TableColumn,
-    TableQueryOptions, TableSchema, Value,
+    ConnectionConfig, FilterOperator, Namespace, PaginatedQueryResult, PaginationCapability,
+    QueryId, QueryResult, Row, RowData, SearchMode, SessionId, SnapshotSupport, SortDirection,
+    TableColumn, TableQueryOptions, TableSchema, Value,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client as HttpClient, Method, Url};
 use serde_json::{Map as JsonMap, Value as Json, json};
 use tokio::sync::RwLock;
+
+/// Kept in memory when a SQL result is not streamed.
+const MAX_SQL_ROWS: usize = 100_000;
 
 /// Document meta fields produced by the search hit mapping. They are never sent
 /// back as part of a document body on mutation.
@@ -77,6 +82,8 @@ pub struct SearchSession {
     /// Cluster name discovered at connect time; used as the single logical
     /// namespace (`database`).
     cluster_name: String,
+    /// Elasticsearch 8 keeps `_id` out of sorts unless its settings say otherwise.
+    refuses_id_sort: AtomicBool,
 }
 
 pub type SessionMap = Arc<RwLock<HashMap<SessionId, Arc<SearchSession>>>>;
@@ -152,6 +159,7 @@ impl SearchSession {
             base_url,
             flavor,
             cluster_name: "cluster".to_string(),
+            refuses_id_sort: AtomicBool::new(false),
         })
     }
 
@@ -491,8 +499,28 @@ pub async fn execute(
                 Some(&opaque),
             )
             .await?;
-        let elapsed_ms = started.elapsed().as_micros() as f64 / 1000.0;
-        return Ok(map_sql_response(&json, elapsed_ms));
+        let mut result = map_sql_response(&json, 0.0);
+        let mut cursor = json["cursor"].as_str().map(str::to_string);
+        while let Some(next) = cursor.take() {
+            if result.rows.len() >= MAX_SQL_ROWS {
+                return Err(EngineError::execution_error(format!(
+                    "The result has more than {MAX_SQL_ROWS} rows: add a LIMIT"
+                )));
+            }
+            let body = json!({ "cursor": next }).to_string();
+            let page = s
+                .send(
+                    Method::POST,
+                    s.flavor.sql_endpoint(),
+                    Some(body),
+                    Some(&opaque),
+                )
+                .await?;
+            result.rows.extend(sql_rows(&page));
+            cursor = page["cursor"].as_str().map(str::to_string);
+        }
+        result.execution_time_ms = started.elapsed().as_micros() as f64 / 1000.0;
+        return Ok(result);
     }
 
     let (method, path, body) = parse_console(query)?;
@@ -518,34 +546,6 @@ fn sql_query(input: &str) -> Option<&str> {
         "GET" | "POST" | "PUT" | "DELETE" | "HEAD"
     );
     (!is_http).then_some(trimmed)
-}
-
-/// Splits a multi-request console buffer into individual console commands. A new
-/// command begins at each line starting with an HTTP method keyword, so JSON
-/// bodies containing blank lines are never split mid-request.
-pub fn split_requests(input: &str) -> Vec<String> {
-    let is_method_line = |line: &str| {
-        let mut parts = line.trim_start().split_whitespace();
-        matches!(
-            parts.next().unwrap_or("").to_ascii_uppercase().as_str(),
-            "GET" | "POST" | "PUT" | "DELETE" | "HEAD"
-        )
-    };
-
-    let mut blocks: Vec<String> = Vec::new();
-    let mut current = String::new();
-    for line in input.lines() {
-        if is_method_line(line) && !current.trim().is_empty() {
-            blocks.push(current.trim_end().to_string());
-            current = String::new();
-        }
-        current.push_str(line);
-        current.push('\n');
-    }
-    if !current.trim().is_empty() {
-        blocks.push(current.trim_end().to_string());
-    }
-    blocks
 }
 
 pub async fn cancel(
@@ -940,41 +940,42 @@ pub async fn query_table(
     // A real `multi_match` rather than a LIKE emulation: the analyzers the
     // index was built with are the whole reason to run a search engine.
     // `prefix` keeps the anchored mode meaningful on a keyword-ish field.
-    body.insert(
-        "query".into(),
-        match options.effective_search() {
-            None => json!({ "match_all": {} }),
-            Some(term) => {
-                let fields = match options.effective_search_columns() {
-                    Some(cols) => cols.to_vec(),
-                    None => vec!["*".to_string()],
-                };
-                match options.effective_search_mode() {
-                    SearchMode::StartsWith => json!({
-                        "multi_match": {
-                            "query": term,
-                            "fields": fields,
-                            "type": "phrase_prefix",
-                        }
-                    }),
-                    SearchMode::Contains => json!({
-                        "multi_match": {
-                            "query": term,
-                            "fields": fields,
-                            "type": "best_fields",
-                        }
-                    }),
-                }
+    let search = match options.effective_search() {
+        None => json!({ "match_all": {} }),
+        Some(term) => {
+            let fields = match options.effective_search_columns() {
+                Some(cols) => cols.to_vec(),
+                None => vec!["*".to_string()],
+            };
+            match options.effective_search_mode() {
+                SearchMode::StartsWith => json!({
+                    "multi_match": {
+                        "query": term,
+                        "fields": fields,
+                        "type": "phrase_prefix",
+                    }
+                }),
+                SearchMode::Contains => json!({
+                    "multi_match": {
+                        "query": term,
+                        "fields": fields,
+                        "type": "best_fields",
+                    }
+                }),
             }
-        },
-    );
+        }
+    };
+    body.insert("query".into(), filtered_query(search, &options)?);
 
     // `search_after` needs a deterministic total order. Without a PIT reader
     // the engine offers no cross-shard tie-breaker of its own — `_shard_doc`
     // requires one and `_doc` is per-shard — so keyset here rests entirely on
     // the caller declaring a unique field. Absent that, `from`/`size` stands.
-    let keyset = options
-        .keyset_applies()
+    let is_id_refused = s.refuses_id_sort.load(Ordering::Relaxed)
+        && options
+            .effective_keyset_columns()
+            .is_some_and(|key| key.iter().any(|column| column == "_id"));
+    let keyset = (options.keyset_applies() && !is_id_refused)
         .then(|| {
             KeysetPlan::new(
                 options.sort_column.as_deref(),
@@ -1018,14 +1019,21 @@ pub async fn query_table(
     // Tagged with the caller's query id so `cancel` can find the search task:
     // with `track_total_hits` on, this single request is also the count.
     let opaque = options.query_id.map(|qid| qid.0.to_string());
-    let json = s
+    let answer = s
         .send(
             Method::POST,
             &format!("/{index}/_search"),
             Some(Json::Object(body).to_string()),
             opaque.as_deref(),
         )
-        .await?;
+        .await;
+    let json = match answer {
+        Err(error) if keyset.is_some() && is_id_sort_refusal(&error) => {
+            s.refuses_id_sort.store(true, Ordering::Relaxed);
+            return Box::pin(query_table(map, session, index, options)).await;
+        }
+        answer => answer?,
+    };
     let elapsed_ms = started.elapsed().as_micros() as f64 / 1000.0;
 
     let total = options.wants_any_total().then(|| {
@@ -1052,6 +1060,80 @@ pub async fn query_table(
     }
 
     Ok(paginated)
+}
+
+fn is_id_sort_refusal(error: &EngineError) -> bool {
+    let message = error.to_string();
+    message.contains("_id") && message.contains("id_field_data")
+}
+
+/// `search` narrowed by the filters of the grid.
+fn filtered_query(search: Json, options: &TableQueryOptions) -> EngineResult<Json> {
+    let mut filter: Vec<Json> = Vec::new();
+    let mut must_not: Vec<Json> = Vec::new();
+    for given in options.filters.iter().flatten() {
+        let column = given.column.as_str();
+        let value = cursor_value_to_json(&given.value);
+        let text = || {
+            given
+                .value
+                .as_text()
+                .ok_or_else(|| EngineError::validation("This filter expects a text"))
+        };
+        let is_equality = matches!(given.operator, FilterOperator::Eq | FilterOperator::Neq);
+        if META_FIELDS.contains(&column) && !(column == "_id" && is_equality) {
+            return Err(EngineError::not_supported(format!(
+                "`{column}` can only be compared by its value"
+            )));
+        }
+        let range = |bound: &str| json!({ "range": { column: { bound: value } } });
+        match given.operator {
+            FilterOperator::Eq | FilterOperator::Neq => {
+                let clause = match column {
+                    "_id" => json!({ "ids": { "values": [value] } }),
+                    // The value itself, or every word of it in an analyzed field.
+                    _ => json!({ "match": { column: { "query": value, "operator": "and" } } }),
+                };
+                match given.operator {
+                    FilterOperator::Eq => filter.push(clause),
+                    _ => must_not.push(clause),
+                }
+            }
+            FilterOperator::Gt => filter.push(range("gt")),
+            FilterOperator::Gte => filter.push(range("gte")),
+            FilterOperator::Lt => filter.push(range("lt")),
+            FilterOperator::Lte => filter.push(range("lte")),
+            FilterOperator::Like => {
+                let mut pattern = String::new();
+                for c in text()?.chars() {
+                    match c {
+                        '%' => pattern.push('*'),
+                        '_' => pattern.push('?'),
+                        '*' | '?' | '\\' => pattern.extend(['\\', c]),
+                        c => pattern.push(c),
+                    }
+                }
+                filter.push(json!({
+                    "wildcard": { column: { "value": pattern, "case_insensitive": true } }
+                }));
+            }
+            FilterOperator::Regex => {
+                let is_case_insensitive = given.options.sanitized_regex_flags().contains('i');
+                filter.push(json!({
+                    "regexp": {
+                        column: { "value": text()?, "case_insensitive": is_case_insensitive }
+                    }
+                }));
+            }
+            FilterOperator::Text => filter.push(json!({ "match": { column: text()? } })),
+            FilterOperator::IsNull => must_not.push(json!({ "exists": { "field": column } })),
+            FilterOperator::IsNotNull => filter.push(json!({ "exists": { "field": column } })),
+        }
+    }
+    if filter.is_empty() && must_not.is_empty() {
+        return Ok(search);
+    }
+    Ok(json!({ "bool": { "must": search, "filter": filter, "must_not": must_not } }))
 }
 
 /// `sort` values of the hit at `index`, which is exactly what `search_after`
@@ -1105,7 +1187,11 @@ pub async fn insert_row(
     let doc = document_from_rowdata(data);
     let started = Instant::now();
     let (method, path) = match doc_id(data) {
-        Some(id) => (Method::PUT, format!("/{index}/_doc/{id}?refresh=wait_for")),
+        // `_doc` would replace the document that has this identifier.
+        Some(id) => (
+            Method::PUT,
+            format!("/{index}/_create/{}?refresh=wait_for", path_segment(&id)?),
+        ),
         None => (Method::POST, format!("/{index}/_doc?refresh=wait_for")),
     };
     let json = s.request(method, &path, Some(doc.to_string())).await?;
@@ -1126,17 +1212,35 @@ pub async fn update_row(
     if data.columns.is_empty() {
         return Ok(QueryResult::with_affected_rows(0, 0.0));
     }
+    let id = path_segment(&id)?;
     let s = get(map, session).await?;
     let doc = document_from_rowdata(data);
-    let body = json!({ "doc": doc }).to_string();
     let started = Instant::now();
-    let json = s
-        .request(
-            Method::POST,
-            &format!("/{index}/_update/{id}?refresh=wait_for"),
-            Some(body),
-        )
-        .await?;
+    let json = if data.columns.contains_key("_source") {
+        // `_update` merges: a field taken out of the document would stay in it.
+        let current = s
+            .request(
+                Method::GET,
+                &format!("/{index}/_doc/{id}?_source=false"),
+                None,
+            )
+            .await?;
+        let version = |name: &str| {
+            current[name]
+                .as_i64()
+                .ok_or_else(|| EngineError::execution_error("The document was not found"))
+        };
+        let path = format!(
+            "/{index}/_doc/{id}?refresh=wait_for&if_seq_no={}&if_primary_term={}",
+            version("_seq_no")?,
+            version("_primary_term")?
+        );
+        s.request(Method::PUT, &path, Some(doc.to_string())).await?
+    } else {
+        let path = format!("/{index}/_update/{id}?refresh=wait_for");
+        let body = json!({ "doc": doc }).to_string();
+        s.request(Method::POST, &path, Some(body)).await?
+    };
     let elapsed_ms = started.elapsed().as_micros() as f64 / 1000.0;
     Ok(mutation_result(&json, 1, elapsed_ms))
 }
@@ -1155,12 +1259,23 @@ pub async fn delete_row(
     let json = s
         .request(
             Method::DELETE,
-            &format!("/{index}/_doc/{id}?refresh=wait_for"),
+            &format!("/{index}/_doc/{}?refresh=wait_for", path_segment(&id)?),
             None,
         )
         .await?;
     let elapsed_ms = started.elapsed().as_micros() as f64 / 1000.0;
     Ok(mutation_result(&json, 1, elapsed_ms))
+}
+
+/// An identifier as one segment of a path: `2#a` would name the document `2`.
+fn path_segment(id: &str) -> EngineResult<String> {
+    // Even encoded, dots alone lead to the parent of the path.
+    if matches!(id, "" | "." | "..") {
+        return Err(EngineError::validation(format!(
+            "The identifier \"{id}\" cannot be written in a request"
+        )));
+    }
+    Ok(utf8_percent_encode(id, NON_ALPHANUMERIC).to_string())
 }
 
 /// Extracts the `_id` from a row's data, if present.
@@ -1294,7 +1409,11 @@ fn mutation_affected(json: &Json) -> Option<u64> {
         return Some(1);
     }
     if let Some(items) = json.get("items").and_then(|v| v.as_array()) {
-        return Some(items.len() as u64);
+        let failed = |item: &Json| {
+            item.as_object()
+                .is_some_and(|actions| actions.values().any(|action| action.get("error").is_some()))
+        };
+        return Some(items.iter().filter(|item| !failed(item)).count() as u64);
     }
     if let Some(n) = json.get("deleted").and_then(|v| v.as_u64()) {
         return Some(n);
@@ -1570,7 +1689,15 @@ fn format_search_error(status: u16, json: &Json, raw: &str) -> String {
             .get("reason")
             .and_then(|v| v.as_str())
             .or_else(|| err.as_str());
+        // "all shards failed" says nothing: the cause is one level down.
+        let cause = err
+            .pointer("/root_cause/0/reason")
+            .and_then(|v| v.as_str())
+            .filter(|cause| Some(*cause) != reason);
         match (kind, reason) {
+            (Some(k), Some(r)) if cause.is_some() => {
+                return format!("Search {status}: {k}: {r}: {}", cause.unwrap_or_default());
+            }
             (Some(k), Some(r)) => return format!("Search {status}: {k}: {r}"),
             (None, Some(r)) => return format!("Search {status}: {r}"),
             _ => {}
@@ -1803,24 +1930,6 @@ mod tests {
         let r = map_sql_response(&json, 1.0);
         assert_eq!(r.columns.len(), 1);
         assert_eq!(r.columns[0].name, "response");
-    }
-
-    #[test]
-    fn split_requests_splits_on_method_lines() {
-        let input = "GET /a/_search\n{\n  \"query\": {\n\n    \"match_all\": {}\n  }\n}\nPOST /b/_doc\n{\"x\":1}\nGET /_cat/indices";
-        let blocks = split_requests(input);
-        assert_eq!(blocks.len(), 3);
-        assert!(blocks[0].starts_with("GET /a/_search"));
-        // A blank line *inside* a JSON body must not split the request.
-        assert!(blocks[0].contains("match_all"));
-        assert!(blocks[1].starts_with("POST /b/_doc"));
-        assert!(blocks[2].starts_with("GET /_cat/indices"));
-    }
-
-    #[test]
-    fn split_requests_single_block() {
-        assert_eq!(split_requests("GET /_cat/indices").len(), 1);
-        assert_eq!(split_requests("SELECT * FROM books").len(), 1);
     }
 
     #[test]

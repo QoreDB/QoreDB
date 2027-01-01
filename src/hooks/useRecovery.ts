@@ -10,8 +10,12 @@ import {
   getCrashRecoverySnapshot,
   saveCrashRecoverySnapshot,
 } from '@/lib/diagnostics/crashRecovery';
+import { errorText } from '@/lib/errorText';
+import { loadCopy, loadDraft, readNotebook, saveDraft } from '@/lib/notebook/notebookIO';
+import { dropCopiesExcept, getOpenNotebook, keepNotebook } from '@/lib/notebook/openNotebooks';
+import { notify } from '@/lib/notify';
 import type { OpenTab } from '@/lib/tabs';
-import { connectSavedConnection, listSavedConnections, type SavedConnection } from '@/lib/tauri';
+import { connectSavedConnection, findConnection, type SavedConnection } from '@/lib/tauri';
 import { useWorkspace } from '@/providers/WorkspaceProvider';
 
 function sanitizeTableBrowserTabs(input?: Record<string, string>): Record<string, TableBrowserTab> {
@@ -67,6 +71,10 @@ export function useRecovery() {
     error: null,
   });
 
+  useEffect(() => {
+    dropCopiesExcept(getCrashRecoverySnapshot()?.tabs.map(tab => tab.id) ?? []);
+  }, []);
+
   // Load recovery snapshot on mount
   useEffect(() => {
     const snapshot = getCrashRecoverySnapshot();
@@ -76,9 +84,8 @@ export function useRecovery() {
 
     const isOtherWorkspace = snapshot.projectId !== projectId;
 
-    listSavedConnections(projectId)
-      .then(saved => {
-        const match = saved.find(conn => conn.id === snapshot.connectionId);
+    findConnection(projectId, snapshot.connectionId)
+      .then(match => {
         setState(prev => ({
           ...prev,
           connectionName: match?.name ?? null,
@@ -101,8 +108,7 @@ export function useRecovery() {
     setState(prev => ({ ...prev, isLoading: true, error: null }));
 
     try {
-      const saved = await listSavedConnections(projectId);
-      const match = saved.find(conn => conn.id === state.snapshot?.connectionId);
+      const match = await findConnection(projectId, state.snapshot.connectionId);
 
       if (!match) {
         const isOtherWorkspace = state.snapshot?.projectId !== projectId;
@@ -127,13 +133,33 @@ export function useRecovery() {
         return null;
       }
 
-      const restoredTabs: OpenTab[] = state.snapshot?.tabs.map(tab => {
+      const lostTabs = new Set<string>();
+      for (const { id, type, title, notebookPath: path } of state.snapshot.tabs) {
+        if (type !== 'notebook' || loadDraft(id)) continue;
+        const notebook = path && (await readNotebook(path).catch(() => null));
+        // A file picked before the restart is usually no longer readable: what the
+        // tab showed comes back as changes to save again.
+        const copy = notebook ? null : loadCopy(id);
+        if (notebook) keepNotebook(id, { notebook, path, isDirty: false });
+        else if (copy) {
+          keepNotebook(id, { notebook: copy, path: null, isDirty: Boolean(path) });
+          if (path) saveDraft(id, copy);
+        } else if (path) {
+          lostTabs.add(id);
+          notify.warning(t('recovery.notebookToReopen', { name: title }), { description: path });
+        }
+      }
+
+      const snapshotConnectionId = state.snapshot.connectionId;
+      const keptTabs = state.snapshot.tabs.filter(tab => !lostTabs.has(tab.id));
+      const restoredTabs: OpenTab[] = keptTabs.map(tab => {
         const restored: OpenTab = {
           id: tab.id,
           type: tab.type,
           title: tab.title,
           namespace: tab.namespace,
           tableName: tab.tableName,
+          connectionId: tab.connectionId ?? snapshotConnectionId,
         };
 
         if (tab.type === 'query') {
@@ -141,6 +167,12 @@ export function useRecovery() {
           if (query) {
             restored.initialQuery = query;
           }
+        }
+
+        if (tab.type === 'notebook') {
+          const open = getOpenNotebook(tab.id);
+          restored.notebookPath = open?.path ?? undefined;
+          restored.notebookDirty = open ? open.isDirty : loadDraft(tab.id) !== null;
         }
 
         return restored;
@@ -164,7 +196,9 @@ export function useRecovery() {
           read_only: match.read_only,
         },
         tabs: restoredTabs,
-        activeTabId: state.snapshot?.activeTabId,
+        activeTabId: lostTabs.has(state.snapshot.activeTabId ?? '')
+          ? null
+          : state.snapshot.activeTabId,
         queryDrafts: state.snapshot?.queryDrafts,
         tableBrowserTabs: sanitizeTableBrowserTabs(state.snapshot?.tableBrowserTabs),
         databaseBrowserTabs: sanitizeDatabaseBrowserTabs(state.snapshot?.databaseBrowserTabs),
@@ -172,7 +206,7 @@ export function useRecovery() {
     } catch (err) {
       setState(prev => ({
         ...prev,
-        error: err instanceof Error ? err.message : t('common.unknownError'),
+        error: errorText(err, t('common.unknownError')),
         isLoading: false,
       }));
       return null;

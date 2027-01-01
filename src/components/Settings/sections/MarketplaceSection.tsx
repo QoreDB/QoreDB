@@ -4,10 +4,12 @@ import { Check, Download, ExternalLink, Loader2, RefreshCw, Store } from 'lucide
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { requestedCaps } from '@/components/Plugins/ConsentDialog';
+import { InstallConsentDialog } from '@/components/Plugins/InstallConsentDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { installPluginFromUrl } from '@/lib/plugins';
+import { getPluginConsent, type InstalledPlugin, installPluginFromUrl } from '@/lib/plugins';
 import {
   fetchMarketplaceIndex,
   findLatestVersion,
@@ -35,6 +37,8 @@ export function MarketplaceSection({ searchQuery }: MarketplaceSectionProps) {
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<KindFilter>('all');
   const [installingId, setInstallingId] = useState<string | null>(null);
+
+  const [pendingConsent, setPendingConsent] = useState<InstalledPlugin | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -75,9 +79,11 @@ export function MarketplaceSection({ searchQuery }: MarketplaceSectionProps) {
     if (!latest) return;
     setInstallingId(plugin.id);
     try {
-      await installPluginFromUrl(latest.archive.url, latest.archive.sha256);
+      const added = await installPluginFromUrl(latest.archive.url, latest.archive.sha256);
       toast.success(t('marketplaceSection.toast.installed', { name: plugin.name }));
-      await refresh();
+      const granted = await getPluginConsent(added.manifest.id);
+      if (requestedCaps(added).some(cap => !granted.includes(cap))) setPendingConsent(added);
+      else await refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
@@ -212,6 +218,13 @@ export function MarketplaceSection({ searchQuery }: MarketplaceSectionProps) {
           </div>
         )}
       </div>
+      <InstallConsentDialog
+        plugin={pendingConsent}
+        onDone={() => {
+          setPendingConsent(null);
+          void refresh();
+        }}
+      />
     </SettingsCard>
   );
 }

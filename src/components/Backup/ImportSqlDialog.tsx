@@ -4,6 +4,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { AlertTriangle, FileCode, Loader2, Play } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DangerConfirmDialog } from '@/components/Guard/DangerConfirmDialog';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -16,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
+import { confirmationReason } from '@/lib/environment';
 import type { ImportSqlTarget } from '@/lib/stores/modalStore';
 import { type ImportSqlResponse, importSql } from '@/lib/tauri/data-io';
 
@@ -34,6 +36,7 @@ export function ImportSqlDialog({ target, open: isOpen, onClose }: ImportSqlDial
   const [phase, setPhase] = useState<Phase>('idle');
   const [result, setResult] = useState<ImportSqlResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmReason, setConfirmReason] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -42,6 +45,7 @@ export function ImportSqlDialog({ target, open: isOpen, onClose }: ImportSqlDial
       setPhase('idle');
       setResult(null);
       setError(null);
+      setConfirmReason(null);
     }
   }, [isOpen]);
 
@@ -53,28 +57,39 @@ export function ImportSqlDialog({ target, open: isOpen, onClose }: ImportSqlDial
     if (typeof chosen === 'string') setInputPath(chosen);
   }, []);
 
-  const handleRun = useCallback(async () => {
-    if (!target || !inputPath) return;
-    setPhase('running');
-    setError(null);
-    setResult(null);
-    try {
-      const res = await importSql(
-        target.sessionId,
-        target.database,
-        target.schema,
-        inputPath,
-        stopOnError,
-        true
-      );
-      setResult(res);
-      if (res.error) setError(res.error);
-      setPhase('done');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPhase('done');
-    }
-  }, [target, inputPath, stopOnError]);
+  const run = useCallback(
+    async (acknowledged: boolean) => {
+      if (!target || !inputPath) return;
+      setConfirmReason(null);
+      setPhase('running');
+      setError(null);
+      setResult(null);
+      try {
+        const res = await importSql(
+          target.sessionId,
+          target.database,
+          target.schema,
+          inputPath,
+          stopOnError,
+          acknowledged
+        );
+        // The backend reads the script: it knows what needs a confirmation.
+        const reason = confirmationReason(res.error);
+        if (!acknowledged && reason !== null) {
+          setConfirmReason(reason);
+          setPhase('idle');
+          return;
+        }
+        setResult(res);
+        if (res.error) setError(res.error);
+        setPhase('done');
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        setPhase('done');
+      }
+    },
+    [target, inputPath, stopOnError]
+  );
 
   if (!target) return null;
 
@@ -164,7 +179,7 @@ export function ImportSqlDialog({ target, open: isOpen, onClose }: ImportSqlDial
               <Button variant="outline" onClick={onClose} disabled={phase === 'running'}>
                 {t('common.cancel')}
               </Button>
-              <Button onClick={handleRun} disabled={!inputPath || phase === 'running'}>
+              <Button onClick={() => run(false)} disabled={!inputPath || phase === 'running'}>
                 {phase === 'running' ? (
                   <Loader2 size={14} className="mr-1 animate-spin" />
                 ) : (
@@ -191,6 +206,17 @@ export function ImportSqlDialog({ target, open: isOpen, onClose }: ImportSqlDial
             </>
           )}
         </DialogFooter>
+
+        <DangerConfirmDialog
+          open={confirmReason !== null}
+          onOpenChange={o => !o && setConfirmReason(null)}
+          title={t('environment.dangerousQueryTitle')}
+          description={t('environment.dangerousQuery')}
+          warningInfo={confirmReason || undefined}
+          confirmationLabel={target.label}
+          confirmLabel={t('common.confirm')}
+          onConfirm={() => run(true)}
+        />
       </DialogContent>
     </Dialog>
   );

@@ -79,7 +79,7 @@ struct Cell {
 }
 
 #[derive(Deserialize)]
-struct RawRow {
+pub(super) struct RawRow {
     f: Vec<Cell>,
 }
 
@@ -180,12 +180,13 @@ impl QueryPage {
 }
 
 /// `tabledata.list`: rows without a schema, which comes from `tables.get`.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableData {
-    total_rows: Option<String>,
+    pub(super) total_rows: Option<String>,
+    pub(super) page_token: Option<String>,
     #[serde(default)]
-    rows: Vec<RawRow>,
+    pub(super) rows: Vec<RawRow>,
 }
 
 impl TableData {

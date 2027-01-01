@@ -13,15 +13,14 @@ use std::path::Path;
 use qore_core::EngineError;
 use serde::{Deserialize, Serialize};
 
+use super::runner::MigrationDirection;
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MigrationSummary {
     pub version: String,
     pub name: String,
     pub filename: String,
 }
-
-const UP_MARKER: &str = "-- migrate:up";
-const DOWN_MARKER: &str = "-- migrate:down";
 
 /// Validates that a filename is a safe migration file name.
 /// Rejects path traversal and enforces the `<stem>.sql` shape.
@@ -208,30 +207,93 @@ pub fn read_migration_file(ws_path: &Path, filename: &str) -> Result<String, Str
         .map_err(|e| EngineError::internal(format!("Failed to read migration: {}", e)).to_string())
 }
 
-/// Splits a migration file body into its `up` and `down` scripts.
+/// The section that a line opens: `-- migrate:up`, or `--migrate:up` as dbmate
+/// also reads it.
+fn opened_section(line: &str) -> Option<MigrationDirection> {
+    let line = line.trim_start_matches('\u{feff}').trim();
+    match line.strip_prefix("--")?.trim_start() {
+        "migrate:up" => Some(MigrationDirection::Up),
+        "migrate:down" => Some(MigrationDirection::Down),
+        _ => None,
+    }
+}
+
+/// Whether `line` holds a comment meant to open a section, here or in another
+/// tool, that `opened_section` does not take for one.
+fn is_almost_a_marker(line: &str) -> bool {
+    let line = line.to_lowercase();
+    ["migrate", "goose"].iter().any(|tool| {
+        line.match_indices(tool).any(|(at, _)| {
+            let before = line[..at].trim_end().chars().next_back();
+            let after = line[at + tool.len()..].trim_start();
+            let rest = after.strip_prefix(':');
+            let is_marked = match before {
+                Some('+') => true,
+                Some('-' | '#' | '*') => rest.is_some(),
+                _ => false,
+            };
+            let word = rest.unwrap_or(after).trim_start();
+            let end = word.find(|c: char| !c.is_alphanumeric() && c != '_');
+            is_marked && matches!(&word[..end.unwrap_or(word.len())], "up" | "down")
+        })
+    })
+}
+
+/// Refuses a file whose sections cannot be told apart: taken for part of the
+/// `up`, a `down` would undo it at once, with its data.
+pub fn check_sections(content: &str) -> Result<(), String> {
+    let mut seen = Vec::new();
+    for (index, line) in content.lines().enumerate() {
+        match opened_section(line) {
+            Some(section) if seen.contains(&section) => {
+                return Err(format!(
+                    "Line {}: this section is already open. A migration has one \
+                     `-- migrate:up` and one `-- migrate:down`.",
+                    index + 1
+                ));
+            }
+            Some(section) => seen.push(section),
+            None if is_almost_a_marker(line) => {
+                return Err(format!(
+                    "Line {}: `{}` does not open a section. Write `-- migrate:up` or \
+                     `-- migrate:down`, alone on its line.",
+                    index + 1,
+                    line.trim()
+                ));
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+/// Splits a migration file body into its `up` and `down` scripts, in whichever
+/// order they come. Without any marker, the whole file is the `up`.
 /// Mirrors the frontend `parseMigration` (dbmate `-- migrate:up/down` format).
 pub fn split_up_down(content: &str) -> (String, String) {
-    let up_idx = content.find(UP_MARKER);
-    let down_idx = content.find(DOWN_MARKER);
-    if up_idx.is_none() && down_idx.is_none() {
+    let (mut up, mut down) = (None, None);
+    let mut open: Option<(MigrationDirection, usize)> = None;
+    let mut close = |open: Option<(MigrationDirection, usize)>, end: usize| {
+        let Some((section, start)) = open else { return };
+        let script = match section {
+            MigrationDirection::Up => &mut up,
+            MigrationDirection::Down => &mut down,
+        };
+        script.get_or_insert_with(|| content[start..end].trim().to_string());
+    };
+    let mut offset = 0;
+    for line in content.split_inclusive('\n') {
+        if let Some(section) = opened_section(line) {
+            close(open, offset);
+            open = Some((section, offset + line.len()));
+        }
+        offset += line.len();
+    }
+    if open.is_none() {
         return (content.trim().to_string(), String::new());
     }
-    let up = match up_idx {
-        None => String::new(),
-        Some(u) => {
-            let start = u + UP_MARKER.len();
-            let end = match down_idx {
-                Some(d) if d >= start => d,
-                _ => content.len(),
-            };
-            content[start..end].trim().to_string()
-        }
-    };
-    let down = match down_idx {
-        None => String::new(),
-        Some(d) => content[d + DOWN_MARKER.len()..].trim().to_string(),
-    };
-    (up, down)
+    close(open, content.len());
+    (up.unwrap_or_default(), down.unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -267,6 +329,46 @@ mod tests {
         let (up_only, down_empty) = split_up_down("SELECT 1;");
         assert_eq!(up_only, "SELECT 1;");
         assert!(down_empty.is_empty());
+    }
+
+    #[test]
+    fn sections_are_found_as_dbmate_writes_them() {
+        for content in [
+            "--migrate:up\r\nA;\r\n--migrate:down\r\nB;\r\n",
+            "\u{feff}-- header\n  --  migrate:up  \nA;\n-- migrate:down\nB;",
+            "-- migrate:down\nB;\n-- migrate:up\nA;",
+        ] {
+            assert_eq!(check_sections(content), Ok(()));
+            assert_eq!(split_up_down(content), ("A;".into(), "B;".into()));
+        }
+    }
+
+    #[test]
+    fn a_section_that_cannot_be_read_is_refused() {
+        for marker in [
+            "-- Migrate:Down",
+            "-- migrate: down",
+            "-- migrate:down transaction:false",
+            "SELECT 1; -- migrate:down",
+            "# migrate:down",
+            "/* migrate:down */",
+            "-- +goose Down",
+            "-- +migrate Down",
+            "-- migrate:up",
+        ] {
+            let content = format!("-- migrate:up\nA;\n{marker}\nB;");
+            assert!(
+                check_sections(&content).unwrap_err().starts_with("Line 3"),
+                "{marker}"
+            );
+        }
+        for comment in [
+            "-- migrate up the users first",
+            "-- how to migrate: upgrade, then test",
+            "SELECT 'migrate:down'",
+        ] {
+            assert_eq!(check_sections(comment), Ok(()), "{comment}");
+        }
     }
 
     fn files(names: &[&str]) -> Vec<String> {

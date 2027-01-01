@@ -16,7 +16,8 @@ export type TabKind =
   | 'migrations'
   | 'plugin-output'
   | 'chat'
-  | 'replay';
+  | 'replay'
+  | 'branch-changes';
 
 export interface TabItem {
   id: string;

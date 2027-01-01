@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ChevronUp, Database, Globe, Plus, Search, ShieldCheck, Sparkles } from 'lucide-react';
-import { forwardRef, useEffect, useMemo, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { FounderBadge } from '@/components/License/FounderBadge';
@@ -14,15 +14,19 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useBranchActions } from '@/hooks/useBranchActions';
 import { useSavedConnections } from '@/hooks/useSavedConnections';
 import { useTheme } from '@/hooks/useTheme';
+import { describeBranchError } from '@/lib/branches';
 import {
   reconcileFavoriteConnectionIds,
   saveFavoriteConnectionIds,
 } from '@/lib/connection/connectionFavorites';
+import { errorText } from '@/lib/errorText';
 import { UI_EVENT_CONNECTIONS_CHANGED } from '@/lib/events/uiEvents';
 import {
   closeBackupDialog,
+  closeCreateBranchDialog,
   closeImportSqlDialog,
   closeRestoreDialog,
   setAuditLogOpen,
@@ -36,8 +40,10 @@ import {
 } from '@/lib/stores/modalStore';
 import { listen, type UnlistenFn } from '@/lib/transport';
 import { useLicense } from '@/providers/LicenseProvider';
+import { useSessionContext } from '@/providers/SessionProvider';
 import { useWorkspace } from '@/providers/WorkspaceProvider';
 import {
+  type Branch,
   type Collection,
   connectSavedConnection,
   type DatabaseEvent,
@@ -49,6 +55,8 @@ import {
   type Trigger,
 } from '../../lib/tauri';
 import { BackupDialog, ImportSqlDialog, RestoreDialog } from '../Backup';
+import { BranchItem } from '../Branches/BranchItem';
+import { CreateBranchDialog } from '../Branches/CreateBranchDialog';
 import { ContractsPanel } from '../Contracts';
 import { PaginationMetricsPanel } from '../Diagnostics/PaginationMetricsPanel';
 import { InstantApiPanel } from '../InstantApi';
@@ -129,6 +137,8 @@ export const Sidebar = forwardRef<HTMLElement, SidebarProps>(function Sidebar(
     status: connectionsStatus,
     refresh: loadConnections,
   } = useSavedConnections();
+  const { branches } = useSessionContext();
+  const branchActions = useBranchActions();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
@@ -149,6 +159,7 @@ export const Sidebar = forwardRef<HTMLElement, SidebarProps>(function Sidebar(
   const backupTarget = useModalStore(s => s.backupTarget);
   const restoreTarget = useModalStore(s => s.restoreTarget);
   const importSqlTarget = useModalStore(s => s.importSqlTarget);
+  const branchSource = useModalStore(s => s.branchSource);
 
   useEffect(() => {
     if (connectionsStatus !== 'ready') return;
@@ -200,21 +211,52 @@ export const Sidebar = forwardRef<HTMLElement, SidebarProps>(function Sidebar(
 
   const filterLower = searchFilter.toLowerCase();
 
+  const branchesBySource = useMemo(() => {
+    const bySource = new Map<string, Branch[]>();
+    for (const branch of branches) {
+      const id = branch.source.connectionId;
+      bySource.set(id, [...(bySource.get(id) ?? []), branch]);
+    }
+    return bySource;
+  }, [branches]);
+
+  /** Branches outlive the connection they come from. */
+  const orphanBranches = useMemo(
+    () =>
+      connectionsStatus === 'ready'
+        ? branches.filter(
+            branch =>
+              !connectionsById.has(branch.source.connectionId) &&
+              branch.name.toLowerCase().includes(filterLower)
+          )
+        : [],
+    [branches, connectionsById, connectionsStatus, filterLower]
+  );
+
+  const matchesFilter = useCallback(
+    (connection: SavedConnection) =>
+      connection.name.toLowerCase().includes(filterLower) ||
+      (branchesBySource.get(connection.id) ?? []).some(branch =>
+        branch.name.toLowerCase().includes(filterLower)
+      ),
+    [branchesBySource, filterLower]
+  );
+
   const favoriteConnections = useMemo(
     () =>
       favoriteConnectionIds
         .map(connectionId => connectionsById.get(connectionId))
         .filter((connection): connection is SavedConnection => Boolean(connection))
-        .filter(c => !filterLower || c.name.toLowerCase().includes(filterLower)),
-    [favoriteConnectionIds, connectionsById, filterLower]
+        .filter(matchesFilter),
+    [favoriteConnectionIds, connectionsById, matchesFilter]
   );
 
   const regularConnections = useMemo(
     () =>
       connections
         .filter(connection => !favoriteConnectionSet.has(connection.id))
-        .filter(c => !filterLower || c.name.toLowerCase().includes(filterLower)),
-    [connections, favoriteConnectionSet, filterLower]
+        .filter(matchesFilter),
+    [connections, favoriteConnectionSet, matchesFilter]
   );
 
   function handleToggleFavorite(connectionId: string) {
@@ -246,12 +288,14 @@ export const Sidebar = forwardRef<HTMLElement, SidebarProps>(function Sidebar(
         setExpandedId(conn.id);
       } else {
         toast.error(t('sidebar.connectionToFailed', { name: conn.name }), {
-          description: result.error || t('common.unknownError'),
+          description: result.error
+            ? describeBranchError(t, result.error)
+            : t('common.unknownError'),
         });
       }
     } catch (err) {
       toast.error(t('sidebar.connectError'), {
-        description: err instanceof Error ? err.message : t('common.unknownError'),
+        description: errorText(err, t('common.unknownError')),
       });
     } finally {
       setConnecting(null);
@@ -289,6 +333,38 @@ export const Sidebar = forwardRef<HTMLElement, SidebarProps>(function Sidebar(
           onNewNotebook={connectedConnectionId === connection.id ? onNewNotebook : undefined}
           onDisconnect={connectedConnectionId === connection.id ? onDisconnect : undefined}
         />
+        {renderSchema(connection)}
+        {branchesBySource.get(connection.id)?.map(renderBranch)}
+      </div>
+    );
+  }
+
+  function renderBranch(branch: Branch) {
+    const { connection } = branch;
+    const isConnected = connectedConnectionId === connection.id;
+    return (
+      <div key={branch.id}>
+        <BranchItem
+          branch={branch}
+          isSelected={selectedId === connection.id}
+          isExpanded={expandedId === connection.id}
+          isConnected={isConnected}
+          isBusy={connecting === connection.id || branchActions.busyId === branch.id}
+          onSelect={() => handleSelect(connection)}
+          onShowChanges={() => void branchActions.showChanges(branch)}
+          onReset={() => void branchActions.reset(branch)}
+          onDelete={() => void branchActions.remove(branch)}
+          onNewQuery={isConnected ? onNewQuery : undefined}
+          onDisconnect={isConnected ? onDisconnect : undefined}
+        />
+        <div className="ml-4">{renderSchema(connection)}</div>
+      </div>
+    );
+  }
+
+  function renderSchema(connection: SavedConnection) {
+    return (
+      <>
         {connecting === connection.id && (
           <div className="pl-4 border-l-2 border-accent/30 ml-4 mt-1 bg-muted/20 rounded-r-md py-2 px-3 space-y-2">
             <div className="h-3 w-3/4 rounded bg-muted animate-pulse" />
@@ -324,7 +400,7 @@ export const Sidebar = forwardRef<HTMLElement, SidebarProps>(function Sidebar(
               />
             </div>
           )}
-      </div>
+      </>
     );
   }
 
@@ -383,7 +459,7 @@ export const Sidebar = forwardRef<HTMLElement, SidebarProps>(function Sidebar(
           </div>
         )}
         <div className="px-2 space-y-0.5 mt-1">
-          {connections.length === 0 ? (
+          {connections.length === 0 && orphanBranches.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
               <Database size={24} className="text-muted-foreground/40" />
               <p className="text-sm text-muted-foreground">{t('sidebar.noConnections')}</p>
@@ -413,6 +489,15 @@ export const Sidebar = forwardRef<HTMLElement, SidebarProps>(function Sidebar(
               )}
 
               {regularConnections.map(renderConnection)}
+
+              {orphanBranches.length > 0 && (
+                <>
+                  <div className="px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+                    {t('branches.orphans')}
+                  </div>
+                  {orphanBranches.map(renderBranch)}
+                </>
+              )}
             </>
           )}
         </div>
@@ -501,6 +586,7 @@ export const Sidebar = forwardRef<HTMLElement, SidebarProps>(function Sidebar(
         open={!!importSqlTarget}
         onClose={closeImportSqlDialog}
       />
+      <CreateBranchDialog connection={branchSource} onClose={closeCreateBranchDialog} />
       <ProDiscoveryPanel
         open={proDiscoveryOpen}
         onClose={() => setProDiscoveryOpen(false)}

@@ -12,6 +12,7 @@ roles. Contributor instructions are shared through [AGENTS.md](../AGENTS.md).
 | Locate a subsystem or trace a request | [Architecture](development/ARCHITECTURE.md) | [Product vision](PROJECT.md), [feature inventory](FEATURES.csv) |
 | Add or extend a driver | [Driver guide](development/DRIVERS.md) | [Driver limitations](tests/DRIVER_LIMITATIONS.md) |
 | Add a command or change IPC | [Command guide](development/COMMANDS.md) | [Architecture](development/ARCHITECTURE.md) |
+| Change local branches | [Branches guide](development/BRANCHES.md) | [Testing](development/TESTING.md), [Licensing](development/LICENSING.md) |
 | Choose tests and Cargo features | [Testing matrix](development/TESTING.md) | [SSH](tests/TESTING_SSH.md), [MCP](tests/TESTING_MCP.md) |
 | Track cloud compatibility without dedicated accounts | [Cloud compatibility](development/CLOUD_COMPATIBILITY.md) | [Driver limitations](tests/DRIVER_LIMITATIONS.md) |
 | Change UI or translations | [Frontend instructions](../src/AGENTS.md) | [Design rules](rules/DESIGN.md) |

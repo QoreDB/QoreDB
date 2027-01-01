@@ -12,6 +12,15 @@ expected by the UI and command layer.
 - Cancellation support is reported as `CancelSupport::None`, `BestEffort`, or
   `Driver`.
 
+### Paging
+
+A table is paged by keyset when its unique key is known. The walk goes on by
+offset, in the same order, after a row whose values cannot find it again: binary
+values, JSON, arrays, texts over 1,024 bytes, numbers that the driver rounds, and
+the types that a server sorts otherwise than the text shown (MySQL `ENUM`, `SET`,
+`BIT`, `TIME`; SQL Server `sql_variant`). A deep page of such a sort costs more, and
+rows written in the meantime may shift it.
+
 ### Filter operators
 
 `FilterOperator` supports the usual relational and null-check operators plus
@@ -32,6 +41,8 @@ Mapping per driver:
 | DuckDB | `regexp_matches(col::VARCHAR, ?[, flags])` | case-insensitive substring fallback `col::VARCHAR ILIKE '%?%'` |
 | SQL Server | `PATINDEX('%?%', CAST(col AS NVARCHAR(MAX))) > 0` (flags are ignored; no native POSIX regex without CLR) | `CONTAINS(col, '"?"')` — requires a full-text catalog + index |
 | MongoDB | `{ $regex: ?, $options: flags }` (flags filtered to `imxs`) | top-level `{ $text: { $search: ?, $language: lang? } }` — requires a `text` index; the column name is ignored |
+| ClickHouse | `match(toString(col), ?)` with the flags in a `(?ims)` prefix; `x` is not supported by RE2 | substring fallback `toString(col) ILIKE '%?%'` |
+| Elasticsearch / OpenSearch | `regexp` query, which matches the terms of the index and ignores every flag but `i` | `match` query |
 
 The `TableIndex` struct carries an optional `index_type` field (e.g.
 `btree`, `hash`, `gin`, `fulltext`, `text`, `2dsphere`) so the UI can warn
@@ -50,6 +61,17 @@ the user when picking `text` without a matching index.
   passphrase-protected keys. Unlike libpq, `sslmode=require` with a CA file
   does not verify the server: choose `verify-ca` or `verify-full`.
 
+## SQLite and DuckDB
+
+- Testing a connection creates no file and leaves the journal mode of a SQLite file
+  as it is. Opening a file that does not exist creates it, unless the connection is
+  read-only. A SQLite file is switched to WAL by the first connection that can
+  write.
+- A SQLite text that is not valid UTF-8 is shown as bytes.
+- DuckDB `TIMETZ` values are shown without their offset. A `TIME_NS` value cannot be
+  read by the client library: the query fails and the session stays usable. Cast
+  both to `VARCHAR`.
+
 ## MySQL
 
 - Cancellation uses `KILL QUERY <id>` and requires permissions to kill the
@@ -58,6 +80,18 @@ the user when picking `text` without a matching index.
   tables will not behave as expected.
 - Namespace listing filters system schemas (`information_schema`, `mysql`,
   `performance_schema`, `sys`).
+- On a read-only connection, reads run in a read-only transaction. A server that
+  does not know them (Vitess, MySQL before 5.6) is only protected by the
+  classification of the statements.
+- Complete and schema-only backups hold the stored procedures, functions and
+  events that the account may read. The dialog says when it may not read some; it
+  cannot know of those that the server hides from the account. Triggers are among
+  them: an account without the `TRIGGER` privilege saves the tables without theirs.
+- The sessions of QoreDB set `NO_BACKSLASH_ESCAPES`: a backslash in a quoted text
+  is a backslash, so `'a\nb'` holds no line break and `'it\'s'` is a syntax error.
+  To run a statement written for the default mode, start its script with
+  `SET sql_mode = '';`.
+- Zero dates (`0000-00-00`) are shown as `NULL`.
 
 ## PlanetScale
 
@@ -127,6 +161,17 @@ user must select the matching identity. DSN detection only selects TiDB Cloud
   stand-in. Distributed transactions, topology and Yugabyte-specific catalog
   extensions have not been verified against a live cluster.
 
+## SQL Server
+
+- Cancelling a statement, or giving up on it after its timeout, closes its
+  connection: the server stops it and rolls back its transaction. No permission
+  is needed.
+- `sql_variant`, `hierarchyid`, `geography`, `geometry` and other CLR types are
+  converted to text in the table browser. In the editor, and in an export, they
+  are an error that asks for a `CAST`.
+- In the editor, `money` goes through a double: amounts over 900 billion can be
+  wrong in their last digits. The table browser reads them exactly.
+
 ## Azure SQL and Azure Synapse
 
 - Both identities use `SqlServerDriver`, port 1433 and force TLS even when the
@@ -148,6 +193,17 @@ user must select the matching identity. DSN detection only selects TiDB Cloud
 - `azure_sql_wire_compatible_a1_e2e` validates both identities and forced TLS
   against the local SQL Server service. Azure firewall, Entra authentication
   and Synapse-specific semantics require live cloud testing.
+
+## ClickHouse
+
+- The primary key of a MergeTree table does not make a row unique. An update or
+  delete first counts the rows its key designates and is refused when there are
+  several, since a mutation would change them all.
+- Tables are paged by offset, ordered by the sorting key and, on MergeTree
+  tables, by the position of the row in storage. A page may still shift when parts
+  merge between two requests.
+- `Decimal` values are kept with all their digits, except inside a `Map`, a
+  `Tuple` or a `Variant`.
 
 ## Cassandra and ScyllaDB
 
@@ -301,10 +357,28 @@ JSON objects; `TIMESTAMP` cells, which arrive as epoch seconds sometimes in
 exponent form, keep microsecond precision. The driver has been tested against
 a mock server only; no live project was available.
 
+## Elasticsearch and OpenSearch
+
+- Elasticsearch 8 refuses to sort by `_id` unless `indices.id_field_data.enabled` is
+  set. The grid then pages with `from` and `size`, up to `max_result_window` rows.
+- In a filter, "equals" looks for the value itself in a `keyword`, a number or a
+  date, and for every word of it in an analyzed `text` field. "Contains" and
+  `regex` apply to one word at a time in such a field.
+- Inserting a document whose `_id` exists is refused. Saving `_source` replaces the
+  document, and is refused when it changed in the meantime.
+- A SQL result is limited to 100,000 rows when it is not streamed.
+
 ## MongoDB
 
-- Query execution supports `find` with simple JSON payloads and a dedicated
-  `aggregate` path that validates the pipeline before execution.
+- A query is written in the syntax of the shell, `db.users.find({ age: { $gt: 25 }
+  }).sort({ name: 1 }).limit(10)`, or as one JSON object with an `operation`.
+  Both are read by `qore-drivers::mongo_shell`. This is not a JavaScript
+  interpreter: one call at a time, no variables and no functions. A method, an
+  option or a key that is not known is refused, never ignored.
+- Values accept `ObjectId`, `ISODate`, `NumberInt`, `NumberLong`,
+  `NumberDecimal`, `UUID` and regular expressions. A text of 24 hexadecimal digits
+  stays a text when it is written, unless the field already holds an `ObjectId`.
+- `aggregate` validates the pipeline before execution.
 - Aggregation pipelines are parsed into a typed AST
   (`qore-drivers::mongo_pipeline`): unknown stages, operators missing the `$`
   prefix, `$out`/`$merge` that are not terminal, and dangerous operators
@@ -318,6 +392,9 @@ a mock server only; no live project was available.
   are required for transactions).
 - Cancellation is best-effort: the client task is aborted, but server-side work
   may continue.
+- Collections are paged by keyset along `_id` only. A sort on another field is
+  paged by offset, since a filter matches any item of an array where the sort
+  follows one of them.
 - Namespace listing filters `admin`, `config`, and `local` databases.
 
 ### Aggregation examples
@@ -433,6 +510,8 @@ what differs.
   the connection form already offers. Through a tunnel the host is the local
   end while the certificate names the cluster, so hostname verification is
   relaxed **only then** — the CA is still verified either way.
+- Backup and restore through a tunnel or proxy are refused: `mongodump` and
+  `mongorestore` cannot skip the hostname check without also skipping the CA.
 - Retryable writes are turned off: DocumentDB does not implement them, and
   leaving them on makes every write fail. This one is not a preference — an
   explicit `retryWrites=true` is overridden rather than honoured into a broken
@@ -465,8 +544,13 @@ what differs.
   Redis commands; the mutation UI is not supported in V1.
 - The maximum number of databases depends on the server's `databases`
   configuration (default 16).
+- Commands are read with the quotes and escapes of `redis-cli`, one command at a
+  time: text on several lines is refused outside quotes.
+- A key whose name is not UTF-8 is listed with replacement characters and cannot be
+  opened from the tree. Write its name with `\xHH` escapes in a command.
 - Cancellation is best-effort: the client task is aborted, but server-side
-  work may continue.
+  work may continue. After a cancelled command, the session continues on a new
+  connection.
 - Connection supports both `redis://` and `rediss://` (TLS) URL schemes.
 - Valkey is served by the same driver under the `valkey` id and adds the
   `valkey://` / `valkeys://` schemes. Every limitation above applies

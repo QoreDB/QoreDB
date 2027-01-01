@@ -20,6 +20,9 @@ pub struct SnapshotMeta {
     pub namespace: Option<Namespace>,
     pub columns: Vec<ColumnInfo>,
     pub row_count: usize,
+    /// Whether rows of the source are missing. Older files do not say.
+    #[serde(default)]
+    pub partial: Option<bool>,
     /// ISO 8601 timestamp of creation.
     pub created_at: String,
     /// File size in bytes, populated when listing.
@@ -35,6 +38,14 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// A table that was kept before `partial` existed holds the rows that its
+    /// grid had loaded, which may not be all of them.
+    pub fn is_partial(&self) -> bool {
+        self.meta
+            .partial
+            .unwrap_or(self.meta.source_type == "table")
+    }
+
     pub fn to_query_result(&self) -> QueryResult {
         QueryResult {
             columns: self.meta.columns.clone(),

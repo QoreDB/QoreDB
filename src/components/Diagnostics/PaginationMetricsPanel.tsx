@@ -15,6 +15,7 @@ import {
   resetPaginationMetrics,
   subscribePaginationMetrics,
 } from '@/lib/diagnostics/paginationMetrics';
+import { errorText } from '@/lib/errorText';
 
 interface PaginationMetricsPanelProps {
   isOpen: boolean;
@@ -60,7 +61,7 @@ export function PaginationMetricsPanel({ isOpen, onClose }: PaginationMetricsPan
       toast.success(t('paginationDiagnostics.copied'));
     } catch (err) {
       toast.error(t('paginationDiagnostics.copyError'), {
-        description: err instanceof Error ? err.message : undefined,
+        description: errorText(err, '') || undefined,
       });
     }
   }

@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { clearNamespacePreferences } from '@/lib/connection/namespacePreferences';
+import { errorText } from '@/lib/errorText';
 import { emitUiEvent, UI_EVENT_CONNECTIONS_CHANGED } from '@/lib/events/uiEvents';
+import { requestReauthentication } from '@/lib/stores/appLockStore';
 import { captureWorkspaceScope, useWorkspaceStore } from '@/lib/stores/workspaceStore';
 import {
   deleteSavedConnection,
@@ -69,7 +71,7 @@ export function useConnectionActions({
     } catch (err) {
       if (!isCurrent()) return;
       toast.error(t('connection.testFail'), {
-        description: err instanceof Error ? err.message : t('common.unknownError'),
+        description: errorText(err, t('common.unknownError')),
       });
     } finally {
       busy.current = false;
@@ -82,7 +84,11 @@ export function useConnectionActions({
     if (!isCurrent() || busy.current) return;
     busy.current = true;
     try {
-      const credsResult = await getConnectionCredentials(projectId, connection.id);
+      let credsResult = await getConnectionCredentials(projectId, connection.id);
+      if (credsResult.reauthentication_required) {
+        if (!(await requestReauthentication()) || !isCurrent()) return;
+        credsResult = await getConnectionCredentials(projectId, connection.id);
+      }
 
       if (!isCurrent()) return;
       // Allow empty password (e.g. for MongoDB)
@@ -95,6 +101,7 @@ export function useConnectionActions({
         return;
       }
 
+      if (credsResult.error) toast.warning(t('connection.destinationChanged'));
       onEdit(connection, credsResult.password);
       onAfterAction?.();
     } catch {
@@ -125,7 +132,7 @@ export function useConnectionActions({
     } catch (err) {
       if (!isCurrent()) return;
       toast.error(t('connection.menu.deleteFail'), {
-        description: err instanceof Error ? err.message : t('common.unknownError'),
+        description: errorText(err, t('common.unknownError')),
       });
     } finally {
       busy.current = false;
@@ -153,7 +160,7 @@ export function useConnectionActions({
     } catch (err) {
       if (!isCurrent()) return;
       toast.error(t('connection.menu.duplicateFail'), {
-        description: err instanceof Error ? err.message : t('common.unknownError'),
+        description: errorText(err, t('common.unknownError')),
       });
     } finally {
       busy.current = false;

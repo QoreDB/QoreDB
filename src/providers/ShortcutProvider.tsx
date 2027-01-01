@@ -9,7 +9,7 @@ import {
   UI_EVENT_REFRESH_TABLE,
   UI_EVENT_TOGGLE_SANDBOX,
 } from '@/lib/events/uiEvents';
-import { chordMatches, SHORTCUT_DEFINITIONS, type ShortcutId } from '@/lib/shortcuts';
+import { findShortcut, SHORTCUT_DEFINITIONS, type ShortcutId } from '@/lib/shortcuts';
 import {
   getModalState,
   setCheatsheetOpen,
@@ -20,9 +20,10 @@ import {
   setSettingsOpen,
   setZenMode,
   toggleCheatsheet,
+  toggleSidebar,
   useModalStore,
 } from '@/lib/stores/modalStore';
-import { createNotebookTab, createQueryTab } from '@/lib/tabs';
+import { belongsToAnotherConnection, createNotebookTab, createQueryTab } from '@/lib/tabs';
 import { useSessionContext } from './SessionProvider';
 import { useTabContext } from './TabProvider';
 
@@ -35,7 +36,10 @@ function isTextInputTarget(target: EventTarget | null): boolean {
 
 export function ShortcutProvider({ children }: { children: ReactNode }) {
   const { activeTabId, activeTab, closeTab, openTab, queryDrafts } = useTabContext();
-  const { sessionId } = useSessionContext();
+  const { sessionId, activeConnection } = useSessionContext();
+  // That of another connection means nothing to the session.
+  const isForeignTab =
+    activeTab !== undefined && belongsToAnotherConnection(activeTab, activeConnection?.id);
   const cheatsheetOpen = useModalStore(s => s.cheatsheetOpen);
   const bindings = useShortcutBindings();
 
@@ -55,8 +59,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
 
     const inTextInput = isTextInputTarget(e.target);
 
-    // Find the first definition whose chord matches the event.
-    const triggered = SHORTCUT_DEFINITIONS.find(def => chordMatches(e, bindings[def.id]));
+    const triggered = findShortcut(e, SHORTCUT_DEFINITIONS, bindings);
     if (!triggered) return;
 
     if (inTextInput && !triggered.worksInTextInput && triggered.id !== 'escape') {
@@ -82,15 +85,13 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
       case 'escape':
         if (modal.zenMode) {
           setZenMode(false);
-        } else if (activeTabId) {
-          closeTab(activeTabId);
         } else if (modal.settingsOpen) {
           setSettingsOpen(false);
         }
         break;
       case 'newQuery':
         if (sessionId) {
-          openTab(createQueryTab(undefined, activeTab?.namespace));
+          openTab(createQueryTab(undefined, isForeignTab ? undefined : activeTab?.namespace));
         }
         break;
       case 'closeTab':
@@ -100,7 +101,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
         setConnectionModalOpen(true);
         break;
       case 'convertToNotebook':
-        if (sessionId && activeTab?.type === 'query') {
+        if (sessionId && activeTab?.type === 'query' && !isForeignTab) {
           const draft = queryDrafts[activeTab.id] ?? '';
           const tab = createNotebookTab(undefined, undefined, draft);
           tab.namespace = activeTab.namespace;
@@ -115,6 +116,9 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
         break;
       case 'refreshData':
         if (activeTab?.type === 'table') emitUiEvent(UI_EVENT_REFRESH_TABLE);
+        break;
+      case 'toggleSidebar':
+        toggleSidebar();
         break;
       case 'toggleSandbox':
         if (sessionId) emitUiEvent(UI_EVENT_TOGGLE_SANDBOX);

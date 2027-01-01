@@ -13,6 +13,7 @@ import {
   useNamespacePreferences,
 } from '@/lib/connection/namespacePreferences';
 import { ENVIRONMENT_CONFIG } from '@/lib/environment';
+import { errorText } from '@/lib/errorText';
 import type { Namespace, SavedConnection } from '@/lib/tauri';
 import { cn } from '@/lib/utils';
 
@@ -59,7 +60,7 @@ export function ConnectionDashboard({
         const data = await getNamespaces();
         setNamespaces(data);
       } catch (err) {
-        const message = err instanceof Error ? err.message : t('common.unknownError');
+        const message = errorText(err, t('common.unknownError'));
         setError(message);
       }
     },

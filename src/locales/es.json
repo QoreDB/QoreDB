@@ -16,7 +16,9 @@
     "ssoFailed": "Error al iniciar sesión con SSO: {{error}}",
     "submitting": "Espera por favor…",
     "forgotPassword": "¿Olvidaste tu contraseña?",
-    "forgotPasswordHelp": "Contacta con tu administrador para restablecer tu contraseña."
+    "forgotPasswordHelp": "Contacta con tu administrador para restablecer tu contraseña.",
+    "serverToken": "Token del servidor",
+    "serverTokenHint": "El valor de QORE_SERVER_TOKEN en el servidor."
   },
   "cache": {
     "title": "Caché de resultados",
@@ -98,7 +100,9 @@
       "grantCta": "Conceder permisos",
       "cellActions": "Acciones de celda",
       "cellRenderers": "Renderizadores de celda",
-      "allColumns": "todas las columnas"
+      "allColumns": "todas las columnas",
+      "signed": "Firmado",
+      "unsigned": "Sin firmar"
     },
     "themes": {
       "title": "Temas de complementos",
@@ -147,7 +151,8 @@
           "title": "Leer secretos provisionados",
           "description": "Lee secretos nombrados que provisiones en el detalle del complemento."
         }
-      }
+      },
+      "privateNetworksWarning": "⚠ Este plugin solicita acceso a direcciones internas (loopback, redes privadas, metadatos de la nube)."
     },
     "secrets": {
       "saved": "Secreto guardado",
@@ -218,7 +223,8 @@
     "discard": "Descartar",
     "missingConnection": "Conexión guardada no encontrada.",
     "restoreFailed": "Error al restaurar la sesión.",
-    "differentWorkspace": "La sesión anterior pertenece a otro espacio de trabajo. Cambie a ese espacio para restaurarla."
+    "differentWorkspace": "La sesión anterior pertenece a otro espacio de trabajo. Cambie a ese espacio para restaurarla.",
+    "notebookToReopen": "No se pudo volver a leer el notebook «{{name}}»: ábralo de nuevo desde su archivo."
   },
   "updates": {
     "available": "Actualización {{version}} disponible",
@@ -283,6 +289,7 @@
     "updateSuccess": "Conexión actualizada",
     "failedRetrieveCredentials": "Error al obtener las credenciales",
     "failedRetrieveCredentialsEdit": "Error al obtener las credenciales para edición",
+    "destinationChanged": "El servidor de esta conexión ha cambiado desde que se guardó su contraseña. Compruébalo y vuelve a introducir las contraseñas, también las de SSH y del proxy.",
     "menu": {
       "testConnection": "Probar conexión",
       "edit": "Editar",
@@ -299,7 +306,8 @@
       "backup": "Respaldar base de datos…",
       "restore": "Restaurar desde copia de seguridad…",
       "credentialLoadFail": "Error al cargar los detalles de la conexión",
-      "testTitleSuccess": "¡Conexión a {{name}} exitosa!"
+      "testTitleSuccess": "¡Conexión a {{name}} exitosa!",
+      "disconnect": "Desconectar"
     },
     "url": {
       "useUrl": "Conectar usando URL/DSN",
@@ -458,6 +466,15 @@
       "clientCertHint": "Certificado PEM presentado al servidor (sslcert).",
       "clientKey": "Clave privada de cliente",
       "clientKeyHint": "Clave PEM sin cifrar del certificado de cliente (sslkey)."
+    },
+    "createFile": "Crear un nuevo archivo de base de datos",
+    "unavailable": {
+      "connecting": "Conectando a {{name}}…",
+      "title": "{{name}} no está conectada",
+      "description": "Esta pestaña permanece oculta para no mostrar los datos de otra conexión.",
+      "retry": "Volver a conectar",
+      "copyQuery": "Copiar la consulta",
+      "unknown": "La conexión de esta pestaña"
     }
   },
   "sidebar": {
@@ -633,10 +650,6 @@
     "notebooks": {
       "name": "Notebooks",
       "description": "Combina consultas SQL y documentación Markdown en un solo documento"
-    },
-    "virtualRelations": {
-      "name": "Relaciones virtuales",
-      "description": "Define relaciones de clave foránea personalizadas para tablas sin restricciones"
     },
     "sandbox": {
       "name": "Modo Sandbox",
@@ -955,7 +968,6 @@
       "featureNames": {
         "sandbox": "SQL Sandbox",
         "visual_diff": "Comparación visual de datos",
-        "er_diagram": "Diagrama ER",
         "profiling": "Perfilado de consultas",
         "custom_safety_rules": "Reglas de seguridad personalizadas",
         "audit_advanced": "Registro de auditoría avanzado",
@@ -963,7 +975,6 @@
         "export_xlsx": "Exportación XLSX",
         "export_parquet": "Exportación Parquet",
         "query_library_advanced": "Biblioteca de consultas avanzada",
-        "virtual_relations_auto_suggest": "Auto-sugerencia de relaciones virtuales",
         "data_time_travel": "Viaje en el tiempo de datos",
         "bulk_edit_unlimited": "Edición masiva ilimitada",
         "data_contracts": "Contratos de datos",
@@ -972,7 +983,9 @@
         "index_suggestions": "Sugerencias de índice",
         "schema_diff": "Diferencias de esquema",
         "query_replay": "Reproducción de consultas",
-        "column_masking": "Enmascaramiento de columnas"
+        "column_masking": "Enmascaramiento de columnas",
+        "branches": "Ramas locales ilimitadas",
+        "federation": "Federación entre bases de datos"
       },
       "devOverrideTitle": "Anulación de licencia de desarrollo",
       "devOverrideDescription": "Anula el nivel de licencia para pruebas de desarrollo. Se restablece al reiniciar la aplicación.",
@@ -1167,7 +1180,7 @@
     "localData": {
       "title": "Datos locales y almacenamiento en disco",
       "description": "Inspeccione el uso de disco en app_data_dir por categoría y purgue datos locales.",
-      "securityNotice": "Las credenciales en vault.enc están cifradas en reposo (AES-256-GCM). Las categorías siguientes se guardan como archivos locales con redacción de secretos y límites de retención.",
+      "securityNotice": "Las contraseñas se guardan en el llavero del sistema, nunca en estos archivos. Las categorías siguientes son archivos locales sin cifrar; los registros se guardan sin secretos y con límites de retención.",
       "totalUsage": "Almacenamiento local total: {{size}}",
       "fileCount": "{{count}} archivos",
       "purge": "Purgar",
@@ -1196,6 +1209,10 @@
         "ai_models": {
           "title": "Modelos y runtime de IA local",
           "description": "Binarios y modelos GGUF descargados de Qore AI Local (ai-local/)."
+        },
+        "branches": {
+          "title": "Ramas locales",
+          "description": "Copias de bases de datos SQLite y DuckDB (branches/), conservadas hasta que las elimine. La purga elimina todas las ramas de todos los proyectos."
         }
       }
     }
@@ -1275,7 +1292,13 @@
     "diagramShowColumns": "Mostrar +{{count}} columnas",
     "diagramHideColumns": "Mostrar menos columnas",
     "diagramEmpty": "No hay tablas disponibles para el diagrama",
-    "diagramNoRelations": "No se detectaron relaciones"
+    "diagramNoRelations": "No se detectaron relaciones",
+    "actions": "Acciones",
+    "browseTables": "Explorar todas las tablas",
+    "createFirstTable": "Crear la primera tabla",
+    "emptyHint": "Cree una tabla o abra el editor SQL para empezar.",
+    "quickActions": "Acciones rápidas",
+    "recentTables": "Abiertas recientemente"
   },
   "connectionDashboard": {
     "title": "Conectado a {{name}}",
@@ -1383,7 +1406,13 @@
         "date": "Fecha",
         "null": "NULL"
       }
-    }
+    },
+    "success": "Consulta ejecutada en {{time}} ms",
+    "explainOneStatement": "El plan se aplica a una sola instrucción: selecciónela o coloque el cursor en ella.",
+    "redactedTitle": "Valores ausentes",
+    "redactedText": "El historial sustituyó los valores de esta consulta por [REDACTED]. Si la ejecutas así, usará ese texto en lugar de los valores originales.",
+    "redactedRun": "Ejecutar de todos modos",
+    "cancelFailed": "No se pudo cancelar la consulta"
   },
   "results": {
     "affectedRows": "{{count}} fila(s) afectada(s) en {{time}}ms",
@@ -1498,6 +1527,7 @@
     "updateConfirmDescription": "Estás a punto de actualizar {{column}} en {{table}}.",
     "updateConfirmLabel": "Actualizar valor",
     "updateSuccess": "Fila actualizada exitosamente",
+    "rowNotFound": "No se modificó ninguna fila: ya no existe, su clave cambió o un disparador sustituyó la operación. Actualice la tabla.",
     "updateReloaded": "Cambio guardado. Se vuelve a cargar la tabla para mantener una vista coherente.",
     "updateError": "Error al actualizar la fila",
     "updateNoPrimaryKey": "La edición en línea requiere una clave primaria",
@@ -1544,7 +1574,8 @@
       "order_changedTooltip": "El valor de ordenación cambió; la fila permanece anclada hasta recargar.",
       "inserted": "Insertada",
       "insertedTooltip": "Fila insertada anclada localmente hasta la próxima recarga."
-    }
+    },
+    "copySuccess": "Copiado al portapapeles"
   },
   "export": {
     "dialogTitle": "Exportación en streaming",
@@ -1592,51 +1623,51 @@
     "cancelFailed": "Error al cancelar la exportación"
   },
   "share": {
-    "dialogTitle": "Generate share link",
-    "fileName": "File name",
-    "fileNamePlaceholder": "shared-results",
-    "fileNameRequired": "File name is required",
-    "warningTitle": "External upload",
-    "warningBody": "This export will leave your machine and be sent to the configured temporary sharing service.",
-    "confirmUpload": "I understand that this export will be uploaded outside QoreDB.",
-    "confirmRequired": "Please confirm the external upload before continuing.",
-    "generateLink": "Generate link",
-    "submitting": "Generating...",
-    "providerRequired": "Configure a share provider before generating links.",
-    "noSession": "No active session available for sharing.",
-    "prepareFailed": "Failed to prepare the share export.",
-    "exportFailed": "Failed to export data for sharing.",
-    "exportCancelled": "The share export was cancelled.",
-    "uploading": "Uploading export to share provider...",
-    "failed": "Failed to generate share link.",
-    "success": "Share link ready",
-    "successCopied": "Share link copied",
-    "open": "Open link",
+    "dialogTitle": "Generar enlace para compartir",
+    "fileName": "Nombre del archivo",
+    "fileNamePlaceholder": "resultados-compartidos",
+    "fileNameRequired": "El nombre del archivo es obligatorio",
+    "warningTitle": "Subida externa",
+    "warningBody": "Esta exportación saldrá de tu equipo y se enviará al servicio de uso compartido temporal configurado.",
+    "confirmUpload": "Entiendo que esta exportación se subirá fuera de QoreDB.",
+    "confirmRequired": "Confirma la subida externa antes de continuar.",
+    "generateLink": "Generar enlace",
+    "submitting": "Generando...",
+    "providerRequired": "Configura un proveedor de uso compartido antes de generar enlaces.",
+    "noSession": "No hay ninguna sesión activa disponible para compartir.",
+    "prepareFailed": "No se pudo preparar la exportación para compartir.",
+    "exportFailed": "No se pudieron exportar los datos para compartir.",
+    "exportCancelled": "Se canceló la exportación para compartir.",
+    "uploading": "Subiendo la exportación al proveedor de uso compartido...",
+    "failed": "No se pudo generar el enlace para compartir.",
+    "success": "Enlace para compartir listo",
+    "successCopied": "Enlace para compartir copiado",
+    "open": "Abrir enlace",
     "settings": {
-      "title": "Share links",
-      "description": "Configure an optional temporary upload provider for shareable export links.",
-      "enabled": "Enable temporary share links",
-      "enabledDescription": "Allows QoreDB to upload exports to the configured sharing provider.",
-      "providerName": "Provider name",
-      "providerNamePlaceholder": "My temporary share service",
-      "uploadUrl": "Upload URL",
+      "title": "Enlaces para compartir",
+      "description": "Configura un proveedor de subida temporal opcional para generar enlaces a exportaciones que puedas compartir.",
+      "enabled": "Activar enlaces temporales para compartir",
+      "enabledDescription": "Permite que QoreDB suba exportaciones al proveedor de uso compartido configurado.",
+      "providerName": "Nombre del proveedor",
+      "providerNamePlaceholder": "Mi servicio de uso compartido temporal",
+      "uploadUrl": "URL de subida",
       "uploadUrlPlaceholder": "https://share.example.com/upload",
-      "method": "HTTP method",
-      "bodyMode": "Request body",
+      "method": "Método HTTP",
+      "bodyMode": "Cuerpo de la solicitud",
       "bodyModeMultipart": "Multipart form-data",
-      "bodyModeBinary": "Raw binary body",
-      "fileField": "Multipart field name",
+      "bodyModeBinary": "Cuerpo binario sin procesar",
+      "fileField": "Nombre del campo multipart",
       "fileFieldPlaceholder": "file",
-      "responsePath": "Response URL path",
+      "responsePath": "Ruta de la URL en la respuesta",
       "responsePathPlaceholder": "url",
-      "tokenTitle": "Bearer token",
-      "tokenOptional": "Optional. Saved securely in the OS keyring.",
-      "tokenConfigured": "Token configured in the OS keyring.",
-      "tokenPlaceholder": "Paste provider token",
-      "tokenSaveError": "Failed to save share token",
-      "tokenDeleteError": "Failed to delete share token",
-      "responseHint": "Leave the response path empty if the provider returns the final URL as plain text. Use dot notation such as link.url for JSON responses.",
-      "ready": "Ready"
+      "tokenTitle": "Token Bearer",
+      "tokenOptional": "Opcional. Se guarda de forma segura en el llavero del sistema.",
+      "tokenConfigured": "Token configurado en el llavero del sistema.",
+      "tokenPlaceholder": "Pega el token del proveedor",
+      "tokenSaveError": "No se pudo guardar el token de uso compartido",
+      "tokenDeleteError": "No se pudo eliminar el token de uso compartido",
+      "responseHint": "Deja vacía la ruta de la respuesta si el proveedor devuelve la URL final como texto plano. Para respuestas JSON, usa la notación de puntos, por ejemplo link.url.",
+      "ready": "Listo"
     }
   },
   "rowModal": {
@@ -1652,7 +1683,9 @@
     "addCustomField": "Agregar campo personalizado",
     "fieldName": "Nombre del campo",
     "fieldType": "Tipo de campo",
-    "fieldNamePlaceholder": "Mi nuevo campo"
+    "fieldNamePlaceholder": "Mi nuevo campo",
+    "customFields": "Campos personalizados",
+    "fieldExists": "Ya existe un campo con este nombre."
   },
   "database": {
     "newTitle": "Nueva base de datos",
@@ -1679,7 +1712,9 @@
     "charsetPlaceholder": "Predeterminado del servidor",
     "collationLabel": "Collation",
     "collationPlaceholder": "Predeterminado para el charset",
-    "loadingOptions": "Cargando opciones..."
+    "loadingOptions": "Cargando opciones...",
+    "permissionDenied": "Permiso denegado",
+    "permissionDeniedHint": "El usuario necesita permiso para crear bases de datos. Pídalo a un administrador o conéctese con otro usuario."
   },
   "common": {
     "contextChanged": "El contexto ha cambiado. Vuelve a iniciar la acción.",
@@ -1714,7 +1749,12 @@
     "noResults": "No se encontraron resultados",
     "copied": "Copiado",
     "none": "Ninguno",
-    "remove": "Eliminar"
+    "remove": "Eliminar",
+    "edit": "Editar",
+    "refresh": "Actualizar",
+    "retry": "Reintentar",
+    "search": "Buscar",
+    "next": "Siguiente"
   },
   "environment": {
     "label": "Entorno",
@@ -1744,7 +1784,12 @@
     "session": "Sesión",
     "noSession": "Sin sesión activa",
     "transactionActive": "Transacción activa",
-    "transactionStatements": "{{count}} sentencia(s) pendiente(s)"
+    "transactionStatements": "{{count}} sentencia(s) pendiente(s)",
+    "disconnectedAfterIdle": "Desconectado tras 30 minutos de inactividad.",
+    "disconnectTitle": "¿Desconectar?",
+    "disconnectConfirm": "Desconectar",
+    "disconnectTransaction": "Hay una transacción abierta en esta conexión. Sus cambios se perderán.",
+    "disconnectWorking": "Una consulta, una importación o una exportación sigue en curso en esta conexión. Se interrumpirá."
   },
   "help": {
     "keepResults": "Cuando está activado, los resultados de consultas anteriores se conservan en pestañas separadas debajo del editor. Útil para comparar resultados de múltiples consultas.",
@@ -1790,7 +1835,7 @@
     }
   },
   "whatsNew": {
-    "title": "Novedades",
+    "title": "Novedades de QoreDB {{version}}",
     "titleWithVersion": "Novedades en v{{version}}",
     "subtitle": "Un vistazo rápido a los cambios desde tu última sesión.",
     "dismiss": "Entendido",
@@ -1842,7 +1887,8 @@
     "toggleSandbox": "Alternar Modo Sandbox",
     "pressToClose": "Presiona ? o Esc para cerrar",
     "exitZenMode": "Salir del modo Zen",
-    "aiInlineEdit": "Edición IA en línea"
+    "aiInlineEdit": "Edición IA en línea",
+    "toggleSidebar": "Mostrar u ocultar la barra lateral"
   },
   "toolbar": {
     "moreActions": "Más acciones",
@@ -1884,7 +1930,10 @@
     "exportDiagnostic": "Exportar registros de diagnóstico (completos)",
     "exportSuccess": "Registros exportados: {{name}}",
     "exportScrubbed": "Se eliminaron credenciales, tokens y tu ruta personal antes de escribir el archivo.",
-    "exportError": "Error al exportar los registros"
+    "exportError": "Error al exportar los registros",
+    "noLogsHint": "Los diagnósticos nativos y de fallos se siguen guardando en disco y se incluyen en la exportación de diagnóstico.",
+    "openFolder": "Abrir la carpeta de registros",
+    "openFolderError": "No se pudo abrir la carpeta de registros"
   },
   "paginationDiagnostics": {
     "title": "Diagnóstico de paginación",
@@ -1956,7 +2005,8 @@
       "empty": "Ningún campo mapeado",
       "failed": "No se pudo cargar el mapping",
       "subfield": "subcampo {{type}}"
-    }
+    },
+    "sequences": "Secuencias"
   },
   "createTable": {
     "title": "Crear tabla",
@@ -2102,20 +2152,21 @@
     "updateSuccess": "Documento actualizado exitosamente",
     "deleteConfirm": "¿Estás seguro de que quieres eliminar este documento?",
     "idLabel": "ID del documento (_id)",
-    "jsonLabel": "Documento JSON"
+    "jsonLabel": "Documento JSON",
+    "noTarget": "Indique primero la base de datos y la colección en la consulta."
   },
   "onboarding": {
     "skip": "Omitir",
     "welcome": {
       "title": "Bienvenido a QoreDB",
       "subtitle": "El cliente de bases de datos universal para la era moderna.",
-      "tagline": "16 drivers · SQL + NoSQL · Rápido con Rust · Local-first",
+      "tagline": "34 drivers · SQL + NoSQL · Rápido con Rust · Local-first",
       "next": "Iniciar tour"
     },
     "capabilities": {
       "title": "Qué puedes hacer con QoreDB",
       "subtitle": "Una sola app para todo tu flujo de trabajo con bases de datos — sin saltar entre herramientas.",
-      "driversTitle": "16 drivers nativos",
+      "driversTitle": "34 drivers nativos",
       "driversDesc": "PostgreSQL, MySQL, SQL Server, SQLite, DuckDB, CockroachDB, ClickHouse, MongoDB, Redis — y más.",
       "aiTitle": "Asistente de IA",
       "aiDesc": "Genera, corrige y explica SQL/MQL con contexto completo del esquema. Usa tus propias claves de OpenAI, Anthropic u Ollama local.",
@@ -2128,7 +2179,7 @@
       "title": "Local-first y seguro por defecto",
       "subtitle": "Los datos de producción merecen una herramienta cuidadosa. Así es como QoreDB los protege.",
       "vaultTitle": "Credenciales en el llavero del SO",
-      "vaultDesc": "Las contraseñas se cifran con Argon2 y se almacenan en el vault del sistema — nunca en texto plano en disco.",
+      "vaultDesc": "Las contraseñas se guardan en el llavero del sistema — nunca en texto plano en disco.",
       "guardsTitle": "Reglas de seguridad en producción",
       "guardsDesc": "Las consultas peligrosas se detectan y se confirman dos veces en producción. Modo de solo lectura para cualquier conexión con un solo toggle.",
       "sandboxTitle": "Modo Sandbox",
@@ -2141,14 +2192,14 @@
       "subtitle": "QoreDB es de código abierto. Pro es para las cargas de trabajo que se pagan solas.",
       "freeLabel": "Free",
       "freeFor": "Proyectos personales y exploración",
-      "freeBullet1": "Los 16 drivers de bases de datos",
+      "freeBullet1": "Los 34 drivers de bases de datos",
       "freeBullet2": "Editor de consultas, notebooks, diagramas ER",
-      "freeBullet3": "Tus propias claves de IA",
+      "freeBullet3": "Migraciones, biblioteca de consultas y búsqueda global",
       "proLabel": "Pro",
       "proFor": "Para tu trabajo profesional",
       "proBullet1": "Modo Sandbox, viaje en el tiempo de datos, diff visual",
       "proBullet2": "Registro de auditoría avanzado, perfilado, reglas de seguridad personalizadas",
-      "proBullet3": "Contratos de datos, Data API instantánea, exportaciones avanzadas",
+      "proBullet3": "IA con tus propias claves, consultas entre bases de datos, Data API instantánea",
       "footnote": "Pro es un pago único con licencia perpetua. Team es una suscripción por puesto."
     },
     "workspace": {
@@ -2563,7 +2614,6 @@
       "file": {
         "label": "Archivo",
         "newConnection": "Nueva conexión",
-        "newWindow": "Nueva ventana",
         "openNotebook": "Abrir Notebook...",
         "settings": "Configuración",
         "quit": "Salir"
@@ -2578,9 +2628,7 @@
       "data": {
         "label": "Datos",
         "refresh": "Actualizar tabla",
-        "import": "Importar...",
-        "export": "Exportar...",
-        "commit": "Confirmar transacción"
+        "export": "Exportar..."
       },
       "tools": {
         "label": "Herramientas",
@@ -2801,26 +2849,19 @@
           "bullet2": "Detecta adiciones, eliminaciones y celdas modificadas",
           "bullet3": "Exporta el diff en CSV, JSON o parche SQL"
         },
-        "er_diagram": {
-          "title": "Diagrama ER",
-          "description": "Visualiza tablas, claves foráneas y relaciones como un diagrama interactivo.",
-          "bullet1": "Disposición automática para cualquier tamaño de esquema",
-          "bullet2": "Haz clic para ir a una tabla",
-          "bullet3": "Exporta como PNG o SVG"
-        },
         "audit_advanced": {
           "title": "Registro de auditoría avanzado",
-          "description": "Registra cada consulta, mutación y conexión en tu espacio de trabajo.",
-          "bullet1": "Historial ilimitado (Core tiene un límite de 50 entradas)",
-          "bullet2": "Filtra por usuario, driver o gravedad",
+          "description": "Todas las consultas y cambios ejecutados desde QoreDB, siempre localizables.",
+          "bullet1": "Encuentra todas las ejecuciones de una misma consulta",
+          "bullet2": "Filtra por entorno, estado y texto",
           "bullet3": "Exporta a CSV o JSON"
         },
         "profiling": {
           "title": "Perfilado de consultas",
-          "description": "Tiempos por consulta, plan de ejecución y sugerencias de recursos.",
-          "bullet1": "EXPLAIN ANALYZE en paralelo",
+          "description": "Tiempos de respuesta, consultas lentas y tendencias de lo que ejecutas.",
+          "bullet1": "Percentiles de latencia y consultas lentas",
           "bullet2": "Detecta índices faltantes",
-          "bullet3": "Compara ejecuciones a lo largo del tiempo"
+          "bullet3": "Señala las consultas que se han vuelto más lentas"
         },
         "ai": {
           "title": "Asistente de IA",
@@ -2832,14 +2873,14 @@
         "export_xlsx": {
           "title": "Exportación a Excel",
           "description": "Exporta resultados directamente a .xlsx nativo con formato.",
-          "bullet1": "Exportaciones de múltiples hojas",
+          "bullet1": "Se abre directamente en Excel y LibreOffice",
           "bullet2": "Columnas con tipos nativos",
           "bullet3": "Transmite conjuntos de resultados grandes"
         },
         "export_parquet": {
           "title": "Exportación a Parquet",
           "description": "Exporta a Parquet columnar para pipelines de análisis.",
-          "bullet1": "Compresión Snappy, gzip, zstd",
+          "bullet1": "Compresión Snappy",
           "bullet2": "Esquema preservado con tipos",
           "bullet3": "Transmisión por fragmentos"
         },
@@ -2852,43 +2893,36 @@
         },
         "query_library_advanced": {
           "title": "Biblioteca de consultas avanzada",
-          "description": "Organiza, busca y parametriza tus consultas guardadas.",
-          "bullet1": "Carpetas, etiquetas, snippets",
-          "bullet2": "Variables y prompts",
-          "bullet3": "Compartible dentro de tu equipo"
-        },
-        "virtual_relations_auto_suggest": {
-          "title": "Auto-sugerencia de relaciones",
-          "description": "Detecta claves foráneas probables cuando el esquema no las declara.",
-          "bullet1": "Coincidencia heurística entre tablas",
-          "bullet2": "Confirma y persiste como virtual",
-          "bullet3": "Mejora los flujos de trabajo de ER y JOIN"
+          "description": "Organiza y parametriza tus consultas guardadas.",
+          "bullet1": "Carpetas y etiquetas",
+          "bullet2": "Variables con tipo y valor por defecto",
+          "bullet3": "Importación y exportación para compartirlas"
         },
         "data_time_travel": {
           "title": "Viaje en el tiempo de datos",
-          "description": "Inspecciona, compara y restaura estados históricos de tus tablas.",
-          "bullet1": "Snapshot bajo demanda",
-          "bullet2": "Navegación en un punto en el tiempo",
-          "bullet3": "Restaura filas o tablas completas"
+          "description": "Historial de las filas que modificas en QoreDB, con sus valores antes y después.",
+          "bullet1": "Cronología por tabla y por fila",
+          "bullet2": "SQL de reversión para revisar antes de ejecutarlo",
+          "bullet3": "Para PostgreSQL, bases compatibles y SQLite"
         },
         "bulk_edit_unlimited": {
           "title": "Edición masiva ilimitada",
           "description": "Edita cientos de filas en un solo lote — Core tiene un límite de 5 filas.",
           "bullet1": "Actualizaciones en lote de forma segura",
           "bullet2": "Vista previa antes de confirmar",
-          "bullet3": "Revertir con un clic"
+          "bullet3": "Un valor para toda la selección"
         },
         "data_contracts": {
           "title": "Contratos de datos",
-          "description": "Define y aplica invariantes de esquema en tus bases de datos.",
-          "bullet1": "Detecta cambios incompatibles a tiempo",
-          "bullet2": "Ejecuta comprobaciones en cada conexión",
-          "bullet3": "Versionados entre versiones"
+          "description": "Define las reglas que deben cumplir tus datos y compruébalas.",
+          "bullet1": "Unicidad, rangos, claves foráneas, SQL propio",
+          "bullet2": "Se comprueban de nuevo tras editar en la tabla",
+          "bullet3": "Archivos YAML compartidos con Git"
         },
         "instant_api": {
           "title": "Data API instantánea",
-          "description": "Expone cualquier tabla como un endpoint REST o GraphQL, localmente.",
-          "bullet1": "Sin configuración",
+          "description": "Expón tus consultas como endpoints REST, localmente.",
+          "bullet1": "Un token por endpoint y un documento OpenAPI",
           "bullet2": "Solo lectura por defecto",
           "bullet3": "Ideal para prototipos y demos"
         },
@@ -2905,13 +2939,26 @@
           "bullet1": "Valores ocultos, parciales o con hash, con detección automática de columnas sensibles",
           "bullet2": "Se aplica en todas las rutas que devuelven filas, incluidos MCP y la CLI",
           "bullet3": "Los agentes no pueden filtrar, ordenar ni renombrar una columna enmascarada para leerla"
+        },
+        "branches": {
+          "title": "Llegue más lejos con las ramas",
+          "description": "Conserve tantas ramas como necesite, elija qué enmascaran y traslade sus cambios a la base de datos original.",
+          "bullet1": "Ramas ilimitadas de bases SQLite y DuckDB",
+          "bullet2": "Reglas de enmascaramiento columna por columna",
+          "bullet3": "Una migración y un script de datos, sin conflictos ni valores enmascarados"
+        },
+        "federation": {
+          "title": "Consultas entre bases de datos",
+          "description": "Une tablas de varias conexiones en una sola consulta SQL.",
+          "bullet1": "PostgreSQL, MySQL, SQL Server, SQLite, MongoDB y más",
+          "bullet2": "Lee solo las columnas que usa la consulta",
+          "bullet3": "Las columnas enmascaradas siguen enmascaradas"
         }
       }
     },
     "features": {
       "sandbox": "El modo Sandbox requiere una licencia Pro.",
       "visual_diff": "La comparación visual de datos requiere una licencia Pro.",
-      "er_diagram": "El diagrama ER requiere una licencia Pro.",
       "audit_advanced": "El registro de auditoría avanzado requiere una licencia Pro.",
       "profiling": "El perfilado de consultas requiere una licencia Pro.",
       "ai": "El asistente de IA requiere una licencia Pro.",
@@ -2919,10 +2966,10 @@
       "export_parquet": "La exportación Parquet requiere una licencia Pro.",
       "custom_safety_rules": "Las reglas de seguridad personalizadas requieren una licencia Pro.",
       "query_library_advanced": "La biblioteca de consultas avanzada requiere una licencia Pro.",
-      "virtual_relations_auto_suggest": "La auto-sugerencia de relaciones virtuales requiere una licencia Pro.",
       "federation": "La federación entre bases de datos requiere una licencia Pro.",
       "query_replay": "La reproducción de consultas requiere una licencia Pro.",
-      "column_masking": "El enmascaramiento de columnas requiere una licencia Pro."
+      "column_masking": "El enmascaramiento de columnas requiere una licencia Pro.",
+      "branches": "Tener más de una rama a la vez requiere una licencia Pro."
     }
   },
   "proDiscovery": {
@@ -3045,7 +3092,7 @@
       "dataTitle": "Datos compartidos con la IA",
       "dataDescription": "Controla qué contexto de la base de datos puede incluirse en solicitudes de IA.",
       "localDataNotice": "{{provider}} procesa las solicitudes localmente. No se envía nada a un proveedor de IA en la nube.",
-      "cloudDataNotice": "El esquema y los datos de ejemplo habilitados pueden enviarse a {{provider}}.",
+      "cloudDataNotice": "El esquema, tus consultas más frecuentes sin sus valores y los datos de ejemplo habilitados pueden enviarse a {{provider}}.",
       "local": "Local",
       "configured": "Configurado",
       "notConfigured": "No configurado",
@@ -3276,6 +3323,8 @@
     "disable": "Desactivar",
     "dropTitle": "Eliminar trigger",
     "dropConfirm": "¿Estás seguro de que quieres eliminar el trigger \"{{name}}\" de la tabla \"{{table}}\"? Esta acción no se puede deshacer.",
+    "disableConfirm": "El trigger «{{name}}» dejará de ejecutarse en «{{table}}».",
+    "enableConfirm": "El trigger «{{name}}» volverá a ejecutarse en «{{table}}».",
     "dropSuccess": "Trigger \"{{name}}\" eliminado exitosamente",
     "dropFailed": "Error al eliminar el trigger \"{{name}}\"",
     "enableSuccess": "Trigger \"{{name}}\" activado exitosamente",
@@ -3316,6 +3365,171 @@
     "incomplete": "Algunas tablas no se pudieron describir; el diff puede estar incompleto.",
     "identical": "Los esquemas son idénticos."
   },
+  "branches": {
+    "menuItem": "Crear una rama…",
+    "orphans": "Ramas sin conexión",
+    "createTitle": "Nueva rama de {{name}}",
+    "createDescription": "Una rama es una copia local de la base de datos en la que puede cambiarlo todo. La original solo se lee.",
+    "dataDescription": "Los valores sensibles se sustituyen durante la copia: nunca se escriben en la rama.",
+    "name": "Nombre",
+    "duration": "Caducidad",
+    "durationNever": "Nunca",
+    "durationDays_one": "Tras {{count}} día",
+    "durationDays_many": "Tras {{count}} días",
+    "durationDays_other": "Tras {{count}} días",
+    "durationHint": "Una rama caducada solo se señala. Nunca se elimina sin usted.",
+    "next": "Siguiente",
+    "create": "Crear la rama",
+    "retry": "Reintentar",
+    "creating": "Preparando la copia…",
+    "copying": "Copiando {{table}} ({{done}} de {{total}} tablas listas)",
+    "createdPartially": "{{name}} se creó sin algunos objetos",
+    "analyzing": "Buscando columnas sensibles…",
+    "maskedColumns": "Columnas sensibles",
+    "nothingDetected": "Ningún nombre de columna parece sensible. Revise las columnas copiadas tal cual.",
+    "clearColumns": "Columnas copiadas tal cual ({{count}})",
+    "filterColumns": "Filtrar columnas",
+    "linkedColumns": "vinculadas por una clave foránea, tratadas juntas",
+    "acknowledgeClear": "Acepto que los valores reales de las columnas detectadas en «Tal cual» se escriban en esta rama.",
+    "treatmentOf": "Tratamiento de {{column}}",
+    "treatment": {
+      "substitute": "Sustituir",
+      "null": "Vaciar",
+      "clear": "Tal cual"
+    },
+    "reason": {
+      "detected": "Detectada por su nombre",
+      "rule": "Su elección",
+      "connection": "Enmascarada por la conexión"
+    },
+    "problem": {
+      "unsupported": "Este tipo no se puede sustituir y la columna no puede estar vacía. Cópiela tal cual o no cree la rama.",
+      "computed": "Esta columna se calcula a partir de otras copiadas tal cual. Enmascare esas."
+    },
+    "createdOn": "Creada el {{date}}",
+    "expiresOn": "caduca el {{date}}",
+    "expired": "Caducada",
+    "actionsOf": "Acciones de {{name}}",
+    "showChanges": "Ver los cambios",
+    "changesTitle": "Cambios: {{name}}",
+    "reset": "Restablecer…",
+    "resetTitle": "Restablecer la rama",
+    "resetDescription": "{{name}} vuelve a su estado de creación. Se pierden todos los cambios hechos en ella.",
+    "resetDone": "{{name}} se ha restablecido",
+    "resetFailed": "No se pudo restablecer la rama",
+    "deleteTitle": "Eliminar la rama",
+    "deleteDescription": "Se eliminan {{name}} y todos sus cambios. La base de datos original no se toca.",
+    "deleteDone": "{{name}} se ha eliminado",
+    "deleteFailed": "No se pudo eliminar la rama",
+    "changesSince": "Comparada con {{source}}, copiada el {{date}}",
+    "refresh": "Actualizar",
+    "comparing": "Comparando…",
+    "sections": {
+      "rows": "Filas",
+      "schema": "Esquema",
+      "return": "Trasladar"
+    },
+    "noRowChange": "Ninguna fila cambió en esta rama.",
+    "noSchemaChange": "El esquema no cambió en esta rama.",
+    "tables": "Tablas",
+    "change": "Cambio",
+    "kind": {
+      "inserted": "Añadida",
+      "updated": "Modificada",
+      "deleted": "Eliminada"
+    },
+    "keyColumn": "Clave",
+    "maskedColumn": "Enmascarada en esta rama",
+    "conflict": {
+      "changedInSource": "También cambió en la original",
+      "deletedInSource": "Eliminada en la original",
+      "keyTaken": "Clave ya usada en la original",
+      "alreadyApplied": "Ya está en la original"
+    },
+    "tableRemoved": "Esta tabla ya no existe en la rama.",
+    "keyless": {
+      "noKey": "Sin clave primaria, no se pueden distinguir las filas de esta tabla.",
+      "keyChanged": "La clave de esta tabla cambió en la rama: sus filas no se comparan.",
+      "virtual": "Esta tabla la gestiona una extensión: sus filas no se comparan."
+    },
+    "contentDiffers": "Su contenido cambió.",
+    "uncomparedColumns": "No comparadas porque su tipo cambió: {{columns}}",
+    "source": {
+      "newTable": "Esta tabla es nueva: no hay nada que comparar en la original.",
+      "unreachable": "No se pudo abrir la base de datos original: no se muestran los conflictos.",
+      "schemaChanged": "Esta tabla cambió en la base de datos original: no se muestran los conflictos.",
+      "keyMasked": "La clave de esta tabla está enmascarada: sus filas no se pueden encontrar en la original."
+    },
+    "shownRows": "{{shown}} de {{total}} filas cambiadas",
+    "loadMore": "Cargar más",
+    "return": {
+      "description": "QoreDB escribe los scripts que trasladan esta rama a la base de datos original. No se ejecuta nada: revíselos y ejecute la migración antes que los datos.",
+      "write": "Escribir los scripts",
+      "rewrite": "Volver a escribir",
+      "migration": "Migración",
+      "data": "Datos",
+      "copy": "Copiar",
+      "saveMigration": "Guardar como migración",
+      "saveData": "Guardar el archivo",
+      "saved": "Script guardado",
+      "noData": "No hay filas que trasladar.",
+      "included": "Añadidas: {{inserted}} · Modificadas: {{updated}} · Eliminadas: {{deleted}}",
+      "alreadyApplied": "· Ya en la original: {{count}}",
+      "sourceSchemaChanged": "El esquema de la original cambió desde que se creó la rama. Compruebe que la migración sigue siendo aplicable.",
+      "unmarkedMasks": "QoreDB descarta los valores enmascarados que reconoce. Un número corto, o una columna vaciada, copiado a mano en otra columna puede pasar: revise el script.",
+      "triggers": "Estas tablas tienen disparadores en la original: {{tables}}. También se ejecutarán, aunque la rama ya contiene lo que escribieron los suyos.",
+      "excluded": "Excluido",
+      "typeChanged": "Tipo cambiado: no comparadas",
+      "moreRows": "y {{count}} más",
+      "table": {
+        "noKey": "Sin clave primaria",
+        "keyChanged": "Su clave cambió",
+        "keyMasked": "Su clave está enmascarada",
+        "sourceSchemaChanged": "Cambió en la original",
+        "maskRenamed": "Se renombró o sustituyó una columna o tabla enmascarada",
+        "virtual": "Tabla virtual: no comparada"
+      },
+      "row": {
+        "changedInSource": "también cambió en la original",
+        "deletedInSource": "eliminada en la original",
+        "keyTaken": "clave ya usada en la original",
+        "maskedValue": "contiene un valor enmascarado",
+        "unwritable": "contiene un valor que SQL no puede expresar",
+        "emptyKey": "su clave está vacía",
+        "keyChanged": "su clave cambió y se perderían sus valores enmascarados",
+        "referenced": "otras filas de la original aún hacen referencia a ella",
+        "referenceExcluded": "hace referencia a una fila descartada"
+      },
+      "maskedLost": "Se renombró o reemplazó una columna o tabla enmascarada. La migración eliminaría sus valores reales en el original, por lo que no se ofrece: haz este cambio directamente en el original."
+    },
+    "errors": {
+      "branch_busy": "La rama está en uso. Cierre sus pestañas o espere a que termine la consulta y vuelva a intentarlo.",
+      "branch_cancelled": "Se canceló la creación.",
+      "branch_creation_running": "Se está creando otra rama. Espere a que termine.",
+      "branch_disk_full": "No hay suficiente espacio en disco para la rama.",
+      "branch_key_missing": "La clave de enmascaramiento de esta rama ya no está en el llavero del sistema. Vuelva a crear la rama.",
+      "branch_keyring": "No se pudo guardar la clave de enmascaramiento en el llavero del sistema.",
+      "branch_limit_reached": "La versión gratuita conserva una rama a la vez, entre todos sus proyectos. Elimínela para crear otra.",
+      "branch_mask_refused": "Una restricción de la base de datos rechaza los valores de sustitución",
+      "branch_mask_required": "Las reglas de enmascaramiento de la conexión no se pueden quitar aquí. Cámbielas en la conexión.",
+      "branch_name_invalid": "Elija un nombre de 1 a 80 caracteres.",
+      "branch_name_taken": "Esta conexión ya tiene una rama con ese nombre.",
+      "branch_not_found": "Esta rama ya no existe.",
+      "branch_other_databases": "Hay otras bases de datos adjuntas a esta conexión. Sepárelas y vuelva a intentarlo.",
+      "branch_plan_blocked": "Algunas columnas no se pueden sustituir ni vaciar. Elija qué hacer con ellas.",
+      "branch_plan_changed": "El esquema cambió entretanto. Revise de nuevo las columnas.",
+      "branch_pro_required": "Esta acción requiere una licencia Pro.",
+      "branch_return_masked": "Un valor enmascarado aparece en la definición del esquema. No se escribieron los scripts.",
+      "branch_return_too_large": "Cambiaron demasiadas filas: un script admite 50.000.",
+      "branch_source_missing": "No se encuentra el archivo de la base de datos original.",
+      "branch_table_keyless": "Sin clave, no se pueden listar las filas de esta tabla.",
+      "branch_table_missing": "Esta tabla ya no existe. Actualice los cambios.",
+      "branch_transaction_open": "Hay una transacción abierta en esta conexión. Confírmela o reviértala y vuelva a intentarlo.",
+      "branch_unreadable": "Los archivos de esta rama están dañados o proceden de una versión más reciente de QoreDB.",
+      "branch_unsupported": "Las ramas están disponibles para archivos SQLite y DuckDB.",
+      "schema_capture_incomplete": "No se pudieron leer algunas tablas. No se comparó nada."
+    }
+  },
   "migrations": {
     "title": "Migraciones",
     "description": "Migraciones de esquema versionadas, compartidas por Git.",
@@ -3354,6 +3568,7 @@
     "generate": "Generar",
     "generateHint": "Genera una migración a partir de los cambios de esquema desde la referencia.",
     "baselineCaptured": "Referencia capturada",
+    "baselineUnreadable": "El archivo de referencia no se puede leer y no se ha reemplazado. Repárelo o elimínelo en .qoredb/baselines.",
     "baselineInfo": "Referencia: {{count}} tablas · {{time}}",
     "noChanges": "Sin cambios de esquema desde la referencia",
     "generated": "Migración generada",
@@ -3447,13 +3662,16 @@
     "checkLabel": "CHECK",
     "commentLabel": "comentario",
     "expressionLabel": "expresión",
-    "notCompared": "Sin comparar, porque QoreDB no lee su definición:",
+    "notCompared": "Sin comparar, o diferentes sin que la migración lo escriba:",
+    "onlyTables": "Las vistas, rutinas y secuencias no se comparan.",
     "legacyBaseline": "Esta referencia proviene de una versión anterior de QoreDB: no se detectan los cambios de longitud, de CHECK ni de comentarios. Vuelva a capturarla para una comparación completa."
   },
   "snapshots": {
     "title": "Capturas",
     "save": "Guardar como captura",
     "saving": "Guardando...",
+    "savedPartial": "Snapshot parcial guardado: faltan filas, no se podrá generar un parche SQL",
+    "readOnSave": "Todas las filas se leen al guardar",
     "saveSuccess": "Captura guardada",
     "saveError": "Error al guardar la captura",
     "name": "Nombre",
@@ -3569,6 +3787,8 @@
     "success": "{{count}} filas importadas exitosamente",
     "partial": "{{imported}} importadas, {{failed}} fallidas",
     "failed": "Error en la importación",
+    "errors": "Filas no importadas",
+    "nothingImported": "No se importó ninguna fila",
     "noFile": "Por favor selecciona un archivo",
     "noMapping": "No se mapearon columnas",
     "previewError": "Error al previsualizar el archivo",
@@ -3616,97 +3836,98 @@
     "revealFolder": "Abrir carpeta",
     "revealFolderFailed": "No se pudo abrir la carpeta del workspace.",
     "renamePrompt": "Nuevo nombre del espacio:",
-    "leave": "Dejar espacio"
+    "leave": "Dejar espacio",
+    "switchCloses": "Se cerrarán las pestañas abiertas y se perderá el texto sin guardar."
   },
   "timeTravel": {
     "rollbackIncompleteCapture": "Captura incompleta: no se pudo verificar la fila o su clave primaria. Se omitió la reversión.",
     "retry": "Actualizar",
     "requestFailed": "No se pudo completar esta solicitud de historial. Inténtalo de nuevo.",
     "scopeHint": "El historial se limita a esta conexión. Las entradas antiguas sin conexión identificable se conservan, pero se ocultan.",
-    "viewHistory": "View data history",
-    "title": "Data Time-Travel",
+    "viewHistory": "Ver historial de datos",
+    "title": "Viaje en el tiempo de datos",
     "timeline": {
       "events": "{{count}} evento",
       "events_other": "{{count}} eventos",
-      "title": "Timeline",
-      "noEvents": "No mutations recorded for this table",
-      "loadMore": "Load more events",
-      "insert": "Inserted",
-      "update": "Updated",
-      "delete": "Deleted",
-      "rows": "{{count}} row",
-      "rows_other": "{{count}} rows",
-      "rawSql": "Raw SQL mutation"
+      "title": "Cronología",
+      "noEvents": "No hay mutaciones registradas para esta tabla",
+      "loadMore": "Cargar más eventos",
+      "insert": "Insertada",
+      "update": "Modificada",
+      "delete": "Eliminada",
+      "rows": "{{count}} fila",
+      "rows_other": "{{count}} filas",
+      "rawSql": "Mutación mediante SQL directo"
     },
     "filters": {
-      "dateRange": "Date range",
-      "from": "From",
-      "to": "To",
-      "operation": "Operation",
-      "connection": "Connection",
-      "session": "Session",
-      "environment": "Environment",
-      "allOperations": "All operations",
-      "allConnections": "All connections",
-      "allSessions": "All sessions",
-      "searchPk": "Search by primary key..."
+      "dateRange": "Intervalo de fechas",
+      "from": "Desde",
+      "to": "Hasta",
+      "operation": "Operación",
+      "connection": "Conexión",
+      "session": "Sesión",
+      "environment": "Entorno",
+      "allOperations": "Todas las operaciones",
+      "allConnections": "Todas las conexiones",
+      "allSessions": "Todas las sesiones",
+      "searchPk": "Buscar por clave primaria..."
     },
     "diff": {
-      "title": "Temporal diff",
-      "selectPoints": "Select two points in time to compare",
-      "stateAtT1": "State at {{time}}",
-      "stateAtT2": "State at {{time}}",
-      "compare": "Compare",
-      "noChanges": "No changes between these points"
+      "title": "Comparación temporal",
+      "selectPoints": "Selecciona dos momentos para comparar",
+      "stateAtT1": "Estado a {{time}}",
+      "stateAtT2": "Estado a {{time}}",
+      "compare": "Comparar",
+      "noChanges": "Sin cambios entre estos momentos"
     },
     "rowHistory": {
-      "title": "Row history",
-      "noHistory": "No history for this row",
-      "before": "Before",
-      "after": "After",
-      "changedColumns": "Changed columns"
+      "title": "Historial de la fila",
+      "noHistory": "No hay historial para esta fila",
+      "before": "Antes",
+      "after": "Después",
+      "changedColumns": "Columnas modificadas"
     },
     "rollback": {
-      "title": "Rollback SQL Preview",
-      "target": "Target: {{table}} @ {{time}}",
-      "statements": "{{count}} statement",
-      "statements_other": "{{count}} statements",
-      "warnings": "{{count}} warning",
-      "warnings_other": "{{count}} warnings",
-      "reviewWarning": "Review carefully before executing!",
-      "copyToClipboard": "Copy to clipboard",
-      "openInQueryTab": "Open in Query Tab",
-      "noBeforeImage": "Row {{pk}}: no before-image available (skipped)",
-      "binaryExcluded": "Column \"{{column}}\" is binary: excluded from restore",
-      "generateRollback": "Generate rollback SQL",
-      "rollbackToPoint": "Rollback to this point"
+      "title": "Vista previa del SQL de reversión",
+      "target": "Destino: {{table}} @ {{time}}",
+      "statements": "{{count}} instrucción",
+      "statements_other": "{{count}} instrucciones",
+      "warnings": "{{count}} advertencia",
+      "warnings_other": "{{count}} advertencias",
+      "reviewWarning": "¡Revísalo con atención antes de ejecutarlo!",
+      "copyToClipboard": "Copiar al portapapeles",
+      "openInQueryTab": "Abrir en una pestaña de consulta",
+      "noBeforeImage": "Fila {{pk}}: no hay estado anterior disponible (omitida)",
+      "binaryExcluded": "La columna \"{{column}}\" es binaria: excluida de la restauración",
+      "generateRollback": "Generar SQL de reversión",
+      "rollbackToPoint": "Revertir a este punto"
     },
     "toolbar": {
-      "export": "Export changelog",
-      "clear": "Clear history",
-      "clearConfirm": "This will permanently delete all recorded changes for this table. Are you sure?",
-      "settings": "Time-Travel settings"
+      "export": "Exportar registro de cambios",
+      "clear": "Borrar historial",
+      "clearConfirm": "Se eliminarán permanentemente todos los cambios registrados de esta tabla. ¿Estás seguro?",
+      "settings": "Configuración de Time Travel"
     },
     "settings": {
-      "title": "Time-Travel",
-      "enabled": "Enable change tracking",
-      "enabledDescription": "Record before/after state for every row you edit, insert or delete.",
-      "dataWarning": "When enabled, QoreDB records the before/after values of every row you modify. This data is stored locally on your machine. Adjust retention to match your data policy.",
-      "disabled": "Time-Travel is disabled",
-      "disabledDescription": "Enable it in Settings > Data > Time-Travel to start tracking changes.",
-      "retentionDays": "Retention period (days)",
-      "retentionDaysDescription": "How long to keep change history. Set 0 for unlimited.",
-      "maxEntries": "Maximum entries",
-      "maxEntriesDescription": "Maximum number of change records before rotation.",
-      "productionOnly": "Production only",
-      "productionOnlyDescription": "Only track changes in production environments.",
-      "excludedTables": "Excluded tables",
-      "excludedTablesDescription": "Comma-separated table names to exclude from tracking (exact match)."
+      "title": "Time Travel",
+      "enabled": "Activar el seguimiento de cambios",
+      "enabledDescription": "Registra el estado anterior y posterior de cada fila que editas, insertas o eliminas.",
+      "dataWarning": "Si se activa, QoreDB registra los valores anteriores y posteriores de cada fila que modificas. Estos datos se guardan localmente en tu equipo. Ajusta la retención según tu política de datos.",
+      "disabled": "Time Travel está desactivado",
+      "disabledDescription": "Actívalo en Configuración > Privacidad > Time Travel para empezar a seguir los cambios.",
+      "retentionDays": "Período de retención (días)",
+      "retentionDaysDescription": "Tiempo que se conserva el historial de cambios. 0 = sin límite.",
+      "maxEntries": "Entradas máximas",
+      "maxEntriesDescription": "Número máximo de cambios registrados antes de eliminar los más antiguos.",
+      "productionOnly": "Solo producción",
+      "productionOnlyDescription": "Seguir solo los cambios en entornos de producción.",
+      "excludedTables": "Tablas excluidas",
+      "excludedTablesDescription": "Nombres de las tablas que se excluyen del seguimiento, separados por comas (coincidencia exacta)."
     },
     "empty": {
-      "title": "No change history",
-      "description": "When you edit, insert, or delete rows in this table, QoreDB will record each change here.",
-      "hint": "Only changes made through QoreDB are tracked 2014 external modifications are not captured."
+      "title": "Sin historial de cambios",
+      "description": "Cuando edites, insertes o elimines filas en esta tabla, QoreDB registrará aquí cada cambio.",
+      "hint": "Solo se registran los cambios realizados desde QoreDB — las modificaciones externas no se capturan."
     }
   },
   "mongo": {
@@ -3867,6 +4088,9 @@
     },
     "schema": {
       "notWritten": "«{{table}}» también tiene esto, que el script no incluye: {{objects}}"
+    },
+    "data": {
+      "deleted": "Elimina «{{name}}» y sus datos. Si le cambiaste el nombre, cámbialo también en el destino en lugar de ejecutar esto."
     }
   },
   "backup": {
@@ -3892,7 +4116,27 @@
     "cancel": "Cancelar",
     "cancelling": "Cancelando…",
     "outputDir": "Directorio de salida",
-    "duckdbHint": "DuckDB EXPORT DATABASE escribe un directorio con schema.sql y un archivo por tabla."
+    "duckdbHint": "DuckDB EXPORT DATABASE escribe un directorio con schema.sql y un archivo por tabla.",
+    "maskingWarning": "Esta conexión tiene reglas de enmascaramiento. La copia contendrá igualmente los valores reales.",
+    "leftOut": {
+      "routines": "La copia no contiene procedimientos ni funciones: esta cuenta no puede leerlos.",
+      "events": "La copia no contiene eventos programados: esta cuenta no puede leerlos."
+    },
+    "errors": {
+      "backup_blocked_by_policy": "Restauración bloqueada por las reglas de seguridad.",
+      "backup_confirmation_required": "Restaurar en esta conexión requiere una confirmación.",
+      "backup_database_required": "Esta conexión no tiene base de datos definida. Edítala y elige una.",
+      "backup_file_unreadable": "El archivo no existe, está vacío o no se puede leer.",
+      "backup_in_memory": "Una base de datos en memoria no se puede copiar ni restaurar.",
+      "backup_incomplete": "No se pudo leer la base de datos completa. Se conserva la copia anterior.",
+      "backup_read_only": "Esta conexión es de solo lectura: restauración rechazada.",
+      "backup_tls_not_offered": "Esta conexión exige TLS, pero el servidor no lo ofrece.",
+      "backup_tls_unsupported": "La herramienta de copia no puede aplicar el ajuste TLS de esta conexión.",
+      "backup_tool_missing": "Herramienta de copia no encontrada. Instálala o indica su ruta en los ajustes.",
+      "backup_truncated": "Esta copia está incompleta. No se ha restaurado nada.",
+      "backup_secret_option": "Esta opción de conexión contiene un secreto que la herramienta de copia expondría a otros programas.",
+      "backup_other_databases": "El archivo no contiene esta base de datos."
+    }
   },
   "contracts": {
     "title": "Contratos de datos",
@@ -3995,7 +4239,8 @@
     "confirm": {
       "deleteTitle": "¿Eliminar el contrato \"{{name}}\"?",
       "deleteBody": "El archivo del contrato y su historial se eliminarán de forma permanente."
-    }
+    },
+    "alert": "Este cambio incumple el contrato «{{name}}»"
   },
   "instantApi": {
     "title": "Instant Data API",
@@ -4109,7 +4354,8 @@
     "confirmLabel": "Escriba \"{{name}}\" para confirmar",
     "start": "Iniciar restauración",
     "completed": "Restauración completada con éxito.",
-    "duckdbHint": "Elige el directorio producido previamente por EXPORT DATABASE."
+    "duckdbHint": "Elige el directorio producido previamente por EXPORT DATABASE.",
+    "failed": "La restauración ha fallado (código {{code}}). Las sentencias ejecutadas antes del error pueden seguir aplicadas."
   },
   "pluginLauncher": {
     "tooltip": "Complementos",
@@ -4146,5 +4392,66 @@
     "noPolicy": "sin política",
     "chunks_one": "{{count}} chunk",
     "chunks_other": "{{count}} chunks"
+  },
+  "marketplaceSection": {
+    "title": "Explorar plugins",
+    "description": "Explore e instale plugins del registro público de QoreDB. Antes de instalar, se comprueba el sha256 de cada archivo con el catálogo.",
+    "empty": "Ningún plugin coincide con los filtros.",
+    "error": "No se puede acceder al marketplace. Compruebe su conexión a Internet o vuelva a intentarlo.",
+    "filter": {
+      "all": "Todos",
+      "declarative": "Declarativos",
+      "executable": "Ejecutables"
+    },
+    "kind": {
+      "declarative": "Declarativo",
+      "executable": "Ejecutable"
+    },
+    "install": "Instalar",
+    "installed": "Instalado",
+    "installing": "Instalando…",
+    "loading": "Cargando el catálogo…",
+    "openOnWeb": "Abrir en la web",
+    "searchPlaceholder": "Buscar plugins…",
+    "toast": {
+      "installed": "Plugin «{{name}}» instalado"
+    },
+    "unsigned": "Sin firmar"
+  },
+  "appLock": {
+    "title": "Bloqueo de la aplicación",
+    "description": "Pide una contraseña al iniciar y tras un periodo de inactividad.",
+    "scope": "La contraseña protege la ventana de QoreDB; tus credenciales permanecen en el llavero del sistema. El bloqueo detiene la Instant Data API. QoreDB no puede recuperar una contraseña olvidada.",
+    "delay": "Bloquear tras inactividad",
+    "never": "Nunca",
+    "lockNow": "Bloquear ahora",
+    "set": "Definir una contraseña",
+    "change": "Cambiar la contraseña",
+    "remove": "Quitar la contraseña",
+    "removeDescription": "QoreDB volverá a abrirse sin contraseña.",
+    "rules": "Al menos 12 caracteres, con un dígito y un símbolo. Guárdala bien: no se puede recuperar.",
+    "current": "Contraseña actual",
+    "new": "Nueva contraseña",
+    "confirm": "Confirmar la nueva contraseña",
+    "password": "Contraseña",
+    "tooShort": "La contraseña debe tener al menos 12 caracteres.",
+    "tooSimple": "La contraseña necesita al menos un dígito y un símbolo.",
+    "mismatch": "Las contraseñas no coinciden.",
+    "wrongPassword": "Contraseña incorrecta.",
+    "checking": "Comprobando…",
+    "lockedTitle": "QoreDB está bloqueado",
+    "unlock": "Desbloquear",
+    "confirmTitle": "Confirma tu contraseña",
+    "confirmDescription": "Editar esta conexión lee su contraseña guardada.",
+    "done": {
+      "set": "Bloqueo activado",
+      "change": "Contraseña cambiada",
+      "remove": "Bloqueo desactivado"
+    },
+    "minutes_one": "{{count}} minuto",
+    "minutes_many": "{{count}} minutos",
+    "minutes_other": "{{count}} minutos",
+    "keychainUnavailable": "El llavero del sistema contiene la contraseña y no responde. Desbloquéalo o permite que QoreDB lo use, y vuelve a intentarlo.",
+    "retry": "Reintentar"
   }
 }

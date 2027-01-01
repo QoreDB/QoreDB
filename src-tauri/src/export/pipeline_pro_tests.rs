@@ -94,6 +94,7 @@ async fn export(
         include_headers: true,
         batch_size: Some(1000),
         limit: None,
+        table_view: None,
     };
     let mut progress = Vec::new();
     run_export_task(
@@ -290,4 +291,143 @@ async fn sqlite_query_error_preserves_the_previous_export() {
             .is_some_and(|ext| ext == "partial")
     }));
     driver.disconnect(session).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_filtered_grid_exports_its_rows_in_its_order() {
+    use crate::engine::types::{QueryId, SortDirection, TableQueryOptions};
+    use crate::export::types::TableView;
+    use qore_core::types::Namespace;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (driver, session) = database(&dir.path().join("source.db")).await;
+    for sql in [
+        "CREATE TABLE many (id INTEGER PRIMARY KEY, country TEXT)",
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 15000) \
+         INSERT INTO many SELECT i, CASE i % 2 WHEN 0 THEN 'FR' ELSE 'US' END FROM n",
+    ] {
+        driver.execute(session, sql, QueryId::new()).await.unwrap();
+    }
+    for keyset_columns in [None, Some(vec!["id".to_string()])] {
+        let path = dir.path().join("many.json");
+        let config = ExportConfig {
+            query: "SELECT * FROM many".into(),
+            namespace: Some(Namespace::new("main")),
+            output_path: path.to_string_lossy().into_owned(),
+            format: ExportFormat::Json,
+            table_name: None,
+            include_headers: true,
+            batch_size: None,
+            limit: None,
+            table_view: Some(TableView {
+                table: "many".into(),
+                options: TableQueryOptions {
+                    search: Some("FR".into()),
+                    sort_column: Some("id".into()),
+                    sort_direction: Some(SortDirection::Desc),
+                    keyset_columns,
+                    ..Default::default()
+                },
+            }),
+        };
+        let mut progress = Vec::new();
+        run_export_task(
+            driver.clone(),
+            "sqlite".into(),
+            None,
+            session,
+            config,
+            "grid".into(),
+            CancellationToken::new(),
+            |event| progress.push(event),
+        )
+        .await
+        .unwrap();
+        let last = progress.pop().unwrap();
+        assert_eq!(last.state, ExportState::Completed, "{:?}", last.error);
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let ids: Vec<i64> = rows.iter().map(|row| row["id"].as_i64().unwrap()).collect();
+        assert_eq!(ids, (1..=7500).rev().map(|i| i * 2).collect::<Vec<_>>());
+    }
+}
+
+/// Rows that compare equal change places from one page to the next.
+#[tokio::test]
+async fn a_sorted_grid_without_a_key_is_read_at_once_or_not_at_all() {
+    use crate::engine::types::{MAX_PAGE_SIZE, QueryId, SortDirection, TableQueryOptions};
+    use crate::export::types::TableView;
+    use qore_core::types::Namespace;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (driver, session) = database(&dir.path().join("source.db")).await;
+    for (table, rows) in [("fits", 7_000), ("exceeds", MAX_PAGE_SIZE + 1)] {
+        for sql in [
+            format!("CREATE TABLE {table} (v INTEGER)"),
+            format!(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {rows}) \
+                 INSERT INTO {table} SELECT i % 3 FROM n"
+            ),
+        ] {
+            driver.execute(session, &sql, QueryId::new()).await.unwrap();
+        }
+        let path = dir.path().join(format!("{table}.csv"));
+        let config = ExportConfig {
+            query: format!("SELECT * FROM {table}"),
+            namespace: Some(Namespace::new("main")),
+            output_path: path.to_string_lossy().into_owned(),
+            format: ExportFormat::Csv,
+            table_name: None,
+            include_headers: false,
+            batch_size: None,
+            limit: None,
+            table_view: Some(TableView {
+                table: table.into(),
+                options: TableQueryOptions {
+                    sort_column: Some("v".into()),
+                    sort_direction: Some(SortDirection::Desc),
+                    ..Default::default()
+                },
+            }),
+        };
+        let mut last = None;
+        let _ = run_export_task(
+            driver.clone(),
+            "sqlite".into(),
+            None,
+            session,
+            config,
+            "grid".into(),
+            CancellationToken::new(),
+            |event| last = Some(event),
+        )
+        .await;
+        let last = last.unwrap();
+        if table == "fits" {
+            assert_eq!(last.state, ExportState::Completed, "{:?}", last.error);
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap().lines().count(),
+                7_000
+            );
+        } else {
+            assert_eq!(last.state, ExportState::Failed);
+            assert!(last.error.unwrap().contains("primary key"));
+            assert!(!path.exists());
+        }
+    }
+}
+
+#[tokio::test]
+async fn columns_of_the_same_name_all_reach_the_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let (driver, session) = database(&dir.path().join("source.db")).await;
+    let path = dir.path().join("join.json");
+    let query = "SELECT 1 AS id, 2 AS id, 3 AS \"id (2)\", 4 AS id";
+    export(driver, session, &path, ExportFormat::Json, query, false).await;
+    let rows: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        rows[0],
+        serde_json::json!({ "id": 1, "id (3)": 2, "id (2)": 3, "id (4)": 4 })
+    );
 }

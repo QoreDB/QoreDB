@@ -6,6 +6,9 @@ import { Download, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EnvironmentChip } from '@/components/ui/environment-chip';
+import { errorText } from '@/lib/errorText';
+import { notify } from '@/lib/notify';
+import { saveTextFile } from '@/lib/saveTextFile';
 import { confirmDialog } from '@/lib/stores/confirmStore';
 import {
   clearSlowQueries,
@@ -109,7 +112,7 @@ export function ProfilingPanel({ view }: ProfilingPanelProps) {
       setMetrics(metricsData);
       setSlowQueries(slowData);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('interceptor.profiling.loadError'));
+      setError(errorText(err, t('interceptor.profiling.loadError')));
     } finally {
       setLoading(false);
     }
@@ -133,17 +136,12 @@ export function ProfilingPanel({ view }: ProfilingPanelProps) {
   const handleExport = useCallback(async () => {
     try {
       const content = await exportProfilingData();
-      const blob = new Blob([content], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `qoredb-profiling-${new Date().toISOString().split('T')[0]}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const day = new Date().toISOString().split('T')[0];
+      await saveTextFile(content, `qoredb-profiling-${day}.json`, 'application/json');
     } catch (err) {
-      console.error('Failed to export profiling data:', err);
+      notify.error(t('grid.exportError'), err);
     }
-  }, []);
+  }, [t]);
 
   if (error || (!metrics && !loading)) {
     return (

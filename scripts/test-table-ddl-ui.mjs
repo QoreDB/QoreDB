@@ -70,8 +70,13 @@ await page.addInitScript(() => {
         });
       }
       if (command === 'execute_query') {
+        if (window.__ipc.isProduction && !args.confirmationToken)
+          return { success: false, error: 'Dangerous query blocked: confirmation required: ALTER TABLE' };
         window.__ipc.executed.push(args.query);
         return { success: true };
+      }
+      if (command === 'request_confirmation_token') {
+        return { token: 'token' };
       }
       if (command === 'list_collections')
         return { success: true, data: { collections: [], total_count: 0 } };
@@ -136,6 +141,20 @@ try {
   assert.deepEqual(await page.evaluate(() => window.__ipc.executed), [`-- build ${builds}`]);
   console.log('PASS what is run is what is shown');
 
+  await fresh('dialog=alter&schema=public&lang=en');
+  await page.evaluate(() => {
+    window.__ipc.isProduction = true;
+  });
+  await page.getByPlaceholder('column_name').nth(1).fill('reference');
+  await page.waitForFunction(() => window.__ipc.builds.at(-1)?.renames.columns.length === 1);
+  await page.getByRole('dialog').getByRole('button', { name: /apply/i }).click();
+  const confirmation = page.getByRole('dialog').filter({ hasText: 'ALTER TABLE' });
+  await confirmation.getByRole('textbox').fill('orders');
+  assert.deepEqual(await page.evaluate(() => window.__ipc.executed), []);
+  await confirmation.getByRole('button', { name: /apply/i }).click();
+  await page.waitForFunction(() => window.__ipc.executed.length === 1);
+  console.log('PASS a change refused in production can be confirmed');
+
   await fresh('dialog=create&lang=en');
   await page.locator('#create-table-name, input').first().fill('invoices');
   await page.getByPlaceholder('column_name').first().fill('id');
@@ -145,7 +164,7 @@ try {
   assert.equal(created.after.tableName, 'invoices');
   assert.deepEqual(errors, []);
   console.log('PASS a new table is built without a previous definition');
-  console.log('6 table dialog scenarios passed (simulated IPC).');
+  console.log('7 table dialog scenarios passed (simulated IPC).');
 } finally {
   await browser.close();
 }

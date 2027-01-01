@@ -174,6 +174,20 @@ async fn evaluate_rule(
         };
     }
 
+    // One rule that fails would abort the transaction, and what was done in it.
+    if dialect == Dialect::Postgres && driver.has_open_transaction(session).await == Some(true) {
+        return RuleResult {
+            id: rule_id,
+            rule_type,
+            status: RuleStatus::Skipped,
+            violations_count: None,
+            metric: None,
+            samples: None,
+            duration_ms: started.elapsed().as_millis() as u64,
+            error: Some("a transaction is open: commit it or roll it back first".into()),
+        };
+    }
+
     let sql = match build_rule_sql(rule, &contract.target, dialect, options.sample_limit) {
         Ok(s) => s,
         Err(SqlBuildError::UnsupportedOnDialect(rule_type_str, driver_name)) => {
@@ -278,13 +292,8 @@ async fn execute_rule_sql(
 
 #[derive(Debug, Clone, Copy)]
 enum MetricOutput {
-    Violations {
-        violations: u64,
-        total: Option<u64>,
-    },
-    Single {
-        value: f64,
-    },
+    Violations { violations: u64, total: Option<u64> },
+    Single { value: f64 },
 }
 
 fn parse_metric_row(result: &QueryResult, kind: RuleSqlKind) -> Option<MetricOutput> {

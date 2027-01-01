@@ -359,13 +359,17 @@ fn decode_hex(text: &str) -> EngineResult<Vec<u8>> {
 }
 
 fn encode_decimal(text: &str) -> EngineResult<Vec<u8>> {
-    let trimmed = text.trim();
+    let invalid = || EngineError::validation(format!("`{text}` is not a valid decimal"));
+    let (trimmed, exponent) = match text.trim().split_once(['e', 'E']) {
+        Some((digits, exponent)) => (digits, exponent.parse::<i32>().map_err(|_| invalid())?),
+        None => (text.trim(), 0),
+    };
     let (digits, scale) = match trimmed.split_once('.') {
         Some((whole, frac)) => (format!("{whole}{frac}"), frac.len() as i32),
         None => (trimmed.to_string(), 0),
     };
-    let unscaled = parse_bigint(&digits)
-        .map_err(|_| EngineError::validation(format!("`{text}` is not a valid decimal")))?;
+    let scale = scale.checked_sub(exponent).ok_or_else(invalid)?;
+    let unscaled = parse_bigint(&digits).map_err(|_| invalid())?;
     let mut out = scale.to_be_bytes().to_vec();
     out.extend_from_slice(&unscaled.to_signed_bytes_be());
     Ok(out)
@@ -577,6 +581,10 @@ fn decode_decimal(bytes: &[u8]) -> EngineResult<String> {
     if scale == 0 {
         return Ok(unscaled.to_string());
     }
+    // Written in full, a few bytes could take gigabytes.
+    if scale.unsigned_abs() > 10_000 {
+        return Ok(format!("{unscaled}E{}", -i64::from(scale)));
+    }
     if scale < 0 {
         // A negative scale multiplies; let BigInt do the exact widening.
         let factor = BigInt::from(10u8).pow(scale.unsigned_abs());
@@ -700,6 +708,14 @@ mod tests {
 
     fn cell(ty: CqlType, bytes: &[u8]) -> Value {
         decode(&ty, Some(bytes)).expect("decodes")
+    }
+
+    #[test]
+    fn a_decimal_of_a_few_bytes_stays_short() {
+        let bytes = [(-4_000_000i32).to_be_bytes().as_slice(), &[1]].concat();
+        let text = decode_decimal(&bytes).unwrap();
+        assert_eq!(text, "1E4000000");
+        assert_eq!(encode_decimal(&text).unwrap(), bytes);
     }
 
     #[test]

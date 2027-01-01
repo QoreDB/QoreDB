@@ -14,6 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { saveTextFile } from '@/lib/saveTextFile';
 import { confirmDialog } from '@/lib/stores/confirmStore';
 import { createQueryTab } from '@/lib/tabs';
 import type { ChangelogEntry, Namespace, RollbackSqlResponse, TimelineEvent } from '@/lib/tauri';
@@ -173,13 +174,7 @@ function ScopedTimeTravelViewer({
         primaryKeySearch: pkSearch || undefined,
       });
       if (!active.current) return;
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${tableName}-changelog.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      await saveTextFile(json, `${tableName}-changelog.json`, 'application/json');
     } catch {
       if (active.current) toast.error(t('timeTravel.requestFailed'));
     }

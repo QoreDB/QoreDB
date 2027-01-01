@@ -6,6 +6,15 @@
 //! Redis, DuckDB, SQL Server, CockroachDB, MariaDB), session management,
 //! SSH tunneling, and query tracking.
 
+#[cfg(any(feature = "driver-sqlite", feature = "driver-duckdb"))]
+mod branch;
+#[cfg(any(
+    feature = "driver-sqlite",
+    feature = "driver-duckdb",
+    feature = "driver-sqlserver",
+    feature = "sqlx-mysql"
+))]
+mod bytes;
 #[cfg(any(feature = "driver-cassandra", feature = "driver-scylladb"))]
 pub mod cassandra_safety;
 pub mod clickhouse_safety;
@@ -19,6 +28,14 @@ pub mod drivers;
 pub mod fulltext_strategy;
 pub mod mongo_pipeline;
 pub mod mongo_safety;
+pub mod mongo_shell;
+#[cfg(any(
+    feature = "driver-sqlite",
+    feature = "driver-sqlserver",
+    feature = "sqlx-mysql",
+    feature = "sqlx-postgres"
+))]
+mod pinned;
 pub mod proxy;
 pub mod query_manager;
 pub mod redis_safety;

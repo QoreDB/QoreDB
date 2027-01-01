@@ -18,6 +18,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
 import { supportsConnectionUrl } from '@/lib/connection/connectionUrls';
 import { DRIVER_ICONS, DRIVER_LABELS } from '@/lib/connection/drivers';
+import { errorText } from '@/lib/errorText';
 import { emitUiEvent, UI_EVENT_CONNECTIONS_CHANGED } from '@/lib/events/uiEvents';
 import { getDriverDocsPath } from '@/lib/externalLinks';
 import { EMPTY_MASKING, normalizeMasking, removesMasking } from '@/lib/masking';
@@ -89,6 +90,8 @@ export function ConnectionModal({
     applyParsedConfig,
     isValid,
   } = useConnectionForm({ isOpen, editConnection, editPassword });
+  // One form saves one connection, however many attempts it takes to connect.
+  const newId = useRef('');
   const [testing, setTesting] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [testResult, setTestResult] = useState<'success' | 'error' | null>(null);
@@ -103,6 +106,7 @@ export function ConnectionModal({
 
   useEffect(() => {
     if (isOpen) {
+      newId.current = `conn_${Date.now()}`;
       setStep(isEditMode ? 'form' : 'driver');
       setTesting(false);
       setConnecting(false);
@@ -183,7 +187,7 @@ export function ConnectionModal({
       }
     } catch (err) {
       setTestResult('error');
-      const errorMsg = err instanceof Error ? err.message : t('common.error');
+      const errorMsg = errorText(err, t('common.error'));
       setError(errorMsg);
     } finally {
       setTesting(false);
@@ -197,7 +201,7 @@ export function ConnectionModal({
     setError(null);
 
     try {
-      const connectionId = editConnection?.id || `conn_${Date.now()}`;
+      const connectionId = editConnection?.id || newId.current;
       const savedConnection = buildSavedConnection(formData, connectionId, projectId);
       // Vault and keyring failures come back as `{success:false}`, not a throw.
       const saveResult = await saveConnection(
@@ -241,7 +245,7 @@ export function ConnectionModal({
       }
     } catch (err) {
       if (!isCurrent()) return;
-      const errorMsg = err instanceof Error ? err.message : t('common.error');
+      const errorMsg = errorText(err, t('common.error'));
       setError(errorMsg);
       toast.error(t('common.error'), { description: errorMsg });
     } finally {
@@ -256,7 +260,7 @@ export function ConnectionModal({
     setError(null);
 
     try {
-      const connectionId = editConnection?.id || `conn_${Date.now()}`;
+      const connectionId = editConnection?.id || newId.current;
       const savedConnection = buildSavedConnection(formData, connectionId, projectId);
       const saveResult = await saveConnection(
         buildSaveConnectionInput(formData, connectionId, projectId)
@@ -275,7 +279,7 @@ export function ConnectionModal({
       requestClose();
     } catch (err) {
       if (!isCurrent()) return;
-      const errorMsg = err instanceof Error ? err.message : t('common.error');
+      const errorMsg = errorText(err, t('common.error'));
       setError(errorMsg);
       toast.error(t('common.error'), { description: errorMsg });
     } finally {

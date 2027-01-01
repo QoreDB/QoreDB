@@ -3,6 +3,7 @@
 import { ChevronDown, Clock, Eye, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { exactJsonText } from '@/lib/query/exactInt';
 import { getChangeDiff } from '@/lib/sandbox/sandboxOverlay';
 import type { SandboxChange, SandboxChangeType } from '@/lib/sandbox/sandboxTypes';
 import type { Value } from '@/lib/tauri';
@@ -52,7 +53,7 @@ function formatValue(value: Value): string {
     return `"${value}"`;
   }
   if (typeof value === 'object') {
-    const json = JSON.stringify(value);
+    const json = exactJsonText(value);
     if (json.length > 30) return `${json.slice(0, 30)}...`;
     return json;
   }

@@ -6,6 +6,7 @@ license = "Apache-2.0"
 description = "SQL safety analysis, generation, and connection URL parsing"
 
 [dependencies]
+base64 = { workspace = true }
 qore-core = { path = "../qore-core" }
 sqlparser = { workspace = true }
 url = { workspace = true }

@@ -1239,8 +1239,11 @@ mod tests {
                     .unwrap()
                     .contains("secret-fixture")
             );
-            let rollback =
-                crate::time_travel::rollback::generate_rollback_statements(&[selected], "postgres");
+            let rollback = crate::time_travel::rollback::generate_rollback_statements(
+                &[selected],
+                "postgres",
+                None,
+            );
             assert_eq!(rollback.statements_count, 0);
             assert!(!rollback.sql.contains("secret-fixture"));
         }
@@ -1318,8 +1321,12 @@ mod tests {
         assert!(timeline[0].primary_key.is_none());
         let selected = store.get_entry(&scope, &entry.id).unwrap().unwrap();
         assert_eq!(
-            crate::time_travel::rollback::generate_rollback_statements(&[selected], "postgres")
-                .statements_count,
+            crate::time_travel::rollback::generate_rollback_statements(
+                &[selected],
+                "postgres",
+                None
+            )
+            .statements_count,
             0
         );
     }
@@ -1687,6 +1694,7 @@ mod tests {
         let sql = crate::time_travel::rollback::generate_rollback_statements(
             &store.get_entries(&scope, &filter).unwrap(),
             &scope.driver_id,
+            None,
         );
         assert!(sql.sql.contains("Before A"));
         assert!(!sql.sql.contains("Before B"));
@@ -2016,6 +2024,7 @@ mod tests {
         let rollback = crate::time_travel::rollback::generate_rollback_statements(
             &[store.get_entry(&scope(), &oldest.id).unwrap().unwrap()],
             "postgres",
+            None,
         );
         assert_eq!(rollback.statements_count, 1);
     }

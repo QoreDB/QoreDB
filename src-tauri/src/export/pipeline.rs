@@ -10,9 +10,13 @@ use tokio::time::{Duration, timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::engine::SessionManager;
-use crate::engine::traits::{DataEngine, StreamEvent};
-use crate::engine::types::{ColumnInfo, QueryId, SessionId};
-use crate::export::types::{ExportConfig, ExportFormat, ExportProgress, ExportState};
+use crate::engine::error::{EngineError, EngineResult};
+use crate::engine::traits::{DataEngine, StreamEvent, StreamSender};
+use crate::engine::types::{
+    ColumnInfo, CountMode, MAX_PAGE_SIZE, Namespace, OrderingGuarantee, QueryId, SessionId,
+    TableQueryOptions,
+};
+use crate::export::types::{ExportConfig, ExportFormat, ExportProgress, ExportState, TableView};
 use crate::export::writers::create_writer;
 
 pub struct ExportPipeline {
@@ -129,6 +133,69 @@ impl Default for ExportPipeline {
     }
 }
 
+/// Sends the pages of a grid one after the other.
+async fn stream_table_view(
+    driver: &dyn DataEngine,
+    session: SessionId,
+    namespace: &Namespace,
+    view: TableView,
+    sender: StreamSender,
+) -> EngineResult<()> {
+    const PAGE_SIZE: u32 = 5000;
+    let mut options = TableQueryOptions {
+        page: Some(1),
+        page_size: Some(PAGE_SIZE),
+        count_mode: Some(CountMode::None),
+        cursor: None,
+        ..view.options
+    };
+    let window = driver.capabilities().pagination.max_offset_window;
+    let mut rows = 0;
+    for page in 1.. {
+        let offset = u64::from(page - 1) * u64::from(PAGE_SIZE);
+        if options.cursor.is_none() && window.is_some_and(|window| offset >= window) {
+            return Err(EngineError::not_supported(format!(
+                "This engine gives only the first {offset} rows of a filtered list"
+            )));
+        }
+        options.page = Some(page);
+        let mut read = driver
+            .query_table(session, namespace, &view.table, options.clone())
+            .await?;
+        let is_unordered = read.ordering_guarantee == OrderingGuarantee::None;
+        if page == 1 && read.has_more && is_unordered && window.is_none() {
+            // Without a total order, rows repeat or go missing across pages.
+            options.page_size = Some(MAX_PAGE_SIZE);
+            read = driver
+                .query_table(session, namespace, &view.table, options.clone())
+                .await?;
+            if read.has_more {
+                return Err(EngineError::not_supported(format!(
+                    "Without a primary key, a sorted or filtered list is exported up to \
+                     {MAX_PAGE_SIZE} rows. Export it from a query instead"
+                )));
+            }
+        }
+        if page == 1 {
+            let columns = StreamEvent::Columns(read.result.columns);
+            if sender.send(columns).await.is_err() {
+                return Ok(());
+            }
+        }
+        rows += read.result.rows.len() as u64;
+        let batch = StreamEvent::RowBatch(read.result.rows);
+        if sender.send(batch).await.is_err() {
+            return Ok(());
+        }
+        if !read.has_more {
+            break;
+        }
+        options.cursor = read.next_cursor;
+    }
+    let _ = sender.send(StreamEvent::Done(rows)).await;
+    Ok(())
+}
+
 async fn run_export_task(
     driver: Arc<dyn DataEngine>,
     driver_id: String,
@@ -203,14 +270,24 @@ async fn run_export_task(
     };
     let query = config.query.clone();
     let namespace = config.namespace.clone();
+    let table_view = config.table_view.clone();
     let query_id = QueryId::new();
 
     let mut driver_task = tokio::spawn({
         let driver = Arc::clone(&driver);
         async move {
-            driver
-                .execute_stream_in_namespace(session_id, namespace, &query, query_id, sender)
-                .await
+            match (table_view, namespace) {
+                (Some(view), Some(namespace)) => {
+                    stream_table_view(driver.as_ref(), session_id, &namespace, view, sender).await
+                }
+                (_, namespace) => {
+                    driver
+                        .execute_stream_in_namespace(
+                            session_id, namespace, &query, query_id, sender,
+                        )
+                        .await
+                }
+            }
         }
     });
 
@@ -505,6 +582,7 @@ mod tests {
             include_headers: true,
             batch_size: Some(1),
             limit: None,
+            table_view: None,
         }
     }
 

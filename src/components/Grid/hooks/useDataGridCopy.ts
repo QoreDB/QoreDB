@@ -2,8 +2,11 @@
 
 import type { Row } from '@tanstack/react-table';
 import { useCallback, useState } from 'react';
-import { exactIntReplacer, exactIntText, isExactInt } from '@/lib/query/exactInt';
-import type { QueryResult } from '@/lib/tauri';
+import { Driver } from '@/lib/connection/drivers';
+import { buildQualifiedTableName, quoteIdentifier } from '@/lib/ddl/identifiers';
+import { exactIntReplacer } from '@/lib/query/exactInt';
+import { sqlValueLiteral } from '@/lib/query/sqlValueLiteral';
+import type { Namespace, QueryResult, TableSchema } from '@/lib/tauri';
 import { formatValue, type RowData } from '../utils/dataGridUtils';
 
 interface UseDataGridCopyProps {
@@ -11,6 +14,9 @@ interface UseDataGridCopyProps {
   getSelectedRows: () => Row<RowData>[];
   result: QueryResult | null;
   tableName?: string;
+  namespace?: Namespace;
+  tableSchema?: TableSchema | null;
+  driver?: Driver;
 }
 
 export function useDataGridCopy({
@@ -18,6 +24,9 @@ export function useDataGridCopy({
   getSelectedRows,
   result,
   tableName,
+  namespace,
+  tableSchema,
+  driver = Driver.Postgres,
 }: UseDataGridCopyProps) {
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -53,17 +62,21 @@ export function useDataGridCopy({
         }
         case 'sql': {
           if (!result) return;
-          const targetTable = tableName || 'table_name';
+          const targetTable =
+            tableName && namespace
+              ? buildQualifiedTableName(namespace, tableName, driver)
+              : quoteIdentifier(tableName || 'table_name', driver);
+          // The database computes these, and refuses a value for them.
+          const computed = new Set(
+            tableSchema?.columns.filter(column => column.generated).map(column => column.name)
+          );
+          const columns = result.columns.filter(column => !computed.has(column.name));
+          const names = columns.map(column => quoteIdentifier(column.name, driver)).join(', ');
           const inserts = rowsToCopy.map(row => {
-            const values = columnNames.map(col => {
-              const value = row.original[col];
-              if (value === null) return 'NULL';
-              if (isExactInt(value)) return exactIntText(value);
-              if (typeof value === 'number') return String(value);
-              if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
-              return `'${String(value).replace(/'/g, "''")}'`;
-            });
-            return `INSERT INTO ${targetTable} (${columnNames.join(', ')}) VALUES (${values.join(', ')});`;
+            const values = columns.map(column =>
+              sqlValueLiteral(row.original[column.name], driver, column.data_type)
+            );
+            return `INSERT INTO ${targetTable} (${names}) VALUES (${values.join(', ')});`;
           });
           content = inserts.join('\n');
           break;
@@ -74,7 +87,7 @@ export function useDataGridCopy({
       setCopied(format);
       setTimeout(() => setCopied(null), 2000);
     },
-    [rows, getSelectedRows, result, tableName]
+    [rows, getSelectedRows, result, tableName, namespace, tableSchema, driver]
   );
 
   return { copyToClipboard, copied };

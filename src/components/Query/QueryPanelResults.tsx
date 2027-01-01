@@ -10,12 +10,14 @@ import type { Environment, Namespace, QueryResult, Value } from '../../lib/tauri
 import { DataGrid } from '../Grid/DataGrid';
 import { DocumentResults } from '../Results/DocumentResults';
 import { ExplainPlanView } from '../Results/ExplainPlanView';
-import { getCollectionFromQuery } from './queryPanelUtils';
+import { getDocumentTarget } from './queryPanelUtils';
 
 export interface QueryResultEntry {
   id: string;
   kind: 'query' | 'explain';
   query: string;
+  /** Whether running the query again may write again. */
+  writes?: boolean;
   result?: QueryResult;
   error?: string;
   executedAt: number;
@@ -43,8 +45,8 @@ interface QueryPanelResultsProps {
   activeNamespace?: Namespace | null;
   onSelectResult: (resultId: string) => void;
   onCloseResult: (resultId: string) => void;
-  onRowsDeleted: () => void;
-  onEditDocument: (doc: Record<string, unknown>, idValue?: Value) => void;
+  onRowsDeleted: (query: string) => void;
+  onEditDocument: (query: string, doc: Record<string, unknown>, idValue?: Value) => void;
   onFixWithAi?: (query: string, error: string) => void;
   onExplainResultWithAi?: (query: string, summary: string) => void;
   onOverrideLimits?: (query: string, kind: 'truncated' | 'timeout') => void;
@@ -78,7 +80,9 @@ export function QueryPanelResults({
   const activeQuery = activeResult?.query || query;
   const exportNamespace =
     activeNamespace ?? (connectionDatabase ? { database: connectionDatabase } : undefined);
-  const collection = getCollectionFromQuery(activeQuery);
+  const { database, collection } = getDocumentTarget(activeQuery, exportNamespace?.database);
+  // An export runs the query again.
+  const exportQuery = activeResult?.writes ? undefined : activeResult?.query;
   const showTabs = results.length > 1;
   const statementCount = !isDocumentBased ? countSqlStatements(activeQuery) : 1;
   const showMultiStatementNotice = !isDocumentBased && statementCount > 1;
@@ -145,7 +149,7 @@ export function QueryPanelResults({
               <span>{t('query.multiStatementNotice', { count: statementCount })}</span>
             </div>
           )}
-          {activeResult.truncated && activeResult.result && onOverrideLimits ? (
+          {activeResult.truncated && activeResult.result ? (
             <div className="shrink-0 mx-4 mt-4 p-3 rounded-md bg-warning/10 border border-warning/30 text-warning-foreground flex items-start gap-3">
               <Scissors className="mt-0.5 shrink-0 text-warning" size={16} />
               <div className="flex-1 min-w-0">
@@ -157,14 +161,16 @@ export function QueryPanelResults({
                   })}
                 </div>
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 shrink-0 gap-1.5 text-xs border-warning/40 text-warning hover:bg-warning/10 hover:text-warning"
-                onClick={() => onOverrideLimits(activeResult.query, 'truncated')}
-              >
-                {t('query.truncated.rerun')}
-              </Button>
+              {onOverrideLimits && !activeResult.writes && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 shrink-0 gap-1.5 text-xs border-warning/40 text-warning hover:bg-warning/10 hover:text-warning"
+                  onClick={() => onOverrideLimits(activeResult.query, 'truncated')}
+                >
+                  {t('query.truncated.rerun')}
+                </Button>
+              )}
             </div>
           ) : null}
           {activeResult.error ? (
@@ -212,21 +218,24 @@ export function QueryPanelResults({
                 <DocumentResults
                   result={activeResult.result}
                   sessionId={sessionId || undefined}
-                  database={connectionDatabase || 'admin'}
+                  database={database}
                   collection={collection}
                   environment={environment}
                   readOnly={readOnly}
                   connectionName={connectionName}
                   connectionDatabase={connectionDatabase}
-                  onRowsDeleted={onRowsDeleted}
-                  onEditDocument={onEditDocument}
-                  exportQuery={activeResult.query}
+                  onRowsDeleted={() => onRowsDeleted(activeResult.query)}
+                  onEditDocument={(doc, idValue) =>
+                    onEditDocument(activeResult.query, doc, idValue)
+                  }
+                  exportQuery={exportQuery}
                   exportNamespace={exportNamespace}
                 />
               </div>
             ) : (
               <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2">
                 <DataGrid
+                  isPartial={activeResult?.truncated}
                   result={activeResult.result}
                   sessionId={sessionId || undefined}
                   connectionId={connectionId}
@@ -235,8 +244,11 @@ export function QueryPanelResults({
                   connectionDatabase={connectionDatabase}
                   environment={environment}
                   readOnly={readOnly}
-                  exportQuery={activeResult.query}
-                  onExplainResultWithAi={onExplainResultWithAi}
+                  exportQuery={exportQuery}
+                  onExplainResultWithAi={
+                    onExplainResultWithAi &&
+                    ((_, summary) => onExplainResultWithAi(activeResult.query, summary))
+                  }
                   footerMode="none"
                 />
               </div>

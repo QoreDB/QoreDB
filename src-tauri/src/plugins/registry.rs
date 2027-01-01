@@ -11,6 +11,7 @@ use std::fs;
 use std::path::Path;
 
 use super::manifest;
+use super::runtime::capabilities;
 use super::{InstalledPlugin, PluginContributions};
 
 type EnabledIndex = BTreeMap<String, bool>;
@@ -103,6 +104,13 @@ pub fn install_plugin(dir: &Path, source: &str) -> Result<InstalledPlugin, Strin
     }
 
     let had_previous = target.exists();
+    let previous = fs::read_to_string(target.join("plugin.json"))
+        .ok()
+        .and_then(|raw| manifest::parse_manifest(&raw).ok());
+    if let Err(e) = capabilities::keep_unchanged(dir, previous.as_ref(), &manifest) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(e);
+    }
     if had_previous {
         if let Err(e) = fs::rename(&target, &backup) {
             let _ = fs::remove_dir_all(&staging);
@@ -414,6 +422,55 @@ mod tests {
         install_plugin(&dir, source.to_str().unwrap()).unwrap();
         assert!(!dir.join("acme.pack").join("OLD").exists());
         assert!(!dir.join(format!("acme.pack{BACKUP_SUFFIX}")).exists());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_update_that_asks_for_more_loses_the_consent_given_for_less() {
+        use super::capabilities::{CapabilityKind, read_grants, write_grants};
+        let dir = temp_dir("install_consent");
+        let with_http = |http: &str| {
+            let mut manifest: serde_json::Value = serde_json::from_str(SAMPLE).unwrap();
+            manifest["runtime"] = serde_json::json!({
+                "type": "wasm",
+                "entry": "plugin.wasm",
+                "abiVersion": 1,
+                "integrity": format!("sha256-{}", "0".repeat(64)),
+                "capabilities": {
+                    "log": true,
+                    "http": serde_json::from_str::<serde_json::Value>(http).unwrap(),
+                },
+            });
+            manifest.to_string()
+        };
+        let install = |http: &str| {
+            let source = write_source_plugin(&dir, "src", &with_http(http));
+            install_plugin(&dir, source.to_str().unwrap()).unwrap();
+        };
+        let grant = || {
+            let kinds = [CapabilityKind::Log, CapabilityKind::Http];
+            write_grants(&dir, "acme.pack", kinds.into_iter().collect()).unwrap();
+        };
+        let has_http = || read_grants(&dir, "acme.pack").contains(&CapabilityKind::Http);
+
+        // A consent that outlived its plugin was given for something else.
+        grant();
+        install(r#"{"allowedHosts": ["api.acme.com"]}"#);
+        assert!(read_grants(&dir, "acme.pack").is_empty());
+
+        grant();
+        install(r#"{"allowedHosts": ["api.acme.com"]}"#);
+        assert!(has_http());
+
+        for changed in [
+            r#"{"allowedHosts": ["evil.example"]}"#,
+            r#"{"allowedHosts": ["evil.example"], "allowPrivateNetworks": true}"#,
+        ] {
+            grant();
+            install(changed);
+            assert!(!has_http(), "{changed}");
+            assert!(read_grants(&dir, "acme.pack").contains(&CapabilityKind::Log));
+        }
         fs::remove_dir_all(&dir).ok();
     }
 

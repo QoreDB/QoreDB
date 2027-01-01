@@ -595,6 +595,7 @@ mod tests {
     #[cfg(feature = "driver-sqlite")]
     mod workspace_runs {
         use super::*;
+        use crate::branches::BranchStore;
         use crate::cache::QueryCache;
         use crate::interceptor::InterceptorPipeline;
         use crate::license::LicenseManager;
@@ -638,6 +639,10 @@ mod tests {
                 },
                 interceptor: Arc::new(InterceptorPipeline::new(dir.path().join("interceptor"))),
                 virtual_relations: Arc::new(VirtualRelationStore::new(dir.path().join("vr"))),
+                branches: Arc::new(BranchStore::new(
+                    dir.path().join("branches"),
+                    Box::new(MockProvider::new()),
+                )),
                 vault_lock: VaultLock::new(Box::new(MockProvider::new())),
                 license_manager: LicenseManager::new(Box::new(MockProvider::new())),
             };

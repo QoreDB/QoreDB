@@ -22,6 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { errorText } from '@/lib/errorText';
 import {
   buildAddSetMember,
   buildDeleteHashField,
@@ -303,6 +304,7 @@ export function RedisEditorModal({
     try {
       const res = await executeQuery(sessionId, command, {
         acknowledgedDangerous,
+        namespace: connectionDatabase ? { database: connectionDatabase } : undefined,
       });
       if (res.success) {
         toast.success(t('redis.mutationSuccess'));
@@ -312,7 +314,7 @@ export function RedisEditorModal({
         setError(res.error ?? t('common.unknownError'));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('common.unknownError'));
+      setError(errorText(err, t('common.unknownError')));
     } finally {
       setLoading(false);
     }

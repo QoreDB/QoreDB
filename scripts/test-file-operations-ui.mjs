@@ -82,7 +82,9 @@ try {
   await check('opening a valid notebook registers its data and creates one tab',async () => {
     await page.evaluate(() => window.__openNotebook());
     assert.equal(await page.evaluate(() => window.__opened.length),1);
-    assert.equal(await page.evaluate(() => window.__consume('/notebook.qnb').metadata.title),'Synthetic');
+    const open = await page.evaluate(() => window.__openNotebookOf(window.__opened[0].id));
+    assert.equal(open.notebook.metadata.title,'Synthetic');
+    assert.equal(open.path,'/notebook.qnb');
   });
   for (const change of ['workspace','roundtrip','transition','session','session-roundtrip','unmount']) {
     await check('a late notebook read is discarded after '+change,async () => {
@@ -97,7 +99,6 @@ try {
       if (change === 'session-roundtrip') await page.evaluate(() => window.__session('session-a'));
       await releaseRead();
       assert.equal(await page.evaluate(() => window.__opened.length),0);
-      assert.equal(await page.evaluate(() => window.__consume('/notebook.qnb')),null);
     });
   }
   await check('same-tick requests share the single pending open operation',async () => {

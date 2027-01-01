@@ -18,7 +18,7 @@ carries it. The `SessionManager` is the registry — no per-connection cache.
 | -------------------- | ------------------ | -------------------------------------------- |
 | `QORE_SERVER_HOST`   | `127.0.0.1`        | Listen address. Set to `0.0.0.0` to expose.  |
 | `QORE_SERVER_PORT`   | `8088`             | Listen port.                                 |
-| `QORE_SERVER_TOKEN`  | _(generated)_      | Bearer token. If unset, one is generated and logged at startup. |
+| `QORE_SERVER_TOKEN`  | _(generated)_      | Bearer token. Set it: when unset, one is generated at each start and never shown, which also ends the open web sessions. |
 | `QORE_SERVER_WEB_DIR`| _(none)_           | Path to the built frontend (`dist/`). When set, the SPA is served (no token is injected — only the `window.__QORE_WEB__` flag). |
 | `QORE_SERVER_TLS_CERT` | _(none)_         | Path to a PEM certificate (full chain). Enables HTTPS; must be set together with `QORE_SERVER_TLS_KEY`. |
 | `QORE_SERVER_TLS_KEY`  | _(none)_         | Path to the PEM private key for the certificate. |
@@ -52,10 +52,10 @@ Two principals reach the API:
 - **Admin token** — the shared `QORE_SERVER_TOKEN` (machine / break-glass / CI). Full access, never exposed to the browser.
 - **Users** — accounts in the control plane (`<config_dir>/control.db`), authenticated by JWT. Credentials are **never** seeded from the environment: the first admin is created through the bootstrap register flow.
 
-Web auth flow (public endpoints, no token required):
+Web auth flow:
 
-- `GET  /api/auth/status` → `{ "setupRequired": bool }` — `true` while no user exists, so the UI routes to register vs login.
-- `POST /api/auth/register` `{ email, password }` — creates the **first admin**. Allowed only while the instance has zero users; returns `403` afterwards (further users come from `POST /api/admin/users`).
+- `GET  /api/auth/status` → `{ "setupRequired": bool, "setupTokenRequired": bool }` — `setupRequired` is `true` while no user exists, so the UI routes to register vs login.
+- `POST /api/auth/register` `{ email, password }` — creates the **first admin**. Needs `Authorization: Bearer <QORE_SERVER_TOKEN>`; without a configured token, it is only open when the server listens on the loopback address and is opened from the same machine. Behind a reverse proxy, set `QORE_SERVER_TOKEN`. Allowed only while the instance has zero users; returns `403` afterwards (further users come from `POST /api/admin/users`).
 - `POST /api/auth/login` `{ email, password }` → `{ token, email, isAdmin }`. The JWT is sent as `Authorization: Bearer <token>` on subsequent calls.
 
 RBAC: a user only sees and connects to the connections granted to its roles; a `read` grant forces the connection read-only. Admin provisioning: `POST /api/admin/{users,roles,assign,grants}`, `GET /api/admin/users` (admin only).

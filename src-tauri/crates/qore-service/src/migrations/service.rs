@@ -14,7 +14,7 @@ use super::drivers::{
     default_schema_query, is_mysql_family, quotes_schema_target, schema_migration_driver_supported,
 };
 use super::files::{
-    MigrationLintIssue, lint_migrations, list_migration_filenames, parse_version,
+    MigrationLintIssue, check_sections, lint_migrations, list_migration_filenames, parse_version,
     read_migration_file, split_up_down, summarize,
 };
 use super::history::{History, HistoryState, MigrationTarget, checksum_matches, inspect_history};
@@ -22,6 +22,7 @@ use super::runner::{
     ApplyClaim, ApplyMigrationResponse, MigrationBlockReason, MigrationDirection,
     MigrationOverrides, MigrationRun, blocked, fail, run_migration,
 };
+use super::script::read_script;
 use crate::interceptor::{InterceptorPipeline, QuerySource, map_environment};
 use crate::policy::SafetyPolicy;
 
@@ -408,27 +409,27 @@ fn build_plan(
             );
         }
         let up = split_up_down(&file.content).0;
-        let statements: Vec<String> =
-            match qore_sql::migration_split::split_migration_statements(driver_id, &up) {
-                Ok(statements) => {
-                    if statements.is_empty() {
-                        problem(
-                            MigrationBlockReason::EmptyScript,
-                            format!("`{filename}` has nothing to run in its up section."),
-                            false,
-                        );
-                    }
-                    statements.iter().map(|s| s.text.to_string()).collect()
-                }
-                Err(e) => {
+        let script = check_sections(&file.content).and_then(|()| read_script(driver_id, &up));
+        let statements: Vec<String> = match script.map(|script| script.statements) {
+            Ok(statements) => {
+                if statements.is_empty() {
                     problem(
-                        MigrationBlockReason::UnsplittableScript,
-                        format!("Cannot split `{filename}` safely: {e}"),
+                        MigrationBlockReason::EmptyScript,
+                        format!("`{filename}` has nothing to run in its up section."),
                         false,
                     );
-                    Vec::new()
                 }
-            };
+                statements.iter().map(|s| s.text.to_string()).collect()
+            }
+            Err(e) => {
+                problem(
+                    MigrationBlockReason::UnsplittableScript,
+                    format!("Cannot run `{filename}` safely: {e}"),
+                    false,
+                );
+                Vec::new()
+            }
+        };
         pending.push((
             version,
             PlannedMigration {
@@ -488,6 +489,13 @@ pub async fn apply(
         ));
     }
 
+    if let Err(message) = check_sections(&content) {
+        return Ok(blocked(
+            MigrationBlockReason::UnsplittableScript,
+            message,
+            false,
+        ));
+    }
     let (up, down) = split_up_down(&content);
     let (script, section) = match request.direction {
         MigrationDirection::Up => (up, "up"),

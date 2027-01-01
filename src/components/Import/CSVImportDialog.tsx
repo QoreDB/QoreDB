@@ -78,6 +78,7 @@ export function CSVImportDialog({
 
   // Import state
   const [importing, setImporting] = useState(false);
+  const [errors, setErrors] = useState<string[]>([]);
 
   // Reset state when dialog opens/closes
   useEffect(() => {
@@ -92,6 +93,7 @@ export function CSVImportDialog({
     setOnConflict('skip');
     setColumnMapping({});
     setImporting(false);
+    setErrors([]);
     setLoadingPreview(false);
   }, [open]);
 
@@ -120,6 +122,8 @@ export function CSVImportDialog({
       setHeaders(result.headers);
       setPreviewRows(result.preview_rows);
       setTotalLines(result.total_lines);
+      setNullString(current => current || (result.has_null_word ? 'NULL' : ''));
+      setErrors([]);
 
       // Set detected delimiter if not manually set
       if (!delim) {
@@ -202,6 +206,7 @@ export function CSVImportDialog({
         acknowledgedDangerous
       );
 
+      setErrors(result.errors);
       if (result.success) {
         notify.success(t('import.success', { count: result.imported_rows }));
         onOpenChange(false);
@@ -215,7 +220,7 @@ export function CSVImportDialog({
         );
         onSuccess?.();
       } else {
-        notify.error(t('import.failed'), result.errors[0]);
+        notify.error(t('import.nothingImported'), result.errors[0]);
       }
     } catch (err) {
       notify.error(t('import.failed'), err);
@@ -395,6 +400,17 @@ export function CSVImportDialog({
                   </SelectContent>
                 </Select>
               </div>
+            </div>
+          )}
+
+          {errors.length > 0 && (
+            <div className="space-y-2" role="alert">
+              <Label>{t('import.errors')}</Label>
+              <ul className="max-h-40 overflow-y-auto rounded-md border border-border p-2 text-xs text-error">
+                {errors.map(error => (
+                  <li key={error}>{error}</li>
+                ))}
+              </ul>
             </div>
           )}
 

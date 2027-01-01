@@ -16,7 +16,9 @@
     "ssoFailed": "SSO 로그인 실패: {{error}}",
     "submitting": "잠시만 기다려 주세요…",
     "forgotPassword": "비밀번호를 잊으셨나요?",
-    "forgotPasswordHelp": "비밀번호를 재설정하려면 관리자에게 문의하세요."
+    "forgotPasswordHelp": "비밀번호를 재설정하려면 관리자에게 문의하세요.",
+    "serverToken": "서버 토큰",
+    "serverTokenHint": "서버의 QORE_SERVER_TOKEN 값입니다."
   },
   "cache": {
     "title": "쿼리 결과 캐시",
@@ -98,7 +100,9 @@
       "grantCta": "권한 부여",
       "cellActions": "셀 작업",
       "cellRenderers": "셀 렌더러",
-      "allColumns": "모든 열"
+      "allColumns": "모든 열",
+      "signed": "서명됨",
+      "unsigned": "서명 없음"
     },
     "themes": {
       "title": "플러그인 테마",
@@ -147,7 +151,8 @@
           "title": "프로비저닝된 비밀 읽기",
           "description": "플러그인 상세에서 프로비저닝한 명명된 비밀을 읽습니다."
         }
-      }
+      },
+      "privateNetworksWarning": "⚠ 이 플러그인은 내부 주소(루프백, 사설 네트워크, 클라우드 메타데이터)에 대한 접근을 요청합니다."
     },
     "secrets": {
       "saved": "비밀이 저장되었습니다",
@@ -218,7 +223,8 @@
     "discard": "삭제",
     "missingConnection": "저장된 연결을 찾을 수 없습니다.",
     "restoreFailed": "세션 복원에 실패했습니다.",
-    "differentWorkspace": "이전 세션은 다른 워크스페이스에 속합니다. 복원하려면 해당 워크스페이스로 전환하세요."
+    "differentWorkspace": "이전 세션은 다른 워크스페이스에 속합니다. 복원하려면 해당 워크스페이스로 전환하세요.",
+    "notebookToReopen": "노트북 “{{name}}”을(를) 다시 읽을 수 없습니다. 파일에서 다시 여세요."
   },
   "updates": {
     "available": "업데이트 {{version}} 사용 가능",
@@ -283,6 +289,7 @@
     "updateSuccess": "연결이 업데이트되었습니다",
     "failedRetrieveCredentials": "자격 증명을 가져오지 못했습니다",
     "failedRetrieveCredentialsEdit": "편집용 자격 증명을 가져오지 못했습니다",
+    "destinationChanged": "비밀번호를 저장한 뒤 이 연결의 서버가 변경되었습니다. 확인한 다음 SSH와 프록시를 포함한 비밀번호를 다시 입력하세요.",
     "menu": {
       "testConnection": "연결 테스트",
       "edit": "편집",
@@ -299,7 +306,8 @@
       "backup": "데이터베이스 백업…",
       "restore": "백업에서 복원…",
       "credentialLoadFail": "연결 정보를 불러오지 못했습니다",
-      "testTitleSuccess": "{{name}} 연결 성공!"
+      "testTitleSuccess": "{{name}} 연결 성공!",
+      "disconnect": "연결 해제"
     },
     "url": {
       "useUrl": "URL/DSN으로 연결",
@@ -458,6 +466,15 @@
       "clientCertHint": "서버에 제시할 PEM 인증서(sslcert).",
       "clientKey": "클라이언트 개인 키",
       "clientKeyHint": "클라이언트 인증서에 대응하는 암호화되지 않은 PEM 키(sslkey)."
+    },
+    "createFile": "새 데이터베이스 파일 만들기",
+    "unavailable": {
+      "connecting": "{{name}}에 연결 중…",
+      "title": "{{name}}에 연결되어 있지 않습니다",
+      "description": "다른 연결의 데이터를 표시하지 않도록 이 탭은 숨겨져 있습니다.",
+      "retry": "다시 연결",
+      "copyQuery": "쿼리 복사",
+      "unknown": "이 탭의 연결"
     }
   },
   "sidebar": {
@@ -631,10 +648,6 @@
     "notebooks": {
       "name": "노트북",
       "description": "SQL 쿼리와 Markdown 문서를 하나의 문서에 결합"
-    },
-    "virtualRelations": {
-      "name": "가상 관계",
-      "description": "제약 조건이 없는 테이블에 대한 사용자 정의 외래 키 관계 정의"
     },
     "sandbox": {
       "name": "샌드박스 모드",
@@ -944,7 +957,6 @@
       "featureNames": {
         "sandbox": "SQL 샌드박스",
         "visual_diff": "비주얼 데이터 비교",
-        "er_diagram": "ER 다이어그램",
         "profiling": "쿼리 프로파일링",
         "custom_safety_rules": "사용자 정의 안전 규칙",
         "audit_advanced": "고급 감사 로그",
@@ -952,7 +964,6 @@
         "export_xlsx": "XLSX 내보내기",
         "export_parquet": "Parquet 내보내기",
         "query_library_advanced": "고급 쿼리 라이브러리",
-        "virtual_relations_auto_suggest": "가상 관계 자동 추천",
         "data_time_travel": "데이터 타임 트래블",
         "bulk_edit_unlimited": "무제한 일괄 편집",
         "data_contracts": "데이터 계약",
@@ -961,7 +972,9 @@
         "index_suggestions": "인덱스 제안",
         "schema_diff": "스키마 비교",
         "query_replay": "쿼리 리플레이",
-        "column_masking": "열 마스킹"
+        "column_masking": "열 마스킹",
+        "branches": "무제한 로컬 브랜치",
+        "federation": "크로스 데이터베이스 페더레이션"
       },
       "devOverrideTitle": "개발용 라이선스 재정의",
       "devOverrideDescription": "개발 테스트를 위한 라이선스 티어 재정의입니다. 앱을 다시 시작하면 초기화됩니다.",
@@ -1156,7 +1169,7 @@
     "localData": {
       "title": "로컬 데이터 및 디스크 저장소",
       "description": "app_data_dir의 카테고리별 디스크 사용량을 확인하고 개별적으로 정리합니다.",
-      "securityNotice": "vault.enc의 자격 증명은 AES-256-GCM으로 암호화되어 저장됩니다. 아래 항목은 비밀 마스킹 및 보존 한도가 적용된 로컬 파일로 저장됩니다.",
+      "securityNotice": "비밀번호는 시스템 키체인에 저장되며 이 파일에는 포함되지 않습니다. 아래 항목은 암호화되지 않은 로컬 파일입니다. 로그는 비밀 정보를 제외하고 저장되며 보존 한도가 적용됩니다.",
       "totalUsage": "총 로컬 저장소: {{size}}",
       "fileCount": "파일 {{count}}개",
       "purge": "정리",
@@ -1185,6 +1198,10 @@
         "ai_models": {
           "title": "로컬 AI 런타임 및 모델",
           "description": "다운로드된 Qore AI Local 바이너리 및 GGUF 모델 (ai-local/)."
+        },
+        "branches": {
+          "title": "로컬 브랜치",
+          "description": "SQLite 및 DuckDB 데이터베이스 사본(branches/)으로, 삭제할 때까지 유지됩니다. 비우면 모든 프로젝트의 모든 브랜치가 삭제됩니다."
         }
       }
     }
@@ -1264,7 +1281,13 @@
     "diagramShowColumns": "+{{count}}개 컬럼 표시",
     "diagramHideColumns": "컬럼 줄여 표시",
     "diagramEmpty": "다이어그램에 사용할 수 있는 테이블이 없습니다",
-    "diagramNoRelations": "감지된 관계가 없습니다"
+    "diagramNoRelations": "감지된 관계가 없습니다",
+    "actions": "작업",
+    "browseTables": "모든 테이블 보기",
+    "createFirstTable": "첫 테이블 만들기",
+    "emptyHint": "테이블을 만들거나 SQL 편집기를 열어 시작하세요.",
+    "quickActions": "빠른 작업",
+    "recentTables": "최근에 연 테이블"
   },
   "connectionDashboard": {
     "title": "{{name}}에 연결됨",
@@ -1370,7 +1393,13 @@
         "date": "날짜",
         "null": "NULL"
       }
-    }
+    },
+    "success": "쿼리를 {{time}}ms 만에 실행했습니다",
+    "explainOneStatement": "실행 계획은 한 문장만 대상으로 합니다. 문장을 선택하거나 커서를 문장 안에 두세요.",
+    "redactedTitle": "누락된 값",
+    "redactedText": "기록에서 이 쿼리의 값이 [REDACTED](으)로 대체되었습니다. 그대로 실행하면 원래 값 대신 이 텍스트가 사용됩니다.",
+    "redactedRun": "그래도 실행",
+    "cancelFailed": "쿼리를 취소하지 못했습니다"
   },
   "results": {
     "affectedRows": "{{time}}ms 동안 {{count}}개 행 영향 받음",
@@ -1485,6 +1514,7 @@
     "updateConfirmDescription": "{{table}}에서 {{column}}을(를) 업데이트하려고 합니다.",
     "updateConfirmLabel": "값 업데이트",
     "updateSuccess": "행이 성공적으로 업데이트되었습니다",
+    "rowNotFound": "변경된 행이 없습니다. 행이 더 이상 없거나, 키가 바뀌었거나, 트리거가 작업을 대체했습니다. 테이블을 새로 고치세요.",
     "updateReloaded": "변경 사항을 저장했습니다. 일관된 표시를 위해 테이블을 다시 불러옵니다.",
     "updateError": "행 업데이트에 실패했습니다",
     "updateNoPrimaryKey": "인라인 편집에는 기본 키가 필요합니다",
@@ -1531,7 +1561,8 @@
       "order_changedTooltip": "정렬 열 값이 변경되었으며 다음 새로고침 전까지 현재 위치에 고정됩니다.",
       "inserted": "삽입됨",
       "insertedTooltip": "로컬에 삽입된 행이 다음 새로고침 전까지 상단에 고정됩니다."
-    }
+    },
+    "copySuccess": "클립보드에 복사했습니다"
   },
   "export": {
     "dialogTitle": "스트리밍 내보내기",
@@ -1579,51 +1610,51 @@
     "cancelFailed": "내보내기 취소에 실패했습니다"
   },
   "share": {
-    "dialogTitle": "Generate share link",
-    "fileName": "File name",
+    "dialogTitle": "공유 링크 생성",
+    "fileName": "파일 이름",
     "fileNamePlaceholder": "shared-results",
-    "fileNameRequired": "File name is required",
-    "warningTitle": "External upload",
-    "warningBody": "This export will leave your machine and be sent to the configured temporary sharing service.",
-    "confirmUpload": "I understand that this export will be uploaded outside QoreDB.",
-    "confirmRequired": "Please confirm the external upload before continuing.",
-    "generateLink": "Generate link",
-    "submitting": "Generating...",
-    "providerRequired": "Configure a share provider before generating links.",
-    "noSession": "No active session available for sharing.",
-    "prepareFailed": "Failed to prepare the share export.",
-    "exportFailed": "Failed to export data for sharing.",
-    "exportCancelled": "The share export was cancelled.",
-    "uploading": "Uploading export to share provider...",
-    "failed": "Failed to generate share link.",
-    "success": "Share link ready",
-    "successCopied": "Share link copied",
-    "open": "Open link",
+    "fileNameRequired": "파일 이름은 필수입니다",
+    "warningTitle": "외부 업로드",
+    "warningBody": "이 내보내기 파일은 이 컴퓨터를 벗어나 구성된 임시 공유 서비스로 전송됩니다.",
+    "confirmUpload": "이 내보내기 파일이 QoreDB 외부로 업로드된다는 점을 이해합니다.",
+    "confirmRequired": "계속하려면 먼저 외부 업로드를 확인하세요.",
+    "generateLink": "링크 생성",
+    "submitting": "생성 중...",
+    "providerRequired": "링크를 생성하기 전에 공유 제공자를 구성하세요.",
+    "noSession": "공유에 사용할 수 있는 활성 세션이 없습니다.",
+    "prepareFailed": "공유용 내보내기를 준비하지 못했습니다.",
+    "exportFailed": "공유할 데이터를 내보내지 못했습니다.",
+    "exportCancelled": "공유용 내보내기가 취소되었습니다.",
+    "uploading": "내보내기 파일을 공유 제공자에 업로드하는 중...",
+    "failed": "공유 링크를 생성하지 못했습니다.",
+    "success": "공유 링크가 준비되었습니다",
+    "successCopied": "공유 링크가 복사되었습니다",
+    "open": "링크 열기",
     "settings": {
-      "title": "Share links",
-      "description": "Configure an optional temporary upload provider for shareable export links.",
-      "enabled": "Enable temporary share links",
-      "enabledDescription": "Allows QoreDB to upload exports to the configured sharing provider.",
-      "providerName": "Provider name",
-      "providerNamePlaceholder": "My temporary share service",
-      "uploadUrl": "Upload URL",
+      "title": "공유 링크",
+      "description": "내보내기 공유 링크에 사용할 임시 업로드 제공자를 구성합니다(선택 사항).",
+      "enabled": "임시 공유 링크 활성화",
+      "enabledDescription": "QoreDB가 구성된 공유 제공자에 내보내기 파일을 업로드하도록 허용합니다.",
+      "providerName": "제공자 이름",
+      "providerNamePlaceholder": "내 임시 공유 서비스",
+      "uploadUrl": "업로드 URL",
       "uploadUrlPlaceholder": "https://share.example.com/upload",
-      "method": "HTTP method",
-      "bodyMode": "Request body",
+      "method": "HTTP 메서드",
+      "bodyMode": "요청 본문",
       "bodyModeMultipart": "Multipart form-data",
-      "bodyModeBinary": "Raw binary body",
-      "fileField": "Multipart field name",
+      "bodyModeBinary": "원시 바이너리",
+      "fileField": "multipart 필드 이름",
       "fileFieldPlaceholder": "file",
-      "responsePath": "Response URL path",
+      "responsePath": "응답 내 URL 경로",
       "responsePathPlaceholder": "url",
-      "tokenTitle": "Bearer token",
-      "tokenOptional": "Optional. Saved securely in the OS keyring.",
-      "tokenConfigured": "Token configured in the OS keyring.",
-      "tokenPlaceholder": "Paste provider token",
-      "tokenSaveError": "Failed to save share token",
-      "tokenDeleteError": "Failed to delete share token",
-      "responseHint": "Leave the response path empty if the provider returns the final URL as plain text. Use dot notation such as link.url for JSON responses.",
-      "ready": "Ready"
+      "tokenTitle": "Bearer 토큰",
+      "tokenOptional": "선택 사항. 시스템 키체인에 안전하게 저장됩니다.",
+      "tokenConfigured": "토큰이 시스템 키체인에 구성되어 있습니다.",
+      "tokenPlaceholder": "제공자 토큰을 붙여넣기",
+      "tokenSaveError": "공유 토큰을 저장하지 못했습니다",
+      "tokenDeleteError": "공유 토큰을 삭제하지 못했습니다",
+      "responseHint": "제공자가 최종 URL을 일반 텍스트로 반환하면 응답 경로를 비워 두세요. JSON 응답에는 link.url과 같은 점 표기법을 사용하세요.",
+      "ready": "준비됨"
     }
   },
   "rowModal": {
@@ -1639,7 +1670,9 @@
     "addCustomField": "사용자 정의 필드 추가",
     "fieldName": "필드 이름",
     "fieldType": "필드 타입",
-    "fieldNamePlaceholder": "새 필드"
+    "fieldNamePlaceholder": "새 필드",
+    "customFields": "사용자 정의 필드",
+    "fieldExists": "같은 이름의 필드가 이미 있습니다."
   },
   "database": {
     "newTitle": "새 데이터베이스",
@@ -1666,7 +1699,9 @@
     "charsetPlaceholder": "서버 기본값",
     "collationLabel": "정렬 순서",
     "collationPlaceholder": "문자 집합 기본값",
-    "loadingOptions": "옵션 로딩 중..."
+    "loadingOptions": "옵션 로딩 중...",
+    "permissionDenied": "권한이 거부되었습니다",
+    "permissionDeniedHint": "데이터베이스를 만들 권한이 필요합니다. 관리자에게 요청하거나 다른 사용자로 연결하세요."
   },
   "common": {
     "contextChanged": "컨텍스트가 변경되었습니다. 작업을 다시 시도하세요.",
@@ -1701,7 +1736,12 @@
     "noResults": "결과를 찾을 수 없습니다",
     "copied": "복사됨",
     "none": "없음",
-    "remove": "제거"
+    "remove": "제거",
+    "edit": "편집",
+    "refresh": "새로 고침",
+    "retry": "다시 시도",
+    "search": "검색",
+    "next": "다음"
   },
   "environment": {
     "label": "환경",
@@ -1731,7 +1771,12 @@
     "session": "세션",
     "noSession": "활성 세션 없음",
     "transactionActive": "트랜잭션 활성",
-    "transactionStatements": "{{count}}개 문 보류 중"
+    "transactionStatements": "{{count}}개 문 보류 중",
+    "disconnectedAfterIdle": "30분 동안 활동이 없어 연결이 해제되었습니다.",
+    "disconnectTitle": "연결을 끊을까요?",
+    "disconnectConfirm": "연결 끊기",
+    "disconnectTransaction": "이 연결에 열린 트랜잭션이 있습니다. 변경 사항이 사라집니다.",
+    "disconnectWorking": "이 연결에서 쿼리, 가져오기 또는 내보내기가 실행 중입니다. 작업이 중단됩니다."
   },
   "help": {
     "keepResults": "활성화하면 이전 쿼리 결과가 편집기 아래의 별도 탭에 보존됩니다. 여러 쿼리의 결과를 비교할 때 유용합니다.",
@@ -1777,7 +1822,7 @@
     }
   },
   "whatsNew": {
-    "title": "새로운 기능",
+    "title": "QoreDB {{version}}의 새로운 기능",
     "titleWithVersion": "v{{version}}의 새로운 기능",
     "subtitle": "마지막 세션 이후 변경된 내용을 빠르게 확인하세요.",
     "dismiss": "확인",
@@ -1828,7 +1873,8 @@
     "toggleSandbox": "샌드박스 모드 전환",
     "pressToClose": "? 또는 Esc를 눌러 닫기",
     "exitZenMode": "집중 모드 종료",
-    "aiInlineEdit": "인라인 AI 편집"
+    "aiInlineEdit": "인라인 AI 편집",
+    "toggleSidebar": "사이드바 표시 또는 숨기기"
   },
   "toolbar": {
     "moreActions": "더 많은 작업",
@@ -1870,7 +1916,10 @@
     "exportDiagnostic": "진단 로그 내보내기 (전체)",
     "exportSuccess": "로그 내보내기 완료: {{name}}",
     "exportScrubbed": "자격 증명, 토큰, 홈 경로는 파일 저장 전에 제거되었습니다.",
-    "exportError": "로그 내보내기에 실패했습니다"
+    "exportError": "로그 내보내기에 실패했습니다",
+    "noLogsHint": "네이티브 진단과 충돌 정보는 계속 디스크에 기록되며 진단 내보내기에 포함됩니다.",
+    "openFolder": "로그 폴더 열기",
+    "openFolderError": "로그 폴더를 열 수 없습니다"
   },
   "paginationDiagnostics": {
     "title": "페이지네이션 진단",
@@ -1942,7 +1991,8 @@
       "empty": "매핑된 필드 없음",
       "failed": "매핑을 불러올 수 없습니다",
       "subfield": "{{type}} 하위 필드"
-    }
+    },
+    "sequences": "시퀀스"
   },
   "createTable": {
     "title": "테이블 만들기",
@@ -2088,20 +2138,21 @@
     "updateSuccess": "문서가 성공적으로 업데이트되었습니다",
     "deleteConfirm": "이 문서를 삭제하시겠습니까?",
     "idLabel": "문서 ID (_id)",
-    "jsonLabel": "JSON 문서"
+    "jsonLabel": "JSON 문서",
+    "noTarget": "먼저 쿼리에 데이터베이스와 컬렉션을 지정하세요."
   },
   "onboarding": {
     "skip": "건너뛰기",
     "welcome": {
       "title": "QoreDB에 오신 것을 환영합니다",
       "subtitle": "현대적인 시대를 위한 유니버설 데이터베이스 클라이언트.",
-      "tagline": "16개 드라이버 · SQL + NoSQL · Rust 속도 · 로컬 우선",
+      "tagline": "34개 드라이버 · SQL + NoSQL · Rust 속도 · 로컬 우선",
       "next": "투어 시작"
     },
     "capabilities": {
       "title": "QoreDB로 할 수 있는 것",
       "subtitle": "데이터베이스 작업 전체를 하나의 앱으로 — 도구 전환 없이.",
-      "driversTitle": "16개 네이티브 드라이버",
+      "driversTitle": "34개 네이티브 드라이버",
       "driversDesc": "PostgreSQL, MySQL, SQL Server, SQLite, DuckDB, CockroachDB, ClickHouse, MongoDB, Redis — 그 외 더 많은 드라이버를 지원합니다.",
       "aiTitle": "AI 어시스턴트",
       "aiDesc": "전체 스키마 컨텍스트를 활용해 SQL/MQL을 생성, 수정, 설명합니다. OpenAI, Anthropic 또는 로컬 Ollama 키를 직접 사용하세요.",
@@ -2114,7 +2165,7 @@
       "title": "로컬 우선 · 기본 안전",
       "subtitle": "프로덕션 데이터는 신중한 도구가 필요합니다. QoreDB의 보호 방식입니다.",
       "vaultTitle": "OS 키체인에 저장된 자격 증명",
-      "vaultDesc": "비밀번호는 Argon2로 암호화되어 시스템 볼트에 저장됩니다 — 디스크에 평문으로 저장되지 않습니다.",
+      "vaultDesc": "비밀번호는 시스템 키체인에 저장됩니다 — 디스크에 평문으로 저장되지 않습니다.",
       "guardsTitle": "프로덕션 안전 규칙",
       "guardsDesc": "위험한 쿼리는 프로덕션에서 두 번 확인을 거쳐 실행됩니다. 토글 하나로 모든 연결을 읽기 전용 모드로 설정하세요.",
       "sandboxTitle": "샌드박스 모드",
@@ -2127,14 +2178,14 @@
       "subtitle": "QoreDB는 오픈 소스입니다. Pro는 그 자체로 가치를 증명하는 워크로드를 위해 설계되었습니다.",
       "freeLabel": "무료",
       "freeFor": "개인 프로젝트 및 탐색",
-      "freeBullet1": "16개 데이터베이스 드라이버 전부",
+      "freeBullet1": "34개 데이터베이스 드라이버 전부",
       "freeBullet2": "쿼리 편집기, 노트북, ER 다이어그램",
-      "freeBullet3": "직접 AI 키 사용",
+      "freeBullet3": "마이그레이션, 쿼리 라이브러리, 전역 검색",
       "proLabel": "Pro",
       "proFor": "전문적인 업무를 위해",
       "proBullet1": "샌드박스 모드, 데이터 타임 트래블, 비주얼 diff",
       "proBullet2": "고급 감사 로그, 프로파일링, 사용자 정의 안전 규칙",
-      "proBullet3": "데이터 계약, 즉시 Data API, 고급 내보내기",
+      "proBullet3": "직접 준비한 키로 쓰는 AI, 데이터베이스 간 쿼리, 즉시 Data API",
       "footnote": "Pro는 일회성 결제, 영구 라이선스입니다. Team은 좌석당 구독입니다."
     },
     "workspace": {
@@ -2549,7 +2600,6 @@
       "file": {
         "label": "파일",
         "newConnection": "새 연결",
-        "newWindow": "새 창",
         "openNotebook": "노트북 열기...",
         "settings": "설정",
         "quit": "종료"
@@ -2564,9 +2614,7 @@
       "data": {
         "label": "데이터",
         "refresh": "테이블 새로고침",
-        "import": "가져오기...",
-        "export": "내보내기...",
-        "commit": "트랜잭션 커밋"
+        "export": "내보내기..."
       },
       "tools": {
         "label": "도구",
@@ -2787,26 +2835,19 @@
           "bullet2": "추가, 삭제 및 수정된 셀 감지",
           "bullet3": "차이를 CSV, JSON 또는 SQL 패치로 내보내기"
         },
-        "er_diagram": {
-          "title": "ER 다이어그램",
-          "description": "테이블, 외래 키, 관계를 인터랙티브 다이어그램으로 시각화합니다.",
-          "bullet1": "스키마 크기에 맞는 자동 레이아웃",
-          "bullet2": "클릭하여 테이블로 이동",
-          "bullet3": "PNG 또는 SVG로 내보내기"
-        },
         "audit_advanced": {
           "title": "고급 감사 로그",
-          "description": "워크스페이스 전체의 모든 쿼리, 변경, 연결을 추적합니다.",
-          "bullet1": "무제한 기록 (Core는 50개 항목 제한)",
-          "bullet2": "사용자, 드라이버, 심각도별 필터링",
+          "description": "QoreDB에서 실행한 모든 쿼리와 변경을 보관하고 검색할 수 있습니다.",
+          "bullet1": "같은 쿼리의 모든 실행 찾기",
+          "bullet2": "환경, 상태, 텍스트별 필터링",
           "bullet3": "CSV 또는 JSON으로 내보내기"
         },
         "profiling": {
           "title": "쿼리 프로파일링",
-          "description": "쿼리별 타이밍, 실행 계획, 리소스 힌트를 제공합니다.",
-          "bullet1": "EXPLAIN ANALYZE 나란히 보기",
+          "description": "실행한 쿼리의 응답 시간, 느린 쿼리, 추세를 보여 줍니다.",
+          "bullet1": "지연 시간 백분위수와 느린 쿼리",
           "bullet2": "누락된 인덱스 감지",
-          "bullet3": "시간별 실행 결과 비교"
+          "bullet3": "느려진 쿼리 표시"
         },
         "ai": {
           "title": "AI 어시스턴트",
@@ -2818,14 +2859,14 @@
         "export_xlsx": {
           "title": "Excel 내보내기",
           "description": "결과를 서식이 적용된 네이티브 .xlsx 파일로 직접 내보냅니다.",
-          "bullet1": "다중 시트 내보내기",
+          "bullet1": "Excel과 LibreOffice에서 바로 열림",
           "bullet2": "타입 인식 컬럼",
           "bullet3": "대용량 결과 집합 스트리밍"
         },
         "export_parquet": {
           "title": "Parquet 내보내기",
           "description": "분석 파이프라인을 위한 컬럼형 Parquet으로 내보냅니다.",
-          "bullet1": "Snappy, gzip, zstd 압축",
+          "bullet1": "Snappy 압축",
           "bullet2": "타입과 함께 스키마 보존",
           "bullet3": "청크 단위 스트리밍"
         },
@@ -2838,43 +2879,36 @@
         },
         "query_library_advanced": {
           "title": "고급 쿼리 라이브러리",
-          "description": "저장된 쿼리를 정리, 검색, 매개변수화합니다.",
-          "bullet1": "폴더, 태그, 스니펫",
-          "bullet2": "변수 및 프롬프트",
-          "bullet3": "팀 내 공유 가능"
-        },
-        "virtual_relations_auto_suggest": {
-          "title": "관계 자동 추천",
-          "description": "스키마에 선언되지 않은 외래 키를 자동으로 감지합니다.",
-          "bullet1": "테이블 간 휴리스틱 매칭",
-          "bullet2": "가상 관계로 확인 및 저장",
-          "bullet3": "ER 및 조인 워크플로우 향상"
+          "description": "저장된 쿼리를 정리하고 매개변수화합니다.",
+          "bullet1": "폴더와 태그",
+          "bullet2": "유형과 기본값이 있는 변수",
+          "bullet3": "공유를 위한 가져오기와 내보내기"
         },
         "data_time_travel": {
           "title": "데이터 타임 트래블",
-          "description": "테이블의 과거 상태를 조회, 비교, 복원합니다.",
-          "bullet1": "필요 시 스냅샷",
-          "bullet2": "특정 시점 탐색",
-          "bullet3": "행 또는 전체 테이블 복원"
+          "description": "QoreDB에서 변경한 행의 이력을 변경 전후 값과 함께 보여 줍니다.",
+          "bullet1": "테이블별, 행별 타임라인",
+          "bullet2": "실행 전에 검토하는 롤백 SQL",
+          "bullet3": "PostgreSQL, 호환 데이터베이스, SQLite 지원"
         },
         "bulk_edit_unlimited": {
           "title": "무제한 일괄 편집",
           "description": "한 번에 수백 개의 행을 편집합니다 — Core는 5개 행 제한.",
           "bullet1": "안전한 일괄 업데이트",
           "bullet2": "커밋 전 미리보기",
-          "bullet3": "클릭 한 번으로 롤백"
+          "bullet3": "선택한 전체에 하나의 값"
         },
         "data_contracts": {
           "title": "데이터 계약",
-          "description": "데이터베이스 전체에서 스키마 불변성을 정의하고 시행합니다.",
-          "bullet1": "변경 사항 조기 감지",
-          "bullet2": "연결 시마다 검사 실행",
-          "bullet3": "릴리스 간 버전 관리"
+          "description": "데이터가 따라야 할 규칙을 정의하고 검사합니다.",
+          "bullet1": "고유성, 범위, 외래 키, 사용자 정의 SQL",
+          "bullet2": "그리드에서 편집한 후 다시 검사",
+          "bullet3": "Git으로 공유하는 YAML 파일"
         },
         "instant_api": {
           "title": "즉시 Data API",
-          "description": "로컬에서 모든 테이블을 REST 또는 GraphQL 엔드포인트로 노출합니다.",
-          "bullet1": "설정 불필요",
+          "description": "쿼리를 로컬에서 REST 엔드포인트로 노출합니다.",
+          "bullet1": "엔드포인트별 토큰과 OpenAPI 문서",
           "bullet2": "기본 읽기 전용",
           "bullet3": "프로토타입 및 데모에 적합"
         },
@@ -2891,13 +2925,26 @@
           "bullet1": "숨김, 부분, 해시 모드와 민감한 열 이름 자동 감지",
           "bullet2": "MCP와 CLI를 포함해 행을 반환하는 모든 경로에 적용",
           "bullet3": "에이전트는 마스킹된 열을 필터링, 정렬, 별칭으로 다시 읽을 수 없습니다"
+        },
+        "branches": {
+          "title": "브랜치를 더 활용하세요",
+          "description": "필요한 만큼 브랜치를 유지하고, 마스킹할 항목을 선택하고, 변경 사항을 원본 데이터베이스에 반영하세요.",
+          "bullet1": "SQLite 및 DuckDB 데이터베이스의 무제한 브랜치",
+          "bullet2": "열별 마스킹 규칙",
+          "bullet3": "충돌이나 마스킹된 값이 없는 마이그레이션과 데이터 스크립트"
+        },
+        "federation": {
+          "title": "데이터베이스 간 쿼리",
+          "description": "여러 연결의 테이블을 하나의 SQL 쿼리로 조인합니다.",
+          "bullet1": "PostgreSQL, MySQL, SQL Server, SQLite, MongoDB 등",
+          "bullet2": "쿼리에 쓰이는 열만 읽음",
+          "bullet3": "마스킹된 열은 그대로 유지"
         }
       }
     },
     "features": {
       "sandbox": "샌드박스 모드는 Pro 라이선스가 필요합니다.",
       "visual_diff": "비주얼 데이터 비교는 Pro 라이선스가 필요합니다.",
-      "er_diagram": "ER 다이어그램은 Pro 라이선스가 필요합니다.",
       "audit_advanced": "고급 감사 로그는 Pro 라이선스가 필요합니다.",
       "profiling": "쿼리 프로파일링은 Pro 라이선스가 필요합니다.",
       "ai": "AI 어시스턴트는 Pro 라이선스가 필요합니다.",
@@ -2905,10 +2952,10 @@
       "export_parquet": "Parquet 내보내기는 Pro 라이선스가 필요합니다.",
       "custom_safety_rules": "사용자 정의 안전 규칙은 Pro 라이선스가 필요합니다.",
       "query_library_advanced": "고급 쿼리 라이브러리는 Pro 라이선스가 필요합니다.",
-      "virtual_relations_auto_suggest": "가상 관계 자동 추천은 Pro 라이선스가 필요합니다.",
       "federation": "크로스 데이터베이스 페더레이션은 Pro 라이선스가 필요합니다.",
       "query_replay": "쿼리 리플레이에는 Pro 라이선스가 필요합니다.",
-      "column_masking": "열 마스킹에는 Pro 라이선스가 필요합니다."
+      "column_masking": "열 마스킹에는 Pro 라이선스가 필요합니다.",
+      "branches": "동시에 두 개 이상의 브랜치를 사용하려면 Pro 라이선스가 필요합니다."
     }
   },
   "proDiscovery": {
@@ -3031,7 +3078,7 @@
       "dataTitle": "AI와 공유하는 데이터",
       "dataDescription": "AI 요청에 포함할 수 있는 데이터베이스 컨텍스트를 제어합니다.",
       "localDataNotice": "{{provider}}가 요청을 로컬에서 처리합니다. 클라우드 AI 제공자에게 전송되지 않습니다.",
-      "cloudDataNotice": "스키마 컨텍스트와 허용된 샘플 데이터가 {{provider}}에 전송될 수 있습니다.",
+      "cloudDataNotice": "스키마 컨텍스트, 값을 제외한 자주 쓰는 쿼리, 허용된 샘플 데이터가 {{provider}}에 전송될 수 있습니다.",
       "local": "로컬",
       "configured": "구성됨",
       "notConfigured": "미구성",
@@ -3261,6 +3308,8 @@
     "disable": "비활성화",
     "dropTitle": "트리거 삭제",
     "dropConfirm": "테이블 \"{{table}}\"의 트리거 \"{{name}}\"을(를) 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
+    "disableConfirm": "트리거 \"{{name}}\"이(가) \"{{table}}\"에서 더 이상 실행되지 않습니다.",
+    "enableConfirm": "트리거 \"{{name}}\"이(가) \"{{table}}\"에서 다시 실행됩니다.",
     "dropSuccess": "트리거 \"{{name}}\"이(가) 성공적으로 삭제되었습니다",
     "dropFailed": "트리거 \"{{name}}\" 삭제에 실패했습니다",
     "enableSuccess": "트리거 \"{{name}}\"이(가) 성공적으로 활성화되었습니다",
@@ -3301,6 +3350,169 @@
     "incomplete": "일부 테이블을 설명할 수 없어 차이가 불완전할 수 있습니다.",
     "identical": "스키마가 동일합니다."
   },
+  "branches": {
+    "menuItem": "브랜치 만들기…",
+    "orphans": "연결이 없는 브랜치",
+    "createTitle": "{{name}}의 새 브랜치",
+    "createDescription": "브랜치는 자유롭게 변경할 수 있는 데이터베이스의 로컬 사본입니다. 원본은 읽기만 합니다.",
+    "dataDescription": "민감한 값은 복사 중에 대체되며 브랜치에 기록되지 않습니다.",
+    "name": "이름",
+    "duration": "만료",
+    "durationNever": "없음",
+    "durationDays_other": "{{count}}일 후",
+    "durationHint": "만료된 브랜치는 표시만 되며 사용자 없이 삭제되지 않습니다.",
+    "next": "다음",
+    "create": "브랜치 만들기",
+    "retry": "다시 시도",
+    "creating": "복사 준비 중…",
+    "copying": "{{table}} 복사 중(테이블 {{total}}개 중 {{done}}개 완료)",
+    "createdPartially": "{{name}}이(가) 일부 개체 없이 생성되었습니다",
+    "analyzing": "민감한 열을 찾는 중…",
+    "maskedColumns": "민감한 열",
+    "nothingDetected": "민감해 보이는 열 이름이 없습니다. 그대로 복사되는 열을 확인하세요.",
+    "clearColumns": "그대로 복사되는 열({{count}})",
+    "filterColumns": "열 필터",
+    "linkedColumns": "외래 키로 연결되어 함께 처리됨",
+    "acknowledgeClear": "“그대로”로 설정된 감지된 열의 실제 값이 이 브랜치에 기록되는 것에 동의합니다.",
+    "treatmentOf": "{{column}} 처리 방법",
+    "treatment": {
+      "substitute": "대체",
+      "null": "비우기",
+      "clear": "그대로"
+    },
+    "reason": {
+      "detected": "이름으로 감지됨",
+      "rule": "사용자 선택",
+      "connection": "연결에서 마스킹됨"
+    },
+    "problem": {
+      "unsupported": "이 유형은 대체할 수 없고 열을 비울 수도 없습니다. 그대로 복사하거나 브랜치를 만들지 마세요.",
+      "computed": "이 열은 그대로 복사되는 다른 열에서 계산됩니다. 해당 열을 마스킹하세요."
+    },
+    "createdOn": "생성: {{date}}",
+    "expiresOn": "만료: {{date}}",
+    "expired": "만료됨",
+    "actionsOf": "{{name}} 작업",
+    "showChanges": "변경 사항 보기",
+    "changesTitle": "변경 사항: {{name}}",
+    "reset": "초기화…",
+    "resetTitle": "브랜치 초기화",
+    "resetDescription": "{{name}}이(가) 생성 당시 상태로 돌아갑니다. 모든 변경 사항이 사라집니다.",
+    "resetDone": "{{name}}을(를) 초기화했습니다",
+    "resetFailed": "브랜치를 초기화할 수 없습니다",
+    "deleteTitle": "브랜치 삭제",
+    "deleteDescription": "{{name}}과(와) 모든 변경 사항이 삭제됩니다. 원본 데이터베이스는 그대로입니다.",
+    "deleteDone": "{{name}}을(를) 삭제했습니다",
+    "deleteFailed": "브랜치를 삭제할 수 없습니다",
+    "changesSince": "{{date}}에 복사한 {{source}}과(와) 비교",
+    "refresh": "새로 고침",
+    "comparing": "비교 중…",
+    "sections": {
+      "rows": "행",
+      "schema": "스키마",
+      "return": "원본에 반영"
+    },
+    "noRowChange": "이 브랜치에서 변경된 행이 없습니다.",
+    "noSchemaChange": "이 브랜치에서 스키마가 변경되지 않았습니다.",
+    "tables": "테이블",
+    "change": "변경",
+    "kind": {
+      "inserted": "추가됨",
+      "updated": "수정됨",
+      "deleted": "삭제됨"
+    },
+    "keyColumn": "키",
+    "maskedColumn": "이 브랜치에서 마스킹됨",
+    "conflict": {
+      "changedInSource": "원본에서도 변경됨",
+      "deletedInSource": "원본에서 삭제됨",
+      "keyTaken": "원본에서 이미 사용 중인 키",
+      "alreadyApplied": "이미 원본에 있음"
+    },
+    "tableRemoved": "이 테이블은 브랜치에 더 이상 없습니다.",
+    "keyless": {
+      "noKey": "기본 키가 없어 이 테이블의 행을 구분할 수 없습니다.",
+      "keyChanged": "이 테이블의 키가 브랜치에서 변경되어 행을 비교하지 않습니다.",
+      "virtual": "이 테이블은 확장에서 관리하므로 행을 비교하지 않습니다."
+    },
+    "contentDiffers": "내용이 변경되었습니다.",
+    "uncomparedColumns": "유형이 변경되어 비교하지 않는 열: {{columns}}",
+    "source": {
+      "newTable": "새 테이블이므로 원본에 비교할 대상이 없습니다.",
+      "unreachable": "원본 데이터베이스를 열 수 없어 충돌이 표시되지 않습니다.",
+      "schemaChanged": "원본 데이터베이스에서 이 테이블이 변경되어 충돌이 표시되지 않습니다.",
+      "keyMasked": "이 테이블의 키가 마스킹되어 원본에서 행을 찾을 수 없습니다."
+    },
+    "shownRows": "변경된 행 {{total}}개 중 {{shown}}개",
+    "loadMore": "더 불러오기",
+    "return": {
+      "description": "이 브랜치를 원본 데이터베이스에 반영하는 스크립트를 작성합니다. 아무것도 실행되지 않습니다. 검토한 뒤 데이터보다 마이그레이션을 먼저 실행하세요.",
+      "write": "스크립트 작성",
+      "rewrite": "다시 작성",
+      "migration": "마이그레이션",
+      "data": "데이터",
+      "copy": "복사",
+      "saveMigration": "마이그레이션으로 저장",
+      "saveData": "파일 저장",
+      "saved": "스크립트를 저장했습니다",
+      "noData": "반영할 행이 없습니다.",
+      "included": "추가: {{inserted}} · 수정: {{updated}} · 삭제: {{deleted}}",
+      "alreadyApplied": "· 이미 원본에 있음: {{count}}",
+      "sourceSchemaChanged": "브랜치 생성 이후 원본 스키마가 변경되었습니다. 마이그레이션이 여전히 적용되는지 확인하세요.",
+      "unmarkedMasks": "QoreDB는 인식할 수 있는 마스킹된 값을 제외합니다. 짧은 숫자나 비워진 열을 다른 열에 직접 복사한 경우 남을 수 있으니 스크립트를 확인하세요.",
+      "triggers": "원본의 다음 테이블에는 트리거가 있습니다: {{tables}}. 브랜치에는 브랜치의 트리거가 기록한 내용이 이미 있지만, 이 트리거도 실행됩니다.",
+      "excluded": "제외됨",
+      "typeChanged": "유형 변경됨: 비교하지 않음",
+      "moreRows": "외 {{count}}개",
+      "table": {
+        "noKey": "기본 키 없음",
+        "keyChanged": "키가 변경됨",
+        "keyMasked": "키가 마스킹됨",
+        "sourceSchemaChanged": "원본에서 변경됨",
+        "maskRenamed": "마스킹된 열 또는 테이블의 이름이 바뀌었거나 대체됨",
+        "virtual": "가상 테이블: 비교하지 않음"
+      },
+      "row": {
+        "changedInSource": "원본에서도 변경됨",
+        "deletedInSource": "원본에서 삭제됨",
+        "keyTaken": "원본에서 이미 사용 중인 키",
+        "maskedValue": "마스킹된 값 포함",
+        "unwritable": "SQL로 표현할 수 없는 값 포함",
+        "emptyKey": "키가 비어 있음",
+        "keyChanged": "키가 변경되어 마스킹된 값이 사라짐",
+        "referenced": "원본의 다른 행이 아직 참조함",
+        "referenceExcluded": "제외된 행을 참조함"
+      },
+      "maskedLost": "마스킹된 열 또는 테이블의 이름이 바뀌었거나 교체되었습니다. 마이그레이션이 원본의 실제 값을 삭제하게 되므로 제공하지 않습니다. 이 변경은 원본에서 직접 수행하세요."
+    },
+    "errors": {
+      "branch_busy": "브랜치가 사용 중입니다. 탭을 닫거나 실행 중인 쿼리를 기다린 후 다시 시도하세요.",
+      "branch_cancelled": "생성이 취소되었습니다.",
+      "branch_creation_running": "다른 브랜치를 만드는 중입니다. 완료될 때까지 기다리세요.",
+      "branch_disk_full": "브랜치를 위한 디스크 공간이 부족합니다.",
+      "branch_key_missing": "이 브랜치의 마스킹 키가 시스템 키체인에 없습니다. 브랜치를 다시 만드세요.",
+      "branch_keyring": "마스킹 키를 시스템 키체인에 저장할 수 없습니다.",
+      "branch_limit_reached": "무료 버전은 모든 프로젝트를 통틀어 브랜치를 하나만 유지합니다. 다른 브랜치를 만들려면 삭제하세요.",
+      "branch_mask_refused": "데이터베이스 제약 조건이 대체 값을 거부했습니다",
+      "branch_mask_required": "연결의 마스킹 규칙은 여기서 해제할 수 없습니다. 연결에서 변경하세요.",
+      "branch_name_invalid": "1~80자의 이름을 선택하세요.",
+      "branch_name_taken": "이 연결에 같은 이름의 브랜치가 이미 있습니다.",
+      "branch_not_found": "이 브랜치는 더 이상 존재하지 않습니다.",
+      "branch_other_databases": "이 연결에 다른 데이터베이스가 연결(ATTACH)되어 있습니다. 분리한 후 다시 시도하세요.",
+      "branch_plan_blocked": "대체하거나 비울 수 없는 열이 있습니다. 처리 방법을 선택하세요.",
+      "branch_plan_changed": "그 사이 스키마가 변경되었습니다. 열을 다시 확인하세요.",
+      "branch_pro_required": "이 작업에는 Pro 라이선스가 필요합니다.",
+      "branch_return_masked": "스키마 정의에 마스킹된 값이 있어 스크립트를 작성하지 않았습니다.",
+      "branch_return_too_large": "변경된 행이 너무 많습니다. 스크립트에는 최대 50,000개까지 담을 수 있습니다.",
+      "branch_source_missing": "원본 데이터베이스 파일을 찾을 수 없습니다.",
+      "branch_table_keyless": "키가 없어 이 테이블의 행을 나열할 수 없습니다.",
+      "branch_table_missing": "이 테이블은 더 이상 없습니다. 변경 사항을 새로 고치세요.",
+      "branch_transaction_open": "이 연결에 열린 트랜잭션이 있습니다. 커밋하거나 롤백한 후 다시 시도하세요.",
+      "branch_unreadable": "이 브랜치의 파일이 손상되었거나 최신 버전의 QoreDB에서 만들어졌습니다.",
+      "branch_unsupported": "브랜치는 SQLite 및 DuckDB 파일에서 사용할 수 있습니다.",
+      "schema_capture_incomplete": "일부 테이블을 읽을 수 없어 비교하지 않았습니다."
+    }
+  },
   "migrations": {
     "title": "마이그레이션",
     "description": "버전 관리되는 스키마 마이그레이션. Git으로 공유됩니다.",
@@ -3339,6 +3551,7 @@
     "generate": "생성",
     "generateHint": "베이스라인 이후의 스키마 변경으로 마이그레이션을 생성합니다.",
     "baselineCaptured": "베이스라인을 캡처했습니다",
+    "baselineUnreadable": "기준 파일을 읽을 수 없어 교체하지 않았습니다. .qoredb/baselines에서 복구하거나 삭제하세요.",
     "baselineInfo": "베이스라인: 테이블 {{count}}개 · {{time}}",
     "noChanges": "베이스라인 이후 스키마 변경이 없습니다",
     "generated": "마이그레이션을 생성했습니다",
@@ -3428,13 +3641,16 @@
     "checkLabel": "CHECK",
     "commentLabel": "주석",
     "expressionLabel": "표현식",
-    "notCompared": "QoreDB가 정의를 읽지 않아 비교하지 않은 항목:",
+    "notCompared": "비교하지 않았거나, 다르지만 마이그레이션에 기록되지 않는 항목:",
+    "onlyTables": "뷰, 루틴, 시퀀스는 비교하지 않습니다.",
     "legacyBaseline": "이 베이스라인은 이전 버전의 QoreDB에서 만들어져 길이, CHECK, 주석 변경을 감지하지 못합니다. 전체 비교를 하려면 다시 캡처하세요."
   },
   "snapshots": {
     "title": "스냅샷",
     "save": "스냅샷으로 저장",
     "saving": "저장 중...",
+    "savedPartial": "부분 스냅샷이 저장되었습니다. 누락된 행이 있어 SQL 패치를 만들 수 없습니다",
+    "readOnSave": "저장할 때 모든 행을 읽습니다",
     "saveSuccess": "스냅샷이 저장되었습니다",
     "saveError": "스냅샷 저장에 실패했습니다",
     "name": "이름",
@@ -3550,6 +3766,8 @@
     "success": "{{count}}개 행을 성공적으로 가져왔습니다",
     "partial": "{{imported}}개 가져옴, {{failed}}개 실패",
     "failed": "가져오기 실패",
+    "errors": "가져오지 못한 행",
+    "nothingImported": "가져온 행이 없습니다",
     "noFile": "파일을 선택하세요",
     "noMapping": "매핑된 컬럼이 없습니다",
     "previewError": "파일 미리보기에 실패했습니다",
@@ -3597,96 +3815,94 @@
     "revealFolder": "폴더 열기",
     "revealFolderFailed": "워크스페이스 폴더를 열 수 없습니다.",
     "renamePrompt": "새 이름:",
-    "leave": "나가기"
+    "leave": "나가기",
+    "switchCloses": "열려 있는 탭이 닫히고 저장하지 않은 텍스트는 사라집니다."
   },
   "timeTravel": {
     "rollbackIncompleteCapture": "불완전한 기록: 행 또는 기본 키를 확인할 수 없어 롤백을 건너뛰었습니다.",
     "retry": "새로 고침",
     "requestFailed": "기록 요청을 완료하지 못했습니다. 다시 시도하세요.",
     "scopeHint": "이 연결의 기록만 표시합니다. 연결을 식별할 수 없는 이전 기록은 보존되지만 표시되지 않습니다.",
-    "viewHistory": "View data history",
-    "title": "Data Time-Travel",
+    "viewHistory": "데이터 기록 보기",
+    "title": "데이터 타임 트래블",
     "timeline": {
       "events": "이벤트 {{count}}개",
-      "title": "Timeline",
-      "noEvents": "No mutations recorded for this table",
-      "loadMore": "Load more events",
-      "insert": "Inserted",
-      "update": "Updated",
-      "delete": "Deleted",
-      "rows": "{{count}} row",
-      "rows_other": "{{count}} rows",
-      "rawSql": "Raw SQL mutation"
+      "title": "타임라인",
+      "noEvents": "이 테이블에 기록된 변경이 없습니다",
+      "loadMore": "이벤트 더 보기",
+      "insert": "삽입됨",
+      "update": "수정됨",
+      "delete": "삭제됨",
+      "rows": "{{count}}개 행",
+      "rawSql": "SQL 직접 변경"
     },
     "filters": {
-      "dateRange": "Date range",
-      "from": "From",
-      "to": "To",
-      "operation": "Operation",
-      "connection": "Connection",
-      "session": "Session",
-      "environment": "Environment",
-      "allOperations": "All operations",
-      "allConnections": "All connections",
-      "allSessions": "All sessions",
-      "searchPk": "Search by primary key..."
+      "dateRange": "기간",
+      "from": "시작",
+      "to": "종료",
+      "operation": "작업",
+      "connection": "연결",
+      "session": "세션",
+      "environment": "환경",
+      "allOperations": "모든 작업",
+      "allConnections": "모든 연결",
+      "allSessions": "모든 세션",
+      "searchPk": "기본 키로 검색..."
     },
     "diff": {
-      "title": "Temporal diff",
-      "selectPoints": "Select two points in time to compare",
-      "stateAtT1": "State at {{time}}",
-      "stateAtT2": "State at {{time}}",
-      "compare": "Compare",
-      "noChanges": "No changes between these points"
+      "title": "시점 간 비교",
+      "selectPoints": "비교할 두 시점을 선택하세요",
+      "stateAtT1": "{{time}} 시점의 상태",
+      "stateAtT2": "{{time}} 시점의 상태",
+      "compare": "비교",
+      "noChanges": "두 시점 사이에 변경 사항이 없습니다"
     },
     "rowHistory": {
-      "title": "Row history",
-      "noHistory": "No history for this row",
-      "before": "Before",
-      "after": "After",
-      "changedColumns": "Changed columns"
+      "title": "행 기록",
+      "noHistory": "이 행의 기록이 없습니다",
+      "before": "변경 전",
+      "after": "변경 후",
+      "changedColumns": "변경된 열"
     },
     "rollback": {
-      "title": "Rollback SQL Preview",
-      "target": "Target: {{table}} @ {{time}}",
-      "statements": "{{count}} statement",
-      "statements_other": "{{count}} statements",
-      "warnings": "{{count}} warning",
-      "warnings_other": "{{count}} warnings",
-      "reviewWarning": "Review carefully before executing!",
-      "copyToClipboard": "Copy to clipboard",
-      "openInQueryTab": "Open in Query Tab",
-      "noBeforeImage": "Row {{pk}}: no before-image available (skipped)",
-      "binaryExcluded": "Column \"{{column}}\" is binary: excluded from restore",
-      "generateRollback": "Generate rollback SQL",
-      "rollbackToPoint": "Rollback to this point"
+      "title": "롤백 SQL 미리보기",
+      "target": "대상: {{table}} @ {{time}}",
+      "statements": "{{count}}개 구문",
+      "warnings": "{{count}}개 경고",
+      "reviewWarning": "실행하기 전에 꼼꼼히 검토하세요!",
+      "copyToClipboard": "클립보드에 복사",
+      "openInQueryTab": "쿼리 탭에서 열기",
+      "noBeforeImage": "행 {{pk}}: 변경 전 값이 없음(건너뜀)",
+      "binaryExcluded": "\"{{column}}\" 열은 바이너리이므로 복원에서 제외됩니다",
+      "generateRollback": "롤백 SQL 생성",
+      "rollbackToPoint": "이 시점으로 롤백"
     },
     "toolbar": {
-      "export": "Export changelog",
-      "clear": "Clear history",
-      "clearConfirm": "This will permanently delete all recorded changes for this table. Are you sure?",
-      "settings": "Time-Travel settings"
+      "export": "변경 이력 내보내기",
+      "clear": "기록 지우기",
+      "clearConfirm": "이 테이블에 대해 기록된 모든 변경 사항이 영구적으로 삭제됩니다. 계속하시겠습니까?",
+      "settings": "Time Travel 설정"
     },
     "settings": {
-      "title": "Time-Travel",
-      "enabled": "Enable change tracking",
-      "enabledDescription": "Record before/after state for every row you edit, insert or delete.",
-      "dataWarning": "When enabled, QoreDB records the before/after values of every row you modify. This data is stored locally on your machine. Adjust retention to match your data policy.",
-      "disabled": "Time-Travel is disabled",
-      "disabledDescription": "Enable it in Settings > Data > Time-Travel to start tracking changes.",
-      "retentionDays": "Retention period (days)",
-      "retentionDaysDescription": "How long to keep change history. Set 0 for unlimited.",
-      "maxEntries": "Maximum entries",
-      "maxEntriesDescription": "Maximum number of change records before rotation.",
-      "productionOnly": "Production only",
-      "productionOnlyDescription": "Only track changes in production environments.",
-      "excludedTables": "Excluded tables",
-      "excludedTablesDescription": "Comma-separated table names to exclude from tracking (exact match)."
+      "title": "Time Travel",
+      "enabled": "변경 추적 활성화",
+      "enabledDescription": "편집, 삽입 또는 삭제하는 모든 행의 변경 전후 상태를 기록합니다.",
+      "dataWarning": "활성화하면 사용자가 수정하는 모든 행의 변경 전후 값을 QoreDB가 기록합니다. 이 데이터는 이 컴퓨터에 로컬로 저장됩니다. 데이터 정책에 맞게 보존 기간을 조정하세요.",
+      "disabled": "Time Travel이 비활성화되어 있습니다",
+      "disabledDescription": "변경 사항을 추적하려면 설정 > 개인정보 > Time Travel에서 활성화하세요.",
+      "retentionDays": "보존 기간(일)",
+      "retentionDaysDescription": "변경 기록을 보존하는 기간입니다. 0 = 무제한.",
+      "maxEntries": "최대 항목 수",
+      "maxEntriesDescription": "변경 기록의 최대 개수입니다. 초과하면 오래된 기록부터 삭제됩니다.",
+      "productionOnly": "프로덕션만",
+      "productionOnlyDescription": "프로덕션 환경의 변경 사항만 추적합니다.",
+      "excludedTables": "제외할 테이블",
+      "excludedTablesDescription": "추적에서 제외할 테이블 이름입니다(쉼표로 구분, 정확히 일치)."
     },
     "empty": {
-      "title": "No change history",
-      "description": "When you edit, insert, or delete rows in this table, QoreDB will record each change here.",
-      "hint": "Only changes made through QoreDB are tracked 2014 external modifications are not captured."
+      "title": "변경 기록 없음",
+      "description": "이 테이블에서 행을 편집, 삽입 또는 삭제하면 QoreDB가 모든 변경 사항을 여기에 기록합니다.",
+      "hint": "QoreDB를 통해 수행한 변경 사항만 추적됩니다 — 외부에서 변경한 내용은 기록되지 않습니다."
     }
   },
   "mongo": {
@@ -3847,6 +4063,9 @@
     },
     "schema": {
       "notWritten": "\"{{table}}\"에는 스크립트에 없는 다음 항목도 있습니다: {{objects}}"
+    },
+    "data": {
+      "deleted": "\"{{name}}\"과(와) 해당 데이터를 삭제합니다. 이름만 바꾼 것이라면 대신 대상에서 이름을 바꾸세요."
     }
   },
   "backup": {
@@ -3872,7 +4091,27 @@
     "cancel": "취소",
     "cancelling": "취소 중…",
     "outputDir": "출력 디렉터리",
-    "duckdbHint": "DuckDB EXPORT DATABASE 는 schema.sql 과 테이블당 하나의 파일이 들어 있는 디렉터리를 생성합니다."
+    "duckdbHint": "DuckDB EXPORT DATABASE 는 schema.sql 과 테이블당 하나의 파일이 들어 있는 디렉터리를 생성합니다.",
+    "maskingWarning": "이 연결에는 마스킹 규칙이 있습니다. 백업에는 실제 값이 그대로 포함됩니다.",
+    "leftOut": {
+      "routines": "백업에 프로시저와 함수가 없습니다. 이 계정에는 읽기 권한이 없습니다.",
+      "events": "백업에 예약 이벤트가 없습니다. 이 계정에는 읽기 권한이 없습니다."
+    },
+    "errors": {
+      "backup_blocked_by_policy": "안전 규칙에 의해 복원이 차단되었습니다.",
+      "backup_confirmation_required": "이 연결에 복원하려면 확인이 필요합니다.",
+      "backup_database_required": "이 연결에 데이터베이스가 설정되어 있지 않습니다. 연결을 편집하여 선택하세요.",
+      "backup_file_unreadable": "파일이 없거나 비어 있거나 읽을 수 없습니다.",
+      "backup_in_memory": "인메모리 데이터베이스는 백업하거나 복원할 수 없습니다.",
+      "backup_incomplete": "데이터베이스를 끝까지 읽지 못했습니다. 이전 백업은 유지됩니다.",
+      "backup_read_only": "읽기 전용 연결이므로 복원이 거부되었습니다.",
+      "backup_tls_not_offered": "이 연결에는 TLS가 필요하지만 서버가 제공하지 않습니다.",
+      "backup_tls_unsupported": "백업 도구가 이 연결의 TLS 설정을 적용할 수 없습니다.",
+      "backup_tool_missing": "백업 도구를 찾을 수 없습니다. 설치하거나 설정에서 경로를 지정하세요.",
+      "backup_truncated": "이 백업은 불완전합니다. 복원된 내용이 없습니다.",
+      "backup_secret_option": "이 연결 옵션에는 백업 도구가 다른 프로그램에 노출할 수 있는 비밀 정보가 있습니다.",
+      "backup_other_databases": "파일에 이 데이터베이스가 없습니다."
+    }
   },
   "contracts": {
     "title": "데이터 계약",
@@ -3975,7 +4214,8 @@
     "confirm": {
       "deleteTitle": "계약 \"{{name}}\"을(를) 삭제하시겠습니까?",
       "deleteBody": "계약 파일과 기록이 영구적으로 삭제됩니다."
-    }
+    },
+    "alert": "이 변경으로 계약 \"{{name}}\"이(가) 더 이상 충족되지 않습니다"
   },
   "instantApi": {
     "title": "Instant Data API",
@@ -4089,7 +4329,8 @@
     "confirmLabel": "확인하려면 \"{{name}}\"을(를) 입력하세요",
     "start": "복원 시작",
     "completed": "복원이 성공적으로 완료되었습니다.",
-    "duckdbHint": "이전에 EXPORT DATABASE 로 생성된 디렉터리를 선택하세요."
+    "duckdbHint": "이전에 EXPORT DATABASE 로 생성된 디렉터리를 선택하세요.",
+    "failed": "복원에 실패했습니다(코드 {{code}}). 오류 전에 실행된 문은 적용된 상태로 남을 수 있습니다."
   },
   "pluginLauncher": {
     "tooltip": "플러그인",
@@ -4125,5 +4366,64 @@
     "dropAfter": "{{value}} 후 삭제",
     "noPolicy": "정책 없음",
     "chunks_other": "청크 {{count}}개"
+  },
+  "marketplaceSection": {
+    "title": "플러그인 둘러보기",
+    "description": "공개 QoreDB 레지스트리에서 플러그인을 찾아 설치하세요. 설치 전에 각 아카이브의 sha256을 카탈로그와 대조합니다.",
+    "empty": "필터와 일치하는 플러그인이 없습니다.",
+    "error": "마켓플레이스에 연결할 수 없습니다. 인터넷 연결을 확인하거나 다시 시도하세요.",
+    "filter": {
+      "all": "전체",
+      "declarative": "선언형",
+      "executable": "실행형"
+    },
+    "kind": {
+      "declarative": "선언형",
+      "executable": "실행형"
+    },
+    "install": "설치",
+    "installed": "설치됨",
+    "installing": "설치 중…",
+    "loading": "카탈로그 불러오는 중…",
+    "openOnWeb": "웹에서 열기",
+    "searchPlaceholder": "플러그인 검색…",
+    "toast": {
+      "installed": "플러그인 “{{name}}” 설치됨"
+    },
+    "unsigned": "서명 없음"
+  },
+  "appLock": {
+    "title": "앱 잠금",
+    "description": "시작할 때와 일정 시간 사용하지 않았을 때 비밀번호를 요청합니다.",
+    "scope": "비밀번호는 QoreDB 창을 보호하며, 자격 증명은 시스템 키체인에 그대로 보관됩니다. 잠그면 Instant Data API가 중지됩니다. 잊어버린 비밀번호는 복구할 수 없습니다.",
+    "delay": "비활성 시 잠금",
+    "never": "안 함",
+    "lockNow": "지금 잠그기",
+    "set": "비밀번호 설정",
+    "change": "비밀번호 변경",
+    "remove": "비밀번호 제거",
+    "removeDescription": "QoreDB가 다시 비밀번호 없이 열립니다.",
+    "rules": "숫자와 기호를 포함해 12자 이상이어야 합니다. 복구할 수 없으니 잘 보관하세요.",
+    "current": "현재 비밀번호",
+    "new": "새 비밀번호",
+    "confirm": "새 비밀번호 확인",
+    "password": "비밀번호",
+    "tooShort": "비밀번호는 12자 이상이어야 합니다.",
+    "tooSimple": "비밀번호에는 숫자와 기호가 각각 하나 이상 필요합니다.",
+    "mismatch": "비밀번호가 일치하지 않습니다.",
+    "wrongPassword": "비밀번호가 올바르지 않습니다.",
+    "checking": "확인 중…",
+    "lockedTitle": "QoreDB가 잠겨 있습니다",
+    "unlock": "잠금 해제",
+    "confirmTitle": "비밀번호 확인",
+    "confirmDescription": "이 연결을 편집하면 저장된 비밀번호를 읽습니다.",
+    "done": {
+      "set": "앱 잠금을 켰습니다",
+      "change": "비밀번호를 변경했습니다",
+      "remove": "앱 잠금을 껐습니다"
+    },
+    "minutes_other": "{{count}}분",
+    "keychainUnavailable": "비밀번호가 저장된 시스템 키체인이 응답하지 않습니다. 키체인을 잠금 해제하거나 QoreDB의 사용을 허용한 다음 다시 시도하세요.",
+    "retry": "다시 시도"
   }
 }

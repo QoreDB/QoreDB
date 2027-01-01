@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { Driver } from '@/lib/connection/drivers';
+import { replaceValues } from '@/lib/query/queryParameters';
+import { quoteSqlString } from '@/lib/query/sqlStringLiteral';
 import type { NotebookVariable } from './notebookTypes';
 
 /**
@@ -11,8 +14,8 @@ import type { NotebookVariable } from './notebookTypes';
  *  - `number`: accepts decimal / exponent literals and preserves their digits.
  *  - `date`: rejected unless it parses as an ISO-8601 date / timestamp;
  *    substituted as a SQL string literal.
- *  - `text` / `select`: substituted as a SQL string literal with `'`
- *    doubled and any embedded NUL / line terminators stripped.
+ *  - `text` / `select`: substituted as a string literal of `driver`, any
+ *    embedded NUL / line terminators stripped.
  *
  * Unresolved patterns (or invalid values) are left as-is. The caller is
  * expected to wrap `{{name}}`/`$name` placeholders in SQL contexts where a
@@ -20,26 +23,37 @@ import type { NotebookVariable } from './notebookTypes';
  */
 export function substituteVariables(
   source: string,
-  variables: Record<string, NotebookVariable>
+  variables: Record<string, NotebookVariable>,
+  driver?: Driver | string
 ): string {
-  const replace = (match: string, name: string): string => {
-    // biome-ignore lint/suspicious/noPrototypeBuiltins: the TypeScript target predates ES2022
-    const v = Object.prototype.hasOwnProperty.call(variables, name) ? variables[name] : undefined;
-    if (!v) return match;
-    const raw = v.currentValue ?? v.defaultValue;
-    if (raw === undefined || raw === null) return match;
-    const formatted = formatVariable(v, String(raw));
-    return formatted ?? match;
-  };
-
-  // Consume inter-cell tokens whole so their label cannot become a variable.
-  // A single pass also prevents values from introducing another placeholder.
-  return source.replace(/\{\{(\w+)\}\}|(?<!\$)\$(\w+)(\.\w+)?/g, (match, braced, dollar, column) =>
-    column ? match : replace(match, braced ?? dollar)
+  // A single pass prevents values from introducing another placeholder.
+  return replaceValues(
+    source,
+    /\{\{(\w+)\}\}|(?<!\$)\$(\w+)(\.\w+)?/g,
+    // Inter-cell tokens are met whole, so their label cannot become a variable.
+    ([, braced, dollar, column]) =>
+      column ? null : variableValue(variables, braced ?? dollar, driver),
+    driver
   );
 }
 
-function formatVariable(variable: NotebookVariable, raw: string): string | null {
+export function variableValue(
+  variables: Record<string, NotebookVariable>,
+  name: string,
+  driver?: Driver | string
+): string | null {
+  // biome-ignore lint/suspicious/noPrototypeBuiltins: the TypeScript target predates ES2022
+  const v = Object.prototype.hasOwnProperty.call(variables, name) ? variables[name] : undefined;
+  const raw = v?.currentValue ?? v?.defaultValue;
+  if (!v || raw === undefined || raw === null) return null;
+  return formatVariable(v, String(raw), driver);
+}
+
+function formatVariable(
+  variable: NotebookVariable,
+  raw: string,
+  driver?: Driver | string
+): string | null {
   switch (variable.type) {
     case 'number': {
       const trimmed = raw.trim();
@@ -52,26 +66,14 @@ function formatVariable(variable: NotebookVariable, raw: string): string | null 
       // reinterpret.
       const trimmed = raw.trim();
       if (!/^\d{4}-\d{2}-\d{2}([T ][\d:.+\-Z]+)?$/.test(trimmed)) return null;
-      return sqlQuote(trimmed);
+      return quoteSqlString(trimmed, driver);
     }
     case 'text':
     case 'select':
-      return sqlQuote(raw);
+      return quoteSqlString(raw, driver);
     default:
       return null;
   }
-}
-
-// Characters that can prematurely end a SQL statement on at least one
-// supported dialect (NUL byte; LF / CR for some shells; U+2028 / U+2029
-// line/paragraph separators for JavaScript-aware tooling). Regular spaces
-// are preserved so legitimate "Foo Bar" text values still work.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional — strips control characters that could prematurely terminate a SQL statement
-const SQL_QUOTE_STRIP_RE = /[\u0000\r\n\u2028\u2029]/g;
-
-function sqlQuote(value: string): string {
-  const sanitised = value.replace(SQL_QUOTE_STRIP_RE, '');
-  return `'${sanitised.replace(/'/g, "''")}'`;
 }
 
 export function extractVariableReferences(source: string): string[] {

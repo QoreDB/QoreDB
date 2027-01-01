@@ -14,7 +14,7 @@ use crate::vault::credentials::{
     Environment, ProxyInfo, SavedConnection, SshTunnelInfo, StoredCredentials,
 };
 use crate::vault::storage::VaultStorage;
-use crate::workspace::connection_store::WorkspaceConnectionStore;
+use crate::workspace::connection_store::{WorkspaceConnectionStore, destination_changed};
 use crate::workspace::types::WorkspaceSource;
 use qore_core::masking::ConnectionMasking;
 
@@ -219,6 +219,7 @@ pub async fn unlock_vault(
     state: State<'_, SharedState>,
     password: String,
 ) -> Result<VaultResponse, String> {
+    wait_for_backoff(&state).await;
     let mut state = state.lock().await;
 
     match state.vault_lock.unlock(&password).await {
@@ -237,20 +238,60 @@ pub async fn unlock_vault(
     }
 }
 
+/// The delay after a wrong password must not freeze the queries that run
+/// meanwhile, so it is waited for without holding the application state.
+async fn wait_for_backoff(state: &SharedState) {
+    let delay = state.lock().await.vault_lock.current_backoff();
+    if let Some(delay) = delay {
+        tokio::time::sleep(delay).await;
+    }
+}
+
+#[tauri::command]
+pub async fn change_master_password(
+    state: State<'_, SharedState>,
+    current: String,
+    password: String,
+) -> Result<VaultResponse, String> {
+    wait_for_backoff(&state).await;
+    let mut state = state.lock().await;
+    let result = state
+        .vault_lock
+        .change_master_password(&current, &password)
+        .await;
+    Ok(VaultResponse {
+        success: result.is_ok(),
+        error: result.err().map(|e| e.sanitized_message()),
+    })
+}
+
+#[tauri::command]
+pub async fn remove_master_password(
+    state: State<'_, SharedState>,
+    password: String,
+) -> Result<VaultResponse, String> {
+    wait_for_backoff(&state).await;
+    let mut state = state.lock().await;
+    let result = state.vault_lock.remove_master_password(&password).await;
+    Ok(VaultResponse {
+        success: result.is_ok(),
+        error: result.err().map(|e| e.sanitized_message()),
+    })
+}
+
 #[tauri::command]
 pub async fn lock_vault(
     app: AppHandle,
     state: State<'_, SharedState>,
 ) -> Result<VaultResponse, String> {
+    state.lock().await.vault_lock.lock();
+
     #[cfg(feature = "pro")]
     if let Some(api_state) = app.try_state::<crate::commands::instant_api::SharedInstantApi>() {
         crate::commands::instant_api::stop_if_running(api_state.inner()).await?;
     }
     #[cfg(not(feature = "pro"))]
     let _ = app;
-
-    let mut state = state.lock().await;
-    state.vault_lock.lock();
 
     Ok(VaultResponse {
         success: true,
@@ -769,6 +810,8 @@ pub struct CredentialsResponse {
     pub success: bool,
     pub password: Option<String>,
     pub error: Option<String>,
+    /// The master password has to be entered again before this read.
+    pub reauthentication_required: bool,
 }
 
 #[tauri::command]
@@ -786,6 +829,7 @@ pub async fn get_connection_credentials(
             success: false,
             password: None,
             error: Some("Vault is locked".to_string()),
+            reauthentication_required: false,
         });
     }
     // Sensitive read: require the user to have unlocked the vault recently
@@ -798,6 +842,7 @@ pub async fn get_connection_credentials(
             error: Some(
                 "Vault session expired — re-unlock the vault to access credentials".to_string(),
             ),
+            reauthentication_required: true,
         });
     }
     tracing::info!(
@@ -825,11 +870,20 @@ pub async fn get_connection_credentials(
             success: true,
             password: Some(creds.db_password.expose().clone()),
             error: None,
+            reauthentication_required: false,
+        }),
+        // The form still has to open, for the password to be entered again.
+        Err(e) if destination_changed(&e) => Ok(CredentialsResponse {
+            success: true,
+            password: Some(String::new()),
+            error: Some(e.sanitized_message()),
+            reauthentication_required: false,
         }),
         Err(e) => Ok(CredentialsResponse {
             success: false,
             password: None,
             error: Some(e.sanitized_message()),
+            reauthentication_required: false,
         }),
     }
 }

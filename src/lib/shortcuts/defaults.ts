@@ -50,6 +50,13 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     worksInTextInput: true,
   },
   {
+    id: 'toggleSidebar',
+    category: 'general',
+    labelKey: 'cheatsheet.toggleSidebar',
+    defaultChord: { modifiers: ['mod'], key: 'b' },
+    worksInTextInput: true,
+  },
+  {
     id: 'newQuery',
     category: 'tabs',
     labelKey: 'cheatsheet.newQuery',

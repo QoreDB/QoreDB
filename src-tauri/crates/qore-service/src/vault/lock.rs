@@ -97,8 +97,30 @@ impl VaultLock {
     /// cannot store a one-char or empty master password (B6-H2). The hash is
     /// computed with the OWASP-2024 Argon2id profile (B5-H1).
     pub fn setup_master_password(&mut self, password: &str) -> EngineResult<()> {
-        validate_password_strength(password)?;
+        if self.has_master_password()? {
+            return Err(EngineError::validation(
+                "A master password already exists: changing it requires the current one",
+            ));
+        }
+        self.store_master_password(password)
+    }
 
+    /// Replaces the master password. An open window is not enough: whoever sits
+    /// at the keyboard has to know the current one.
+    pub async fn change_master_password(
+        &mut self,
+        current: &str,
+        password: &str,
+    ) -> EngineResult<()> {
+        validate_password_strength(password)?;
+        if !self.unlock(current).await? {
+            return Err(EngineError::auth_failed("Invalid password"));
+        }
+        self.store_master_password(password)
+    }
+
+    fn store_master_password(&mut self, password: &str) -> EngineResult<()> {
+        validate_password_strength(password)?;
         let salt = SaltString::generate(&mut OsRng);
         let argon2 = hardened_argon2();
 
@@ -165,18 +187,19 @@ impl VaultLock {
         self.last_unlocked_at = None;
     }
 
-    /// Checks if the vault is currently unlocked
+    /// Without a master password there is nothing to unlock with: the vault is
+    /// then open, even if the keyring did not answer yet when the app started.
     pub fn is_locked(&self) -> bool {
-        !self.is_unlocked
+        !self.is_unlocked && !matches!(self.has_master_password(), Ok(false))
     }
 
     /// Checks if the vault is currently unlocked
     pub fn is_unlocked(&self) -> bool {
-        self.is_unlocked
+        !self.is_locked()
     }
 
     pub fn is_fresh_authentication(&self) -> bool {
-        if !self.is_unlocked {
+        if self.is_locked() {
             return false;
         }
         if !self.has_master_password().unwrap_or(false) {
@@ -207,7 +230,7 @@ impl VaultLock {
 
     pub fn auto_unlock_if_no_password(&mut self) -> EngineResult<()> {
         if !self.has_master_password()? {
-            tracing::warn!(
+            tracing::info!(
                 "Vault auto-unlocked because no master password is configured. \
                  Credentials are stored in the OS keyring but the in-memory \
                  vault is open by default — set a master password to require \
@@ -235,7 +258,7 @@ impl VaultLock {
     /// `None` when the caller can proceed immediately. The schedule starts at
     /// 250 ms after the first failure, doubles on each retry, and caps at
     /// 30 s so a forgetful user isn't permanently locked out.
-    fn current_backoff(&self) -> Option<Duration> {
+    pub fn current_backoff(&self) -> Option<Duration> {
         if self.consecutive_failures == 0 {
             return None;
         }
@@ -294,15 +317,34 @@ mod tests {
 
         lock.lock();
         assert!(lock.is_locked());
+        assert!(lock.setup_master_password("Another-master1!").is_err());
         assert!(!lock.unlock("wrong-but-long-1!").await?);
         assert!(lock.is_locked());
         assert!(lock.unlock(STRONG_PASSWORD).await?);
         assert!(lock.is_unlocked());
 
-        lock.remove_master_password(STRONG_PASSWORD).await?;
+        assert!(lock.setup_master_password("Another-master1!").is_err());
+        assert!(
+            lock.change_master_password("wrong-but-long-1!", "Another-master1!")
+                .await
+                .is_err()
+        );
+        assert!(
+            lock.change_master_password(STRONG_PASSWORD, "short")
+                .await
+                .is_err()
+        );
+        lock.change_master_password(STRONG_PASSWORD, "Another-master1!")
+            .await?;
+        lock.lock();
+        assert!(!lock.unlock(STRONG_PASSWORD).await?);
+        assert!(lock.remove_master_password(STRONG_PASSWORD).await.is_err());
+        assert!(lock.has_master_password()?);
+        lock.remove_master_password("Another-master1!").await?;
         assert!(!lock.has_master_password()?);
 
         lock.lock();
+        assert!(lock.is_unlocked());
         lock.auto_unlock_if_no_password()?;
         assert!(lock.is_unlocked());
 

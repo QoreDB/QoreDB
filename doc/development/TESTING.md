@@ -118,6 +118,16 @@ statement order and irreversible rollbacks. The `schema_migrations` integration
 tests, built with the `pro` feature, apply a generated migration, roll it back
 and apply it again on each engine.
 
+The [app lock check](../../scripts/test-app-lock-ui.mjs), run with
+`node scripts/test-app-lock-ui.mjs`, mounts the real gate, lock screen and settings
+card with simulated IPC: first unlock, inactivity, a computer that wakes up, muted
+shortcuts and kept drafts. The password itself is covered by
+`cargo test --manifest-path src-tauri/Cargo.toml -p qore-service --lib vault::lock`.
+
+The [startup dialogs check](../../scripts/test-startup-dialogs-ui.mjs), run with
+`node scripts/test-startup-dialogs-ui.mjs`, shows that the crash-report notice waits
+for the dialog of a new version, and that it could not be closed underneath.
+
 The [table dialogs check](../../scripts/test-table-ddl-ui.mjs), run with
 `node scripts/test-table-ddl-ui.mjs`, uses the same setup for the forms that create
 and change a table.
@@ -207,6 +217,13 @@ docker compose up -d postgres
 docker compose exec -T postgres pg_isready -U qoredb -d testdb
 QOREDB_TEST_POSTGRES_REQUIRED=true cargo test --manifest-path src-tauri/Cargo.toml -p qoredb --test integration_databases postgres_e2e -- --nocapture --test-threads=1
 QOREDB_TEST_POSTGRES_REQUIRED=true cargo test --manifest-path src-tauri/Cargo.toml -p qoredb --features pro --test integration_databases time_travel_capture -- --nocapture
+```
+
+Backup round trips use the installed `pg_dump`, `mysqldump` and client binaries,
+which must match the server versions, so they only run on request:
+
+```bash
+QOREDB_TEST_BACKUP_REQUIRED=true cargo test --manifest-path src-tauri/Cargo.toml -p qoredb --lib backup::live_tests -- --nocapture
 ```
 
 Wait for readiness before running the test. Read the `Service` mapping and

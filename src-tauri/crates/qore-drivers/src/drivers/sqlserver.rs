@@ -12,25 +12,28 @@
 //! - Supports schemas within a database (like PostgreSQL)
 //! - Uses `[bracket]` identifier quoting
 //! - Uses `OFFSET...FETCH` for pagination (SQL Server 2012+)
-//! - Cancellation via `KILL <spid>`
+//! - Cancellation by closing the connection, which needs no permission
 //!
 //! ## Connection Model
 //!
-//! Uses `bb8::Pool<bb8_tiberius::ConnectionManager>` for async connection pooling,
+//! Uses a `bb8::Pool` for async connection pooling,
 //! following the same conceptual pattern as PostgreSQL's `PgPool`.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
 use async_trait::async_trait;
-use bb8::Pool;
-use bb8_tiberius::ConnectionManager;
-use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel};
-use tokio::net::TcpStream;
-use tokio::sync::{Mutex, RwLock};
-use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
+use bb8::{ManageConnection, Pool, PooledConnection};
+use chrono::{SubsecRound, Timelike};
+use tiberius::{AuthMethod, ColumnData, Config, EncryptionLevel};
+use tokio::sync::{Mutex, MutexGuard, Notify, OwnedMutexGuard, RwLock};
 
+use crate::bytes::{self, BinaryColumns};
+use crate::pinned::{PinnedConnections, is_open};
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamEvent, StreamSender};
@@ -46,21 +49,204 @@ use qore_core::types::{
 };
 use qore_sql::safety;
 
+mod client;
 mod describe;
 
-type MssqlPool = Pool<ConnectionManager>;
-type MssqlClient = Client<Compat<TcpStream>>;
+use client::{MssqlClient, MssqlConnections};
+
+type MssqlPool = Pool<MssqlConnections>;
 
 pub struct SqlServerSession {
     pool: MssqlPool,
     /// Dedicated connection for transactions (same pattern as PostgreSQL).
     transaction_conn: Mutex<Option<MssqlClient>>,
-    /// Active query tracking: query_id → SPID for cancellation via KILL.
-    active_queries: Mutex<HashMap<QueryId, u16>>,
+    pinned: PinnedConnections<MssqlClient>,
+    active_queries: ActiveQueries,
     /// Current database name (from connection config).
     database: String,
     /// Connection config kept for creating raw connections (e.g. transactions).
     config: ConnectionConfig,
+    binary_columns: BinaryColumns,
+}
+
+/// The statements that `cancel` can stop.
+#[derive(Default)]
+struct ActiveQueries(std::sync::Mutex<HashMap<QueryId, Arc<Notify>>>);
+
+struct ActiveQuery<'a> {
+    queries: &'a ActiveQueries,
+    id: QueryId,
+    stop: Arc<Notify>,
+}
+
+impl ActiveQueries {
+    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<QueryId, Arc<Notify>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn start(&self, id: QueryId) -> ActiveQuery<'_> {
+        let stop = Arc::new(Notify::new());
+        self.entries().insert(id, Arc::clone(&stop));
+        ActiveQuery {
+            queries: self,
+            id,
+            stop,
+        }
+    }
+
+    /// Whether there was one to stop.
+    fn stop(&self, id: Option<QueryId>) -> bool {
+        let entries = self.entries();
+        let stopped = entries
+            .iter()
+            .filter(|(running, _)| id.is_none_or(|id| id == **running))
+            .map(|(_, stop)| stop.notify_one());
+        stopped.count() > 0
+    }
+}
+
+impl ActiveQuery<'_> {
+    /// A statement that stops here leaves its connection unusable: closing it is
+    /// what stops the server too. `KILL` would need a permission.
+    async fn run<T>(&self, statement: impl Future<Output = EngineResult<T>>) -> EngineResult<T> {
+        tokio::select! {
+            biased;
+            _ = self.stop.notified() => Err(EngineError::execution_error("The query was cancelled")),
+            result = statement => result,
+        }
+    }
+}
+
+impl Drop for ActiveQuery<'_> {
+    fn drop(&mut self) {
+        self.queries.entries().remove(&self.id);
+    }
+}
+
+impl SqlServerSession {
+    async fn statement_connection(
+        &self,
+        query_id: QueryId,
+    ) -> EngineResult<StatementConnection<'_>> {
+        if let Some(pinned) = self.pinned.get(query_id).await? {
+            return Ok(StatementConnection::Pinned(pinned));
+        }
+        let transaction = self.transaction_conn.lock().await;
+        if transaction.is_some() {
+            return Ok(StatementConnection::Transaction(transaction));
+        }
+        drop(transaction);
+        let conn = self.pool.get().await.map_err(|e| {
+            EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
+        })?;
+        Ok(StatementConnection::Pooled(conn))
+    }
+}
+
+/// The connection a statement runs on.
+enum StatementConnection<'a> {
+    /// The one of the session's transaction, held for as long as it runs.
+    Transaction(MutexGuard<'a, Option<MssqlClient>>),
+    Pinned(OwnedMutexGuard<MssqlClient>),
+    Pooled(PooledConnection<'a, MssqlConnections>),
+}
+
+impl Deref for StatementConnection<'_> {
+    type Target = MssqlClient;
+
+    fn deref(&self) -> &MssqlClient {
+        match self {
+            Self::Transaction(conn) => conn
+                .as_ref()
+                .expect("only built when a transaction is open"),
+            Self::Pinned(conn) => conn,
+            Self::Pooled(conn) => conn,
+        }
+    }
+}
+
+impl DerefMut for StatementConnection<'_> {
+    fn deref_mut(&mut self) -> &mut MssqlClient {
+        match self {
+            Self::Transaction(conn) => conn
+                .as_mut()
+                .expect("only built when a transaction is open"),
+            Self::Pinned(conn) => conn,
+            Self::Pooled(conn) => conn,
+        }
+    }
+}
+
+impl Drop for StatementConnection<'_> {
+    fn drop(&mut self) {
+        let conn: &mut MssqlClient = match self {
+            Self::Transaction(conn) => match conn.as_mut() {
+                Some(conn) => conn,
+                None => return,
+            },
+            Self::Pinned(conn) => conn,
+            Self::Pooled(conn) => conn,
+        };
+        // The statement was dropped on the way: the server has to stop it too.
+        if conn.is_unusable() {
+            conn.close();
+        }
+    }
+}
+
+impl StatementConnection<'_> {
+    /// To call after the statement, failed or not. A deadlock, a trigger or the
+    /// text of a batch can end the transaction of the session, and a batch can
+    /// leave its own open on a connection that others will use.
+    async fn settle<T>(mut self, query: &str, result: EngineResult<T>) -> EngineResult<T> {
+        let may_leave_one = || {
+            let query = query.to_ascii_lowercase();
+            query.contains("tran") || query.contains("exec")
+        };
+        match &mut self {
+            Self::Transaction(conn) => {
+                if let Some(client) = conn.as_mut() {
+                    // Without an answer, the transaction stays to be finished: what
+                    // follows must not be committed on its own.
+                    let was_closed = client.is_unusable();
+                    let has_ended = !was_closed && transaction_count(client).await == Some(0);
+                    if has_ended {
+                        **conn = None;
+                    }
+                    if was_closed || has_ended {
+                        return result.map_err(|error| match error {
+                            EngineError::ExecutionError { message } => {
+                                EngineError::execution_error(format!(
+                                    "{message} (the transaction is no longer open)"
+                                ))
+                            }
+                            error => error,
+                        });
+                    }
+                }
+            }
+            Self::Pooled(conn) if may_leave_one() => {
+                if transaction_count(conn).await.is_some_and(|open| open > 0) {
+                    let rolled_back = conn.simple_query("ROLLBACK").await;
+                    if let Ok(stream) = rolled_back {
+                        let _ = stream.into_results().await;
+                    }
+                    result?;
+                    return Err(EngineError::transaction_error(
+                        "The batch ends without COMMIT: its transaction was rolled back",
+                    ));
+                }
+            }
+            Self::Pooled(_) | Self::Pinned(_) => {}
+        }
+        result
+    }
+}
+
+async fn transaction_count(conn: &mut MssqlClient) -> Option<i32> {
+    let stream = conn.simple_query("SELECT @@TRANCOUNT").await.ok()?;
+    let rows = stream.into_first_result().await.ok()?;
+    rows.first()?.get(0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +333,59 @@ impl SqlServerDriver {
             .ok_or_else(|| EngineError::session_not_found(session.0.to_string()))
     }
 
+    async fn binary_columns(
+        session: &SqlServerSession,
+        schema: &str,
+        table: &str,
+    ) -> Arc<HashSet<String>> {
+        if let Some(known) = session.binary_columns.get(schema, table) {
+            return known;
+        }
+        let object = format!("{}.{}", Self::quote_ident(schema), Self::quote_ident(table));
+        let sql = format!(
+            "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'{}') \
+             AND TYPE_NAME(system_type_id) IN ('binary', 'varbinary', 'image', 'timestamp')",
+            object.replace('\'', "''")
+        );
+        let names = async {
+            let mut conn = session.statement_connection(QueryId::new()).await.ok()?;
+            let rows = conn.simple_query(&sql).await.ok()?;
+            let rows = rows.into_first_result().await.ok()?;
+            Some(
+                rows.iter()
+                    .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
+                    .collect(),
+            )
+        };
+        match names.await {
+            Some(names) => session.binary_columns.set(schema, table, names),
+            None => Arc::default(),
+        }
+    }
+
+    async fn restore_bytes<'a>(
+        &self,
+        session: SessionId,
+        namespace: &Namespace,
+        table: &str,
+        row: &'a RowData,
+    ) -> EngineResult<Cow<'a, RowData>> {
+        if !bytes::has_text(row) {
+            return Ok(Cow::Borrowed(row));
+        }
+        let session = self.get_session(session).await?;
+        let schema = namespace.schema.as_deref().unwrap_or("dbo");
+        bytes::restore(row, &*Self::binary_columns(&session, schema, table).await)
+    }
+
+    async fn write_row(&self, session: SessionId, sql: &str) -> EngineResult<QueryResult> {
+        let session = self.get_session(session).await?;
+        let mut conn = session.statement_connection(QueryId::new()).await?;
+        let batch = with_iso_dates(counting_rows(sql));
+        let result = send_write(&mut conn, &batch, true, Instant::now()).await;
+        conn.settle(sql, result).await
+    }
+
     /// SQL Server uses square brackets for identifier quoting.
     fn quote_ident(name: &str) -> String {
         format!("[{}]", name.replace(']', "]]"))
@@ -216,41 +455,48 @@ impl SqlServerDriver {
         Ok(tib_config)
     }
 
-    /// Create a raw tiberius Client (not pooled) for test_connection.
+    /// A connection out of the pool.
     async fn connect_raw(config: &ConnectionConfig) -> EngineResult<MssqlClient> {
         let tib_config = Self::build_config(config)?;
-        let tcp = TcpStream::connect(tib_config.get_addr())
-            .await
-            .map_err(|e| {
-                EngineError::connection_failed(format!(
-                    "Failed to connect to {}:{} - {}",
-                    config.host, config.port, e
-                ))
-            })?;
-        tcp.set_nodelay(true).ok();
-
-        let client = Client::connect(tib_config, tcp.compat_write())
-            .await
-            .map_err(|e| EngineError::connection_failed(e.to_string()))?;
-
-        Ok(client)
+        let connection = MssqlConnections::new(tib_config);
+        connection.connect().await.map_err(|error| {
+            EngineError::connection_failed(match error {
+                bb8_tiberius::Error::Io(error) => format!(
+                    "Failed to connect to {}:{} - {error}",
+                    config.host, config.port
+                ),
+                error => error.to_string(),
+            })
+        })
     }
 
     async fn create_pool(config: &ConnectionConfig) -> EngineResult<MssqlPool> {
         let tib_config = Self::build_config(config)?;
-        let mgr = ConnectionManager::new(tib_config);
+        let mgr = MssqlConnections::new(tib_config);
 
         let max_size = config.pool_max_connections.unwrap_or(10);
         let timeout_secs = config.pool_acquire_timeout_secs.unwrap_or(15) as u64;
 
-        Pool::builder()
+        let timeout = std::time::Duration::from_secs(timeout_secs);
+        let pool = Pool::builder()
             .max_size(max_size)
-            .connection_timeout(std::time::Duration::from_secs(timeout_secs))
+            .connection_timeout(timeout)
             .build(mgr)
             .await
             .map_err(|e| {
                 EngineError::connection_failed(format!("Failed to create connection pool: {e}"))
-            })
+            })?;
+        // The pool connects at the first statement, and would hide the reason of
+        // a failure behind a timeout.
+        let first = tokio::time::timeout(timeout, Self::connect_raw(config));
+        let first = first.await.map_err(|_| {
+            EngineError::connection_failed(format!(
+                "Failed to connect to {}:{} - no answer after {timeout_secs} s",
+                config.host, config.port
+            ))
+        })??;
+        let _ = pool.add(first);
+        Ok(pool)
     }
 }
 
@@ -258,6 +504,28 @@ impl Default for SqlServerDriver {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// At most seven digits: the server refuses to read more.
+fn fraction_text(time: &impl Timelike) -> String {
+    match time.nanosecond() % 1_000_000_000 {
+        0 => String::new(),
+        nanos if nanos % 1_000_000 == 0 => format!(".{:03}", nanos / 1_000_000),
+        nanos if nanos % 1_000 == 0 => format!(".{:06}", nanos / 1_000),
+        nanos => format!(".{:07}", nanos / 100),
+    }
+}
+
+fn decimal_text(value: i128, scale: u8) -> String {
+    let sign = if value < 0 { "-" } else { "" };
+    let digits = value.unsigned_abs().to_string();
+    let scale = usize::from(scale);
+    if scale == 0 {
+        return format!("{sign}{digits}");
+    }
+    let digits = format!("{digits:0>width$}", width = scale + 1);
+    let (whole, fraction) = digits.split_at(digits.len() - scale);
+    format!("{sign}{whole}.{fraction}")
 }
 
 fn convert_column_data(data: &ColumnData<'_>) -> Value {
@@ -270,8 +538,7 @@ fn convert_column_data(data: &ColumnData<'_>) -> Value {
         ColumnData::F32(Some(v)) => Value::Float(*v as f64),
         ColumnData::F64(Some(v)) => Value::Float(*v),
         ColumnData::Numeric(Some(n)) => {
-            let val = n.value() as f64 / 10f64.powi(n.scale() as i32);
-            Value::Float(val)
+            Value::from_decimal_text(decimal_text(n.value(), n.scale()))
         }
         ColumnData::String(Some(s)) => Value::Text(s.to_string()),
         ColumnData::Guid(Some(g)) => Value::Text(format!("{}", g)),
@@ -303,13 +570,27 @@ fn convert_row(row: &tiberius::Row) -> QRow {
                     .try_get::<chrono::NaiveDateTime, _>(i)
                     .ok()
                     .flatten()
-                    .map(|dt| Value::Text(dt.format("%Y-%m-%d %H:%M:%S%.f").to_string()))
+                    .map(|dt| {
+                        // Kept in thirds of a hundredth, which the server shows
+                        // and reads back rounded.
+                        let digits = match data {
+                            ColumnData::DateTime(_) => 3,
+                            _ => 7,
+                        };
+                        let dt = dt.round_subsecs(digits);
+                        let fraction = fraction_text(&dt);
+                        Value::Text(format!("{}{fraction}", dt.format("%Y-%m-%d %H:%M:%S")))
+                    })
                     .unwrap_or(Value::Null),
                 ColumnData::DateTimeOffset(Some(_)) => row
-                    .try_get::<chrono::DateTime<chrono::Utc>, _>(i)
+                    .try_get::<chrono::DateTime<chrono::FixedOffset>, _>(i)
                     .ok()
                     .flatten()
-                    .map(|dt| Value::Text(dt.to_rfc3339()))
+                    .map(|dt| {
+                        let fraction = fraction_text(&dt);
+                        let shown = dt.format("%Y-%m-%dT%H:%M:%S");
+                        Value::Text(format!("{shown}{fraction}{}", dt.format("%:z")))
+                    })
                     .unwrap_or(Value::Null),
                 ColumnData::Date(Some(_)) => row
                     .try_get::<chrono::NaiveDate, _>(i)
@@ -321,7 +602,7 @@ fn convert_row(row: &tiberius::Row) -> QRow {
                     .try_get::<chrono::NaiveTime, _>(i)
                     .ok()
                     .flatten()
-                    .map(|t| Value::Text(t.format("%H:%M:%S%.f").to_string()))
+                    .map(|t| Value::Text(format!("{}{}", t.format("%H:%M:%S"), fraction_text(&t))))
                     .unwrap_or(Value::Null),
                 _ => convert_column_data(data),
             }
@@ -388,8 +669,10 @@ impl DataEngine for SqlServerDriver {
         let session = Arc::new(SqlServerSession {
             pool,
             transaction_conn: Mutex::new(None),
-            active_queries: Mutex::new(HashMap::new()),
+            pinned: PinnedConnections::default(),
+            active_queries: ActiveQueries::default(),
             database,
+            binary_columns: BinaryColumns::default(),
             config,
         });
 
@@ -595,9 +878,13 @@ impl DataEngine for SqlServerDriver {
         limit: u32,
     ) -> EngineResult<QueryResult> {
         let schema = namespace.schema.as_deref().unwrap_or("dbo");
+        let select = {
+            let session = self.get_session(session).await?;
+            let mut conn = session.statement_connection(QueryId::new()).await?;
+            ReadableColumns::of(&mut conn, schema, table).await.select
+        };
         let query = format!(
-            "SELECT TOP {} * FROM {}.{}",
-            limit,
+            "SELECT TOP {limit} {select} FROM {}.{}",
             Self::quote_ident(schema),
             Self::quote_ident(table)
         );
@@ -1112,37 +1399,19 @@ impl DataEngine for SqlServerDriver {
         let returns_rows = safety::returns_rows(self.driver_id(), query)
             .unwrap_or_else(|_| safety::is_select_prefix(query));
 
-        let mut tx_guard = mssql_session.transaction_conn.lock().await;
-
+        let mut conn = mssql_session.statement_connection(query_id).await?;
         let start = Instant::now();
-
-        if let Some(ref mut tx_conn) = *tx_guard {
-            // Record SPID so `cancel(query_id)` can KILL this session; otherwise cancel silently no-ops (audit B3-C3).
-            let spid = fetch_spid(tx_conn).await?;
-            register_active_query(&mssql_session, query_id, spid).await;
-            let result = if returns_rows {
-                execute_select(tx_conn, query, start).await
-            } else {
-                execute_dml(tx_conn, query, start).await
-            };
-            unregister_active_query(&mssql_session, query_id).await;
-            result
+        let active = mssql_session.active_queries.start(query_id);
+        let result = if returns_rows {
+            active.run(execute_select(&mut conn, query, start)).await
         } else {
-            drop(tx_guard);
-            let mut conn = mssql_session.pool.get().await.map_err(|e| {
-                EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
-            })?;
-
-            let spid = fetch_spid(&mut conn).await?;
-            register_active_query(&mssql_session, query_id, spid).await;
-            let result = if returns_rows {
-                execute_select(&mut conn, query, start).await
-            } else {
-                execute_dml(&mut conn, query, start).await
-            };
-            unregister_active_query(&mssql_session, query_id).await;
-            result
-        }
+            if !writes_rows(query) {
+                mssql_session.binary_columns.forget();
+            }
+            active.run(execute_dml(&mut conn, query, start)).await
+        };
+        drop(active);
+        conn.settle(query, result).await
     }
 
     async fn execute_stream(
@@ -1173,31 +1442,23 @@ impl DataEngine for SqlServerDriver {
             let result = self
                 .execute_in_namespace(session, namespace, query, query_id)
                 .await?;
+            if !result.columns.is_empty() {
+                let _ = sender.send(StreamEvent::Columns(result.columns)).await;
+                let _ = sender.send(StreamEvent::RowBatch(result.rows)).await;
+            }
             let _ = sender
                 .send(StreamEvent::Done(result.affected_rows.unwrap_or(0)))
                 .await;
             return Ok(());
         }
 
-        let mut tx_guard = mssql_session.transaction_conn.lock().await;
-
-        if let Some(ref mut tx_conn) = *tx_guard {
-            let spid = fetch_spid(tx_conn).await?;
-            register_active_query(&mssql_session, query_id, spid).await;
-            let result = stream_select_results(tx_conn, query, &sender).await;
-            unregister_active_query(&mssql_session, query_id).await;
-            result
-        } else {
-            drop(tx_guard);
-            let mut conn = mssql_session.pool.get().await.map_err(|e| {
-                EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
-            })?;
-            let spid = fetch_spid(&mut conn).await?;
-            register_active_query(&mssql_session, query_id, spid).await;
-            let result = stream_select_results(&mut conn, query, &sender).await;
-            unregister_active_query(&mssql_session, query_id).await;
-            result
-        }
+        let mut conn = mssql_session.statement_connection(query_id).await?;
+        let active = mssql_session.active_queries.start(query_id);
+        let result = active
+            .run(stream_select_results(&mut conn, query, &sender))
+            .await;
+        drop(active);
+        conn.settle(query, result).await
     }
 
     async fn query_table(
@@ -1208,11 +1469,26 @@ impl DataEngine for SqlServerDriver {
         options: TableQueryOptions,
     ) -> EngineResult<PaginatedQueryResult> {
         let mssql_session = self.get_session(session).await?;
-        let mut conn = mssql_session.pool.get().await.map_err(|e| {
-            EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
-        })?;
-
         let schema = namespace.schema.as_deref().unwrap_or("dbo");
+        let mut options = options;
+        if bytes::may_filter(&options.filters) {
+            let binary = Self::binary_columns(&mssql_session, schema, table).await;
+            bytes::restore_filters(&mut options.filters, &binary);
+        }
+        let active = options
+            .query_id
+            .map(|id| mssql_session.active_queries.start(id));
+        let connection = || async {
+            let conn = mssql_session.statement_connection(QueryId::new());
+            match &active {
+                Some(active) => active.run(conn).await,
+                None => conn.await,
+            }
+        };
+        let mut conn = connection().await?;
+        let in_transaction = matches!(conn, StatementConnection::Transaction(_));
+        let readable = ReadableColumns::of(&mut conn, schema, table).await;
+
         let table_ref = format!("{}.{}", Self::quote_ident(schema), Self::quote_ident(table));
 
         let page = options.effective_page();
@@ -1266,7 +1542,8 @@ impl DataEngine for SqlServerDriver {
                             )
                         })?;
                         format!(
-                            "PATINDEX('%{}%', CAST({} AS NVARCHAR(MAX))) > 0",
+                            "PATINDEX({}'%{}%', CAST({} AS NVARCHAR(MAX))) > 0",
+                            unicode_prefix(pattern),
                             pattern.replace('\'', "''"),
                             col
                         )
@@ -1280,8 +1557,9 @@ impl DataEngine for SqlServerDriver {
                             )
                         })?;
                         format!(
-                            "CONTAINS({}, '\"{}\"')",
+                            "CONTAINS({}, {}'\"{}\"')",
                             col,
+                            unicode_prefix(term),
                             term.replace('\'', "''").replace('"', "\"\"")
                         )
                     }
@@ -1294,15 +1572,16 @@ impl DataEngine for SqlServerDriver {
             if let Some(scope) = options.effective_search_columns() {
                 // Caller-supplied scope: no INFORMATION_SCHEMA round-trip.
                 let pattern = options.search_pattern(search_term).replace('\'', "''");
+                let prefix = unicode_prefix(&pattern);
                 let anchored = options.effective_search_mode() == SearchMode::StartsWith;
                 let search_clauses: Vec<String> = scope
                     .iter()
                     .map(|col| {
                         let col_ident = Self::quote_ident(col);
                         if anchored {
-                            format!("{} LIKE '{}'", col_ident, pattern)
+                            format!("{col_ident} LIKE {prefix}'{pattern}'")
                         } else {
-                            format!("CAST({} AS NVARCHAR(MAX)) LIKE '{}'", col_ident, pattern)
+                            format!("CAST({col_ident} AS NVARCHAR(MAX)) LIKE {prefix}'{pattern}'")
                         }
                     })
                     .collect();
@@ -1316,6 +1595,7 @@ impl DataEngine for SqlServerDriver {
                     if let Ok(col_rows) = stream.into_first_result().await {
                         let mut search_clauses: Vec<String> = Vec::new();
                         let escaped = search_term.replace('\'', "''");
+                        let prefix = unicode_prefix(&escaped);
                         for row in &col_rows {
                             let col_name: &str = row.get::<&str, _>(0).unwrap_or("");
                             let dtype: &str = row.get::<&str, _>(1).unwrap_or("");
@@ -1331,11 +1611,11 @@ impl DataEngine for SqlServerDriver {
                                 || upper.contains("NCHAR")
                                 || upper.contains("NTEXT")
                             {
-                                search_clauses.push(format!("{} LIKE '%{}%'", col_ident, escaped));
+                                search_clauses
+                                    .push(format!("{col_ident} LIKE {prefix}'%{escaped}%'"));
                             } else {
                                 search_clauses.push(format!(
-                                    "CAST({} AS NVARCHAR(MAX)) LIKE '%{}%'",
-                                    col_ident, escaped
+                                    "CAST({col_ident} AS NVARCHAR(MAX)) LIKE {prefix}'%{escaped}%'"
                                 ));
                             }
                         }
@@ -1358,37 +1638,33 @@ impl DataEngine for SqlServerDriver {
                 SortDirection::Asc => "ASC",
                 SortDirection::Desc => "DESC",
             };
-            format!(" ORDER BY {} {}", Self::quote_ident(sort_col), direction)
+            format!(
+                " ORDER BY [q].{} {}",
+                Self::quote_ident(sort_col),
+                direction
+            )
         } else {
             " ORDER BY (SELECT NULL)".to_string()
         };
 
         let total_rows = if options.wants_exact_total() {
-            // Registered under the caller's query id so `cancel` can KILL the
-            // right SPID; an unregistered count would run to completion.
-            if let Some(qid) = options.query_id {
-                let spid = fetch_spid(&mut conn).await?;
-                register_active_query(&mssql_session, qid, spid).await;
-            }
-
             let count_sql = format!("SELECT COUNT_BIG(*) FROM {}{}", table_ref, where_sql);
-            let counted = async {
-                let count_stream = conn
-                    .simple_query(&count_sql)
-                    .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))?;
-                count_stream
-                    .into_first_result()
-                    .await
-                    .map_err(|e| EngineError::execution_error(e.to_string()))
-            }
-            .await;
-
-            if let Some(qid) = options.query_id {
-                unregister_active_query(&mssql_session, qid).await;
-            }
-
-            let total_rows = counted?
+            let aside = if in_transaction {
+                drop(conn);
+                let rows = read_aside(&mssql_session, &count_sql, active.as_ref()).await;
+                conn = connection().await?;
+                rows?
+            } else {
+                None
+            };
+            let rows = match aside {
+                Some(rows) => rows,
+                None => match read_rows(&mut conn, &count_sql, active.as_ref()).await {
+                    Ok(rows) => rows,
+                    Err(error) => return conn.settle(&count_sql, Err(error)).await,
+                },
+            };
+            let total_rows = rows
                 .first()
                 .and_then(|row| row.get::<i64, _>(0))
                 .unwrap_or(0);
@@ -1399,26 +1675,25 @@ impl DataEngine for SqlServerDriver {
 
         // This driver inlines literals rather than binding, so the keyset
         // boundary is rendered through the same escaping as every filter value.
-        let keyset = options
-            .keyset_applies()
-            .then(|| {
-                KeysetPlan::new(
-                    options.sort_column.as_deref(),
-                    matches!(options.sort_direction, Some(SortDirection::Desc)),
-                    options.effective_keyset_columns(),
-                )
-            })
-            .flatten();
+        let keyset = KeysetPlan::new(
+            options.sort_column.as_deref(),
+            matches!(options.sort_direction, Some(SortDirection::Desc)),
+            options.effective_keyset_columns(),
+        );
         let cursor_values = match (keyset.as_ref(), options.cursor.as_deref()) {
             (Some(plan), Some(encoded)) => plan.decode(encoded)?.values,
             _ => Vec::new(),
         };
 
+        // Qualified, or a converted column would be sorted as the text it gives.
+        let order_ident = |column: &str| format!("[q].{}", Self::quote_ident(column));
+        let select = &readable.select;
         let data_sql = if let Some(plan) = keyset.as_ref() {
             let cursor_sql = if cursor_values.is_empty() {
                 String::new()
             } else {
                 plan.predicate(
+                    &cursor_values,
                     |col| Self::quote_ident(col),
                     |index| format_filter_value(&cursor_values[index]),
                 )
@@ -1428,28 +1703,41 @@ impl DataEngine for SqlServerDriver {
                 (true, false) => format!(" WHERE {}", cursor_sql),
                 (false, false) => format!("{} AND {}", where_sql, cursor_sql),
             };
-            format!(
-                "SELECT TOP {} * FROM {} {} ORDER BY {}",
-                fetch_size,
-                table_ref,
-                data_where,
-                plan.order_by(|col| Self::quote_ident(col))
-            )
+            let order = plan.order_by(order_ident);
+            match options.rows_to_skip() {
+                0 => format!(
+                    "SELECT TOP {fetch_size} {select} FROM {table_ref} AS [q] {data_where} \
+                     ORDER BY {order}"
+                ),
+                skipped => format!(
+                    "SELECT {select} FROM {table_ref} AS [q] {data_where} ORDER BY {order} \
+                     OFFSET {skipped} ROWS FETCH NEXT {fetch_size} ROWS ONLY"
+                ),
+            }
         } else {
             format!(
-                "SELECT * FROM {}{}{} OFFSET {} ROWS FETCH NEXT {} ROWS ONLY",
-                table_ref, where_sql, order_sql, offset, fetch_size
+                "SELECT {select} FROM {table_ref} AS [q]{where_sql}{order_sql} \
+                 OFFSET {offset} ROWS FETCH NEXT {fetch_size} ROWS ONLY"
             )
         };
 
-        let data_stream = conn
-            .simple_query(&data_sql)
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
-        let data_rows = data_stream
-            .into_first_result()
-            .await
-            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        let has_values = !where_sql.is_empty() || !cursor_values.is_empty();
+        if in_transaction && has_values {
+            // A value that does not fit its column would end the transaction.
+            read_aside(&mssql_session, &data_sql, active.as_ref()).await?;
+        }
+        let data_rows = read_rows(&mut conn, &data_sql, active.as_ref()).await;
+        let estimate = match &data_rows {
+            Ok(_)
+                if total_rows.is_none()
+                    && options.wants_any_total()
+                    && options.estimate_matches_scope() =>
+            {
+                Some(partition_row_estimate(&mut conn, schema, table).await)
+            }
+            _ => None,
+        };
+        let data_rows = conn.settle(&data_sql, data_rows).await?;
 
         let columns = if let Some(first) = data_rows.first() {
             get_column_info(first.columns())
@@ -1470,11 +1758,17 @@ impl DataEngine for SqlServerDriver {
         let mut paginated =
             PaginatedQueryResult::from_optional_total(result, total_rows, page, page_size);
 
-        if let Some(plan) = keyset.as_ref() {
+        if let Some(plan) = keyset.as_ref().filter(|_| options.keyset_applies()) {
             let next_cursor = paginated
                 .has_more
                 .then(|| {
                     let last = paginated.result.rows.last()?;
+                    if readable.has_variant(options.sort_column.as_deref())
+                        || (options.effective_keyset_columns().into_iter().flatten())
+                            .any(|key| readable.has_variant(Some(key)))
+                    {
+                        return None;
+                    }
                     let columns: Vec<String> = paginated
                         .result
                         .columns
@@ -1487,8 +1781,7 @@ impl DataEngine for SqlServerDriver {
             paginated = paginated.with_keyset(next_cursor);
         }
 
-        if total_rows.is_none() && options.wants_any_total() && options.estimate_matches_scope() {
-            let estimate = partition_row_estimate(&mut conn, schema, table).await;
+        if let Some(estimate) = estimate {
             return Ok(paginated.with_estimate(estimate, None));
         }
 
@@ -1503,18 +1796,25 @@ impl DataEngine for SqlServerDriver {
         value: &Value,
         limit: u32,
     ) -> EngineResult<QueryResult> {
-        let schema = namespace.schema.as_deref().unwrap_or("dbo");
+        let schema = (foreign_key.referenced_schema.as_deref())
+            .or(namespace.schema.as_deref())
+            .unwrap_or("dbo");
         let limit = limit.max(1).min(50);
-        let value_sql = format_filter_value(value);
-        let query = format!(
-            "SELECT TOP {} * FROM {}.{} WHERE {} = {}",
-            limit,
+        let mssql_session = self.get_session(session).await?;
+        let table = &foreign_key.referenced_table;
+        let binary = Self::binary_columns(&mssql_session, schema, table).await;
+        let value = bytes::restore_key(value, &foreign_key.referenced_column, &binary);
+        let value_sql = format_filter_value(&value);
+        let mut conn = mssql_session.statement_connection(QueryId::new()).await?;
+        let select = ReadableColumns::of(&mut conn, schema, table).await.select;
+        let query = with_iso_dates(format!(
+            "SELECT TOP {limit} {select} FROM {}.{} WHERE {} = {value_sql}",
             Self::quote_ident(schema),
-            Self::quote_ident(&foreign_key.referenced_table),
+            Self::quote_ident(table),
             Self::quote_ident(&foreign_key.referenced_column),
-            value_sql
-        );
-        self.execute(session, &query, QueryId::new()).await
+        ));
+        let result = execute_select(&mut conn, &query, Instant::now()).await;
+        conn.settle(&query, result).await
     }
 
     async fn create_database(
@@ -1557,6 +1857,15 @@ impl DataEngine for SqlServerDriver {
     }
 
     async fn begin_transaction(&self, session: SessionId) -> EngineResult<()> {
+        self.begin_transaction_with(session, "BEGIN TRANSACTION")
+            .await
+    }
+
+    async fn begin_transaction_with(
+        &self,
+        session: SessionId,
+        statement: &str,
+    ) -> EngineResult<()> {
         let mssql_session = self.get_session(session).await?;
         let mut tx = mssql_session.transaction_conn.lock().await;
 
@@ -1576,7 +1885,7 @@ impl DataEngine for SqlServerDriver {
                 ))
             })?;
 
-        conn.simple_query("BEGIN TRANSACTION")
+        conn.simple_query(statement)
             .await
             .map_err(|e| EngineError::execution_error(format!("Failed to begin transaction: {e}")))?
             .into_results()
@@ -1588,6 +1897,54 @@ impl DataEngine for SqlServerDriver {
         *tx = Some(conn);
 
         Ok(())
+    }
+
+    async fn pin_connection(
+        &self,
+        session: SessionId,
+        _namespace: Option<&Namespace>,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let mssql_session = self.get_session(session).await?;
+        if mssql_session.transaction_conn.lock().await.is_some() {
+            return Ok(false);
+        }
+        let conn = Self::connect_raw(&mssql_session.config)
+            .await
+            .map_err(|e| {
+                EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
+            })?;
+        mssql_session.pinned.insert(query_id, conn);
+        Ok(true)
+    }
+
+    async fn release_connection(
+        &self,
+        session: SessionId,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let mssql_session = self.get_session(session).await?;
+        let Some(mut conn) = mssql_session.pinned.remove(query_id).await else {
+            return Ok(false);
+        };
+        let rolled_back = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let rows = conn
+                .simple_query("SELECT @@TRANCOUNT; IF @@TRANCOUNT > 0 ROLLBACK")
+                .await
+                .ok()?
+                .into_first_result()
+                .await
+                .ok()?;
+            rows.first().and_then(|row| row.get::<i32, _>(0))
+        })
+        .await;
+        // Closing the connection, which happens here, ends its transaction too.
+        Ok(matches!(rolled_back, Ok(Some(count)) if count > 0))
+    }
+
+    async fn has_open_transaction(&self, session: SessionId) -> Option<bool> {
+        let mssql_session = self.get_session(session).await.ok()?;
+        Some(is_open(&mssql_session.transaction_conn).await)
     }
 
     async fn commit(&self, session: SessionId) -> EngineResult<()> {
@@ -1616,13 +1973,15 @@ impl DataEngine for SqlServerDriver {
             .take()
             .ok_or_else(|| EngineError::transaction_error("No active transaction to rollback"))?;
 
-        conn.simple_query("ROLLBACK")
-            .await
-            .map_err(|e| EngineError::execution_error(format!("Failed to rollback: {e}")))?
-            .into_results()
-            .await
-            .map_err(|e| EngineError::execution_error(format!("Failed to rollback: {e}")))?;
-
+        let result = match conn.simple_query("ROLLBACK").await {
+            Ok(stream) => stream.into_results().await.map(drop),
+            Err(error) => Err(error),
+        };
+        // `cancel` kills the connection. The server rolls back when it closes,
+        // which happens here.
+        if let Err(error) = result {
+            tracing::debug!(%error, "The transaction connection was already lost");
+        }
         Ok(())
     }
 
@@ -1637,6 +1996,7 @@ impl DataEngine for SqlServerDriver {
         table: &str,
         data: &RowData,
     ) -> EngineResult<QueryResult> {
+        let data = &*self.restore_bytes(session, namespace, table, data).await?;
         let schema = namespace.schema.as_deref().unwrap_or("dbo");
         let table_ref = format!("{}.{}", Self::quote_ident(schema), Self::quote_ident(table));
 
@@ -1662,7 +2022,7 @@ impl DataEngine for SqlServerDriver {
             )
         };
 
-        self.execute(session, &sql, QueryId::new()).await
+        self.write_row(session, &sql).await
     }
 
     async fn update_row(
@@ -1682,6 +2042,10 @@ impl DataEngine for SqlServerDriver {
             return Ok(QueryResult::with_affected_rows(0, 0.0));
         }
 
+        let primary_key = &*self
+            .restore_bytes(session, namespace, table, primary_key)
+            .await?;
+        let data = &*self.restore_bytes(session, namespace, table, data).await?;
         let schema = namespace.schema.as_deref().unwrap_or("dbo");
         let table_ref = format!("{}.{}", Self::quote_ident(schema), Self::quote_ident(table));
 
@@ -1704,7 +2068,7 @@ impl DataEngine for SqlServerDriver {
             where_clauses.join(" AND ")
         );
 
-        self.execute(session, &sql, QueryId::new()).await
+        self.write_row(session, &sql).await
     }
 
     async fn delete_row(
@@ -1720,6 +2084,9 @@ impl DataEngine for SqlServerDriver {
             ));
         }
 
+        let primary_key = &*self
+            .restore_bytes(session, namespace, table, primary_key)
+            .await?;
         let schema = namespace.schema.as_deref().unwrap_or("dbo");
         let table_ref = format!("{}.{}", Self::quote_ident(schema), Self::quote_ident(table));
 
@@ -1735,7 +2102,7 @@ impl DataEngine for SqlServerDriver {
             where_clauses.join(" AND ")
         );
 
-        self.execute(session, &sql, QueryId::new()).await
+        self.write_row(session, &sql).await
     }
 
     fn supports_mutations(&self) -> bool {
@@ -1753,40 +2120,15 @@ impl DataEngine for SqlServerDriver {
     async fn cancel(&self, session: SessionId, query_id: Option<QueryId>) -> EngineResult<()> {
         let mssql_session = self.get_session(session).await?;
 
-        let spids: Vec<u16> = {
-            let active = mssql_session.active_queries.lock().await;
-            if let Some(qid) = query_id {
-                match active.get(&qid) {
-                    Some(spid) => vec![*spid],
-                    None => {
-                        return Err(EngineError::execution_error(
-                            "Query not found or already completed".to_string(),
-                        ));
-                    }
-                }
-            } else {
-                active.values().copied().collect()
-            }
-        };
-
-        if spids.is_empty() {
-            return Err(EngineError::execution_error(
-                "No active queries to cancel".to_string(),
-            ));
+        // Between two statements of a script, the next one will not start.
+        let is_script = mssql_session.pinned.cancel(query_id);
+        if mssql_session.active_queries.stop(query_id) || is_script {
+            return Ok(());
         }
-
-        let mut conn = mssql_session.pool.get().await.map_err(|e| {
-            EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
-        })?;
-
-        for spid in spids {
-            let _ = conn
-                .simple_query(&format!("KILL {}", spid))
-                .await
-                .map_err(|e| EngineError::execution_error(e.to_string()))?;
-        }
-
-        Ok(())
+        Err(EngineError::execution_error(match query_id {
+            Some(_) => "Query not found or already completed",
+            None => "No active queries to cancel",
+        }))
     }
 
     fn pagination_capability(&self) -> PaginationCapability {
@@ -1900,7 +2242,7 @@ async fn stream_select_results(
     sender: &StreamSender,
 ) -> EngineResult<()> {
     let stream = conn
-        .simple_query(query)
+        .simple_query(terminated(query))
         .await
         .map_err(|e| classify_error(e.to_string()))?;
 
@@ -1943,13 +2285,18 @@ async fn stream_select_results(
     Ok(())
 }
 
+/// `MERGE` is refused without the semicolon that a split script has lost.
+fn terminated(sql: &str) -> String {
+    format!("{sql}\n;")
+}
+
 async fn execute_select(
     conn: &mut MssqlClient,
     sql: &str,
     start: Instant,
 ) -> EngineResult<QueryResult> {
     let stream = conn
-        .simple_query(sql)
+        .simple_query(terminated(sql))
         .await
         .map_err(|e| classify_error(e.to_string()))?;
 
@@ -1975,49 +2322,246 @@ async fn execute_select(
     })
 }
 
-/// Execute a DML statement and return affected rows.
+/// Whether `sql` starts with a statement that writes rows, whatever comments and
+/// common table expressions come before it.
+fn writes_rows(sql: &str) -> bool {
+    let mut rest = sql.trim_start_matches(|c: char| c.is_whitespace() || c == ';');
+    loop {
+        let after = if rest.starts_with("--") {
+            rest.split_once('\n').map(|(_, after)| after)
+        } else if rest.starts_with("/*") {
+            rest.split_once("*/").map(|(_, after)| after)
+        } else {
+            break;
+        };
+        rest = after
+            .unwrap_or_default()
+            .trim_start_matches(|c: char| c.is_whitespace() || c == ';');
+    }
+    let end = rest.find(|c: char| !c.is_ascii_alphabetic());
+    let word = &rest[..end.unwrap_or(rest.len())];
+    ["INSERT", "UPDATE", "DELETE", "MERGE", "WITH"]
+        .iter()
+        .any(|head| word.eq_ignore_ascii_case(head))
+}
+
+/// Runs a statement that is not a query. Tiberius drops the counts that the
+/// server sends with each statement, so a write asks for its own.
 async fn execute_dml(
     conn: &mut MssqlClient,
     sql: &str,
     start: Instant,
 ) -> EngineResult<QueryResult> {
+    if writes_rows(sql) {
+        send_write(conn, &counting_rows(sql), true, start).await
+    } else {
+        send_write(conn, sql, false, start).await
+    }
+}
+
+fn counting_rows(sql: &str) -> String {
+    format!("{sql}\n;SELECT ROWCOUNT_BIG()")
+}
+
+async fn send_write(
+    conn: &mut MssqlClient,
+    batch: &str,
+    is_counted: bool,
+    start: Instant,
+) -> EngineResult<QueryResult> {
     let stream = conn
-        .simple_query(sql)
+        .simple_query(batch)
         .await
         .map_err(|e| classify_error(e.to_string()))?;
 
-    let result = stream
+    let mut results = stream
         .into_results()
         .await
         .map_err(|e| classify_error(e.to_string()))?;
 
-    // tiberius returns one row set per statement in a batch; sum their lengths.
-    let affected = result.iter().map(|rs| rs.len() as u64).sum::<u64>();
+    let count: Option<i64> = is_counted
+        .then(|| results.pop())
+        .flatten()
+        .and_then(|rows| rows.first()?.try_get(0).ok()?);
     let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
+    let affected = count.map_or(0, |count| count.max(0) as u64);
 
-    Ok(QueryResult::with_affected_rows(affected, execution_time_ms))
+    // `OUTPUT` and procedures answer with rows.
+    let shown = results.into_iter().find(|rows| !rows.is_empty());
+    Ok(QueryResult {
+        columns: shown
+            .iter()
+            .flat_map(|rows| get_column_info(rows[0].columns()))
+            .collect(),
+        rows: shown.iter().flatten().map(convert_row).collect(),
+        ..QueryResult::with_affected_rows(affected, execution_time_ms)
+    })
 }
 
-/// Fetches the SQL Server SPID of the connection. We track it so that a later
-/// `cancel(query_id)` can issue `KILL <spid>` on the right session — without
-/// this lookup, `active_queries` would stay empty and cancel would silently
-/// no-op (cf. audit B3-C3).
-async fn fetch_spid(conn: &mut MssqlClient) -> EngineResult<u16> {
-    let stream = conn
-        .simple_query("SELECT @@SPID")
-        .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
-    let rows = stream
-        .into_first_result()
-        .await
-        .map_err(|e| EngineError::execution_error(e.to_string()))?;
-    let row = rows
-        .first()
-        .ok_or_else(|| EngineError::execution_error("@@SPID returned no row"))?;
-    // @@SPID is a smallint in SQL Server.
-    let spid: Option<i16> = row.get(0);
-    let spid = spid.ok_or_else(|| EngineError::execution_error("@@SPID was NULL"))?;
-    Ok(spid as u16)
+async fn read_rows(
+    conn: &mut MssqlClient,
+    sql: &str,
+    active: Option<&ActiveQuery<'_>>,
+) -> EngineResult<Vec<tiberius::Row>> {
+    let sql = with_iso_dates(sql.to_string());
+    let rows = async {
+        let stream = conn
+            .simple_query(&sql)
+            .await
+            .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        stream
+            .into_first_result()
+            .await
+            .map_err(|e| EngineError::execution_error(e.to_string()))
+    };
+    match active {
+        Some(active) => active.run(rows).await,
+        None => rows.await,
+    }
+}
+
+/// Reads outside the transaction of the session, which neither an error nor a
+/// cancellation can then end. It sees what the transaction has written, but for
+/// the tables it holds whole, such as a new one: `None`.
+async fn read_aside(
+    session: &SqlServerSession,
+    sql: &str,
+    active: Option<&ActiveQuery<'_>>,
+) -> EngineResult<Option<Vec<tiberius::Row>>> {
+    let conn = session.pool.get().await.map_err(|e| {
+        EngineError::connection_failed(format!("Failed to acquire connection: {e}"))
+    })?;
+    let mut conn = StatementConnection::Pooled(conn);
+    // The settings end with the batch. The one inside is compiled, which waits for
+    // locks too, once they apply.
+    let nested = |sql: &str| format!("EXEC sys.sp_executesql N'{}'", sql.replace('\'', "''"));
+    let sql = nested(&format!(
+        "SET LOCK_TIMEOUT 2000; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; {}",
+        nested(&with_iso_dates(sql.to_string()))
+    ));
+    match read_rows(&mut conn, &sql, active).await {
+        Err(error) if error.to_string().contains("code: 1222,") => Ok(None),
+        rows => rows.map(Some),
+    }
+}
+
+/// `datetime` reads `2024-03-05` in the order that the language of the login
+/// gives to its dates. The setting ends with the batch of `sp_executesql`.
+fn with_iso_dates(sql: String) -> String {
+    let is_date = |text: &str| {
+        let text = text.as_bytes();
+        text.len() >= 10
+            && text[..10].iter().enumerate().all(|(index, byte)| {
+                if matches!(index, 4 | 7) {
+                    *byte == b'-'
+                } else {
+                    byte.is_ascii_digit()
+                }
+            })
+    };
+    if !sql
+        .match_indices("N'")
+        .any(|(at, _)| is_date(&sql[at + 2..]))
+    {
+        return sql;
+    }
+    format!(
+        "EXEC sys.sp_executesql N'SET DATEFORMAT ymd; {}'",
+        sql.replace('\'', "''")
+    )
+}
+
+/// Only where it changes something: a `varchar` index does not serve a Unicode
+/// comparison.
+fn unicode_prefix(text: &str) -> &'static str {
+    if text.is_ascii() { "" } else { "N" }
+}
+
+/// What to select from a table so that each of its columns can be read.
+struct ReadableColumns {
+    select: String,
+    variants: Vec<String>,
+}
+
+impl ReadableColumns {
+    async fn of(conn: &mut MssqlClient, schema: &str, table: &str) -> Self {
+        let columns = Self::to_convert(conn, schema, table).await;
+        let columns = columns.unwrap_or_default();
+        if columns.is_empty() {
+            return Self {
+                select: "*".to_string(),
+                variants: Vec::new(),
+            };
+        }
+        let select = columns.iter().map(|(name, data_type)| {
+            let column = SqlServerDriver::quote_ident(name);
+            match data_type.as_str() {
+                "sql_variant" => format!(
+                    "CASE \
+                     WHEN CAST(SQL_VARIANT_PROPERTY({column}, 'BaseType') AS SYSNAME) \
+                     IN ('binary', 'varbinary') \
+                     THEN CONVERT(NVARCHAR(MAX), CONVERT(VARBINARY(8000), {column}), 1) \
+                     WHEN CAST(SQL_VARIANT_PROPERTY({column}, 'BaseType') AS SYSNAME) \
+                     IN ('date', 'time', 'datetime', 'datetime2', 'datetimeoffset', 'smalldatetime') \
+                     THEN CONVERT(NVARCHAR(MAX), {column}, 121) \
+                     ELSE CAST({column} AS NVARCHAR(MAX)) END AS {column}"
+                ),
+                // Read as a double by the client.
+                "money" => format!("CAST({column} AS DECIMAL(19, 4)) AS {column}"),
+                "assembly" => format!("{column}.ToString() AS {column}"),
+                _ => column,
+            }
+        });
+        Self {
+            select: select.collect::<Vec<_>>().join(", "),
+            variants: columns
+                .iter()
+                .filter(|(_, data_type)| data_type == "sql_variant")
+                .map(|(name, _)| name.clone())
+                .collect(),
+        }
+    }
+
+    /// Every column of the table with its type, or none when `*` does.
+    async fn to_convert(
+        conn: &mut MssqlClient,
+        schema: &str,
+        table: &str,
+    ) -> Option<Vec<(String, String)>> {
+        let object = format!(
+            "{}.{}",
+            SqlServerDriver::quote_ident(schema),
+            SqlServerDriver::quote_ident(table)
+        );
+        let sql = "SELECT c.name, CASE WHEN t.is_assembly_type = 1 THEN 'assembly' \
+                   ELSE TYPE_NAME(c.system_type_id) END \
+                   FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id \
+                   WHERE c.object_id = OBJECT_ID(@P1) \
+                   AND ISNULL(COLUMNPROPERTY(c.object_id, c.name, 'IsHidden'), 0) = 0 \
+                   ORDER BY c.column_id";
+        let rows = conn.query(sql, &[&object]).await.ok()?;
+        let rows = rows.into_first_result().await.ok()?;
+        let columns: Vec<(String, String)> = rows
+            .iter()
+            .filter_map(|row| {
+                let name = row.try_get::<&str, _>(0).ok()??;
+                let data_type = row.try_get::<&str, _>(1).ok()?.unwrap_or_default();
+                Some((name.to_string(), data_type.to_string()))
+            })
+            .collect();
+        columns
+            .iter()
+            .any(|(_, data_type)| {
+                matches!(data_type.as_str(), "assembly" | "sql_variant" | "money")
+            })
+            .then_some(columns)
+    }
+
+    fn has_variant(&self, column: Option<&str>) -> bool {
+        self.variants
+            .iter()
+            .any(|name| Some(name.as_str()) == column)
+    }
 }
 
 /// Row count maintained by the storage engine per partition. Cheap, but it
@@ -2042,23 +2586,21 @@ async fn partition_row_estimate(conn: &mut MssqlClient, schema: &str, table: &st
     value.filter(|count| *count >= 0).map(|count| count as u64)
 }
 
-async fn register_active_query(session: &SqlServerSession, query_id: QueryId, spid: u16) {
-    let mut active = session.active_queries.lock().await;
-    active.insert(query_id, spid);
-}
-
-async fn unregister_active_query(session: &SqlServerSession, query_id: QueryId) {
-    let mut active = session.active_queries.lock().await;
-    active.remove(&query_id);
-}
-
 /// Format a Value as a SQL literal for inline queries.
 fn format_filter_value(value: &Value) -> String {
     match value {
         Value::Null => "NULL".to_string(),
         Value::Bool(b) => if *b { "1" } else { "0" }.to_string(),
         Value::Int(i) => i.to_string(),
-        Value::Float(f) => format!("{}", f),
+        Value::Float(f) => {
+            // A literal has 38 digits at most without an exponent.
+            let plain = f.to_string();
+            if plain.len() > 38 {
+                format!("{f:e}")
+            } else {
+                plain
+            }
+        }
         Value::Text(s) => format!("N'{}'", s.replace('\'', "''")),
         Value::Bytes(b) => {
             let hex: String = b.iter().map(|byte| format!("{:02X}", byte)).collect();
@@ -2075,6 +2617,36 @@ fn format_filter_value(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_and_times_keep_every_digit() {
+        assert_eq!(decimal_text(-5, 3), "-0.005");
+        assert_eq!(decimal_text(0, 2), "0.00");
+        assert_eq!(decimal_text(120, 0), "120");
+        assert_eq!(
+            decimal_text(i128::from(i64::MAX) * 100, 4),
+            "92233720368547758.0700"
+        );
+        let fraction = |nanos| {
+            let time = chrono::NaiveTime::from_hms_nano_opt(1, 2, 3, nanos).unwrap();
+            fraction_text(&time)
+        };
+        assert_eq!(fraction(0), "");
+        assert_eq!(fraction(500_000_000), ".500");
+        assert_eq!(fraction(1_000), ".000001");
+        assert_eq!(fraction(100), ".0000001");
+    }
+
+    #[test]
+    fn dates_are_read_year_first() {
+        let plain = "SELECT * FROM [t] WHERE [name] = N'it''s 2024-03-05'";
+        assert_eq!(with_iso_dates(plain.into()), plain);
+        assert_eq!(
+            with_iso_dates("UPDATE [t] SET [d] = N'2024-03-05'".into()),
+            "EXEC sys.sp_executesql \
+             N'SET DATEFORMAT ymd; UPDATE [t] SET [d] = N''2024-03-05'''"
+        );
+    }
 
     #[test]
     fn test_quote_ident() {
@@ -2140,6 +2712,8 @@ mod tests {
             format_filter_value(&Value::Text("it's".to_string())),
             "N'it''s'"
         );
+        assert_eq!(format_filter_value(&Value::Float(0.5)), "0.5");
+        assert_eq!(format_filter_value(&Value::Float(3.3e300)), "3.3e300");
     }
 
     fn base_config() -> ConnectionConfig {

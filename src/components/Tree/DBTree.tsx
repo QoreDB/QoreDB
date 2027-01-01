@@ -585,7 +585,11 @@ export function DBTree({
                 setSchemaExportOpen(true);
               }}
               onBackup={connection ? () => openBackupDialog(connection, ns.database) : undefined}
-              onRestore={connection ? () => openRestoreDialog(connection, ns.database) : undefined}
+              onRestore={
+                connection && !connection.read_only
+                  ? () => openRestoreDialog(connection, ns.database)
+                  : undefined
+              }
               onImportSql={() =>
                 openImportSqlDialog({
                   sessionId,
@@ -1058,7 +1062,7 @@ export function DBTree({
                               sessionId={connectionId}
                               environment={connection?.environment || 'development'}
                               readOnly={connection?.read_only || false}
-                              supportsToggle={!isMySqlFamily(driver)}
+                              supportsToggle={!isMySqlFamily(driver) && driver !== 'sqlite'}
                               onViewSource={trig =>
                                 expandedNamespace && onOpenTriggerSource?.(trig, expandedNamespace)
                               }

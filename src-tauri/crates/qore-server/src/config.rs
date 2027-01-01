@@ -20,6 +20,26 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
+    /// Whoever creates the first administrator owns the instance. Nobody can know
+    /// a generated token, so without a chosen one only this machine is trusted.
+    /// `is_local` tells whether the request was made from it, which a page of
+    /// another site, or a proxy in front, can usurp.
+    pub fn may_register(&self, bearer: Option<&str>, is_local: bool) -> Result<(), &'static str> {
+        if !self.token_generated {
+            let is_known = bearer.is_some_and(|token| {
+                crate::auth::constant_time_eq(token.as_bytes(), self.token.as_bytes())
+            });
+            return match is_known {
+                true => Ok(()),
+                false => Err("the server token (QORE_SERVER_TOKEN) is required"),
+            };
+        }
+        match self.addr.ip().is_loopback() && is_local {
+            true => Ok(()),
+            false => Err("set QORE_SERVER_TOKEN to create the first administrator"),
+        }
+    }
+
     pub fn from_env() -> Self {
         let host = std::env::var("QORE_SERVER_HOST")
             .ok()
@@ -63,4 +83,33 @@ fn generate_token() -> String {
     rand::thread_rng().fill_bytes(&mut bytes);
     let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
     format!("qsrv-{raw}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(host: [u8; 4], token_generated: bool) -> ServerConfig {
+        ServerConfig {
+            addr: SocketAddr::from((host, DEFAULT_PORT)),
+            token: "chosen".to_string(),
+            token_generated,
+            config_dir: PathBuf::new(),
+            web_dir: None,
+            tls_cert: None,
+            tls_key: None,
+        }
+    }
+
+    #[test]
+    fn the_first_administrator_holds_the_token_or_the_machine() {
+        let exposed = config([0, 0, 0, 0], false);
+        assert!(exposed.may_register(None, true).is_err());
+        assert!(exposed.may_register(Some("other"), true).is_err());
+        assert!(exposed.may_register(Some("chosen"), false).is_ok());
+        assert!(config([0, 0, 0, 0], true).may_register(None, true).is_err());
+        let local = config([127, 0, 0, 1], true);
+        assert!(local.may_register(None, true).is_ok());
+        assert!(local.may_register(None, false).is_err());
+    }
 }

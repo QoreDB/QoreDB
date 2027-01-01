@@ -13,8 +13,8 @@ use super::{ContractRun, RuleResult};
 
 /// Tauri event topic for every contract run notification. The payload carries
 /// a `type` discriminant (`started` | `progress` | `completed` | `failed`) so a
-/// single listener can fan out client-side.
-pub const CONTRACT_RUN_EVENT: &str = "contract.run";
+/// single listener can fan out client-side. Tauri refuses a dot in a name.
+pub const CONTRACT_RUN_EVENT: &str = "contract:run";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

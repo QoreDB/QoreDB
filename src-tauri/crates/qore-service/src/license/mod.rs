@@ -56,7 +56,16 @@ impl LicenseManager {
                 is_founder: false,
             };
         }
-        self.cached_status.clone()
+        let status = self.cached_status.clone();
+        // The application can stay open past the end of a subscription.
+        match status.expires_at.as_deref().is_some_and(key::is_past) {
+            true => LicenseStatus {
+                tier: LicenseTier::Core,
+                is_expired: true,
+                ..status
+            },
+            false => status,
+        }
     }
 
     pub fn load_status(&mut self) -> Result<LicenseStatus, LicenseError> {
@@ -159,10 +168,9 @@ impl LicenseManager {
                     self.storage_loaded = true;
                 }
             }
-            Err(_) => {
-                let _ = self
-                    .provider
-                    .delete_password(LICENSE_SERVICE, LICENSE_USERNAME);
+            Err(error) => {
+                // Kept: another version, or another build, may well read it.
+                tracing::warn!("The stored license cannot be used here: {error}");
                 self.cached_status = LicenseStatus::default();
                 self.storage_loaded = true;
             }
@@ -202,6 +210,39 @@ mod tests {
         let mut mgr = make_manager();
         assert!(mgr.deactivate().is_ok());
         assert_eq!(mgr.status().tier, LicenseTier::Core);
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_read_stays_stored() {
+        let provider = MockProvider::new();
+        provider
+            .set_password(LICENSE_SERVICE, LICENSE_USERNAME, "key of a later version")
+            .unwrap();
+        let manager = LicenseManager::new(Box::new(provider));
+        assert_eq!(manager.effective_status().tier, LicenseTier::Core);
+        assert_eq!(
+            manager
+                .provider
+                .get_password(LICENSE_SERVICE, LICENSE_USERNAME)
+                .unwrap(),
+            "key of a later version"
+        );
+    }
+
+    #[test]
+    fn a_license_ends_while_the_application_is_open() {
+        let mut manager = make_manager();
+        manager.cached_status.tier = LicenseTier::Team;
+        for (expires_at, tier) in [
+            (None, LicenseTier::Team),
+            (Some("2999-01-01T00:00:00Z"), LicenseTier::Team),
+            (Some("2020-01-01T00:00:00Z"), LicenseTier::Core),
+        ] {
+            manager.cached_status.expires_at = expires_at.map(str::to_string);
+            let status = manager.effective_status();
+            assert_eq!(status.tier, tier, "{expires_at:?}");
+            assert_eq!(status.is_expired, tier == LicenseTier::Core);
+        }
     }
 
     struct UnavailableProvider;

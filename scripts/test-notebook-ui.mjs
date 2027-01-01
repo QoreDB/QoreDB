@@ -69,8 +69,12 @@ await page.addInitScript(() => {
       if (command === 'plugin:dialog|save') return window.__fileState.savePath;
       if (command === 'plugin:dialog|open') return window.__fileState.openPath;
       if (command === 'cancel_query') return { success: true };
+      if (command === 'request_confirmation_token') return { token: 'synthetic', expires_in_secs: 60 };
       if (command === 'execute_query') {
         if (window.__ipc.hold) return new Promise(resolve => window.__ipc.pending.push({ resolve }));
+        if (window.__ipc.asks?.query === args.query && !args.acknowledgedDangerous) {
+          return { success: false, error: 'Dangerous query blocked: confirmation required' + window.__ipc.asks.reason };
+        }
         if (window.__ipc.fail) return { success: false, error: 'synthetic failure' };
         const result = window.__result(window.__ipc.value);
         if (window.__ipc.masked) result.columns[0].masked = true;
@@ -216,6 +220,31 @@ try {
     await page.evaluate(() => window.__notebook.executeCell('a'));
     assert.equal(await page.evaluate(() => window.__ipc.calls.find(c => c.command === 'execute_query').args.query), 'SELECT 123');
   });
+  await check('a notebook comes back as it was when its tab is shown again', async () => {
+    const leave = async () => {
+      await page.evaluate(() => { window.__unmount(); });
+      await settle();
+      await page.evaluate(() => { window.__mount(); });
+      await settle();
+      return page.evaluate(() => {
+        const { notebook, path, isDirty } = window.__notebook;
+        return [notebook.cells[0].source, path, isDirty];
+      });
+    };
+    await page.evaluate(() => { window.__notebook.updateCellSource('a', 'SELECT 5'); });
+    await settle();
+    await page.evaluate(() => window.__notebook.save());
+    await settle();
+    assert.deepEqual(await leave(), ['SELECT 5', '/synthetic.qnb', false]);
+    await page.evaluate(() => window.__notebook.save());
+    assert.equal(await page.evaluate(() => JSON.parse(window.__files['/synthetic.qnb']).cells[0].source), 'SELECT 5');
+    await page.evaluate(() => { window.__notebook.updateCellSource('a', 'SELECT 6'); });
+    await settle();
+    assert.deepEqual(await leave(), ['SELECT 6', '/synthetic.qnb', true]);
+    await page.evaluate(() => { window.__close(); window.__unmount(); });
+    await settle();
+    assert.equal(await page.evaluate(() => localStorage.getItem('qnb_draft_fixture')), null);
+  });
   await check('import asks before discarding unsaved work and respects cancellation', async () => {
     await page.evaluate(() => { window.__notebook.updateCellSource('a', 'SELECT 7'); window.__files['/import.sql'] = 'SELECT 123'; window.__fileState.openPath = '/import.sql'; void window.__notebook.importFromFile(); });
     await page.waitForFunction(() => window.__confirm.open);
@@ -309,6 +338,61 @@ try {
       assert.equal(await page.evaluate(() => window.__toasts.some(t => t.type === 'success')), false);
     });
   }
+  const executed = () => page.evaluate(() => window.__ipc.calls.filter(c => c.command === 'execute_query').map(c => c.args.query + ' ' + Boolean(c.args.acknowledgedDangerous)));
+  const production = async source => {
+    await page.evaluate(source => {
+      window.__context(context => ({ ...context, environment: 'production' }));
+      window.__notebook.updateCellSource('a', source);
+      window.__notebook.updateCellSource('b', 'SELECT 2');
+      window.__notebook.updateCellSource('c', 'SELECT 3');
+    }, source);
+    await settle();
+    await page.evaluate(() => { window.__run = window.__notebook.executeAll(); });
+    await settle();
+  };
+  const answer = async accepted => {
+    await page.evaluate(accepted => window.__resolveConfirm(accepted), accepted);
+    await settle();
+  };
+  await check('a change in production waits for its confirmation', async () => {
+    await production('UPDATE t SET a = 1 WHERE id > 0');
+    assert.deepEqual(await executed(), []);
+    const { open, options } = await page.evaluate(() => window.__confirm);
+    assert.equal(open, true);
+    assert.equal(options.confirmationLabel, 'fixture');
+    assert.equal(options.description, 'UPDATE t SET a = 1 WHERE id > 0');
+    await answer(true);
+    await page.evaluate(() => window.__run);
+    assert.deepEqual(await executed(), ['UPDATE t SET a = 1 WHERE id > 0 true', 'SELECT 2 false', 'SELECT 3 false']);
+  });
+  await check('a refused change stops the cells that follow', async () => {
+    await production('DELETE FROM t WHERE id = 1');
+    await answer(false);
+    await page.evaluate(() => window.__run);
+    await settle();
+    assert.deepEqual(await executed(), []);
+    assert.equal(await page.evaluate(() => window.__notebook.notebook.cells[0].executionState), 'idle');
+    assert.equal(await page.evaluate(() => window.__notebook.isExecuting), false);
+    assert.equal(await page.evaluate(() => window.__toasts.some(t => t.type === 'success')), false);
+  });
+  await check('a statement already confirmed is not asked twice', async () => {
+    await page.evaluate(() => { window.__ipc.asks = { query: 'ALTER TABLE t ADD COLUMN b int', reason: ': house rule' }; });
+    await production('ALTER TABLE t ADD COLUMN b int');
+    await answer(true);
+    await page.evaluate(() => window.__run);
+    assert.equal((await executed())[0], 'ALTER TABLE t ADD COLUMN b int true');
+    assert.equal(await page.evaluate(() => window.__confirm.open), false);
+  });
+  await check('the reason of a safety rule is shown before running again', async () => {
+    await page.evaluate(() => { window.__ipc.asks = { query: 'SELECT 1', reason: ': house rule' }; window.__run = window.__notebook.executeCell('a'); });
+    await settle();
+    const { options } = await page.evaluate(() => window.__confirm);
+    assert.equal(options.warningInfo, 'house rule');
+    assert.equal(options.confirmationLabel, undefined);
+    await answer(true);
+    await page.evaluate(() => window.__run);
+    assert.deepEqual(await executed(), ['SELECT 1 false', 'SELECT 1 true']);
+  });
   await check('a restored draft is dirty and protected from replacement', async () => {
     await page.evaluate(() => { const draft = structuredClone(window.__notebook.notebook); draft.cells[0].source = 'SELECT 99'; localStorage.setItem('qnb_draft_fixture', JSON.stringify(draft)); });
     await page.goto(url + '&draft=1');

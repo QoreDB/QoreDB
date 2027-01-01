@@ -8,10 +8,11 @@
 //! automatic SSH tunnel reconnection.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
 use tokio::time::{Duration, timeout};
 use tracing::instrument;
 
@@ -53,6 +54,51 @@ fn enforce_supported_topology(config: &ConnectionConfig) -> EngineResult<()> {
     Ok(())
 }
 
+/// The proxy or SSH forwarding of a connection, open for as long as it is held.
+pub struct NetworkPath {
+    tunnel: Option<SshTunnel>,
+    proxy_tunnel: Option<ProxyTunnel>,
+}
+
+/// Opens the forwarding `config` asks for. The returned configuration targets
+/// its local end, or `config` itself when the connection is direct.
+pub async fn open_network_path(
+    config: &ConnectionConfig,
+) -> EngineResult<(ConnectionConfig, NetworkPath)> {
+    enforce_ssh_host_key_policy(config)?;
+    enforce_supported_topology(config)?;
+
+    let mut effective_config = config.clone();
+
+    let proxy_tunnel = match config.proxy {
+        Some(ref proxy_config) => {
+            let proxy_tunnel = ProxyTunnel::open(proxy_config, &config.host, config.port).await?;
+            effective_config.host = "127.0.0.1".to_string();
+            effective_config.port = proxy_tunnel.local_port();
+            Some(proxy_tunnel)
+        }
+        None => None,
+    };
+
+    let tunnel = match config.ssh_tunnel {
+        Some(ref ssh_config) => {
+            let tunnel = SshTunnel::open(ssh_config, &config.host, config.port).await?;
+            effective_config.host = "127.0.0.1".to_string();
+            effective_config.port = tunnel.local_port();
+            Some(tunnel)
+        }
+        None => None,
+    };
+
+    Ok((
+        effective_config,
+        NetworkPath {
+            tunnel,
+            proxy_tunnel,
+        },
+    ))
+}
+
 /// Disconnects a session the driver opened when the connect future is cancelled
 /// before registration: nothing else can reach it afterwards.
 struct ConnectCleanup {
@@ -76,6 +122,50 @@ impl Drop for ConnectCleanup {
             handle.spawn(async move {
                 let _ = driver.disconnect(session_id).await;
             });
+        }
+    }
+}
+
+/// A process that opens a DuckDB file twice loses its lock when either is
+/// closed: whoever opens one waits for the others to be done with it.
+#[derive(Default)]
+struct FileGates(std::sync::Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>);
+
+fn locked_file(config: &ConnectionConfig) -> Option<PathBuf> {
+    if config.driver != "duckdb" || config.host == ":memory:" {
+        return None;
+    }
+    let path = PathBuf::from(&config.host);
+    Some(std::fs::canonicalize(&path).unwrap_or(path))
+}
+
+impl FileGates {
+    async fn enter(&self, config: &ConnectionConfig) -> Option<OwnedMutexGuard<()>> {
+        let path = locked_file(config)?;
+        let gate = {
+            let mut gates = self.0.lock().unwrap_or_else(|error| error.into_inner());
+            gates.retain(|_, gate| Arc::strong_count(gate) > 1);
+            Arc::clone(gates.entry(path).or_default())
+        };
+        Some(gate.lock_owned().await)
+    }
+}
+
+/// A session on a database file for the time of an operation. No other one
+/// opens on that file until it is closed.
+pub struct FileSession {
+    pub driver: Arc<dyn DataEngine>,
+    pub session: SessionId,
+    /// `None` when the session is one that was already open.
+    cleanup: Option<ConnectCleanup>,
+    _gate: Option<OwnedMutexGuard<()>>,
+}
+
+impl FileSession {
+    pub async fn close(mut self) {
+        if let Some(mut cleanup) = self.cleanup.take() {
+            let _ = self.driver.disconnect(self.session).await;
+            cleanup.disarm();
         }
     }
 }
@@ -117,6 +207,7 @@ pub struct ActiveSession {
 pub struct SessionManager {
     registry: Arc<DriverRegistry>,
     sessions: RwLock<HashMap<SessionId, ActiveSession>>,
+    files: FileGates,
 }
 
 /// Tauri event name for connection health changes.
@@ -134,6 +225,7 @@ impl SessionManager {
         Self {
             registry,
             sessions: RwLock::new(HashMap::new()),
+            files: FileGates::default(),
         }
     }
 
@@ -158,6 +250,7 @@ impl SessionManager {
             .ok_or_else(|| EngineError::driver_not_found(&config.driver))?;
 
         let test_future = async {
+            let _gate = self.files.enter(config).await;
             if let Some(ref proxy_config) = config.proxy {
                 let mut proxy_tunnel =
                     ProxyTunnel::open(proxy_config, &config.host, config.port).await?;
@@ -203,37 +296,20 @@ impl SessionManager {
         )
     )]
     pub async fn connect(&self, config: ConnectionConfig) -> EngineResult<SessionId> {
-        enforce_ssh_host_key_policy(&config)?;
-        enforce_supported_topology(&config)?;
-
         let driver = self
             .registry
             .get(&config.driver)
             .ok_or_else(|| EngineError::driver_not_found(&config.driver))?;
 
         let connect_future = async {
-            let mut effective_config = config.clone();
-
-            let proxy_tunnel = match config.proxy {
-                Some(ref proxy_config) => {
-                    let proxy_tunnel =
-                        ProxyTunnel::open(proxy_config, &config.host, config.port).await?;
-                    effective_config.host = "127.0.0.1".to_string();
-                    effective_config.port = proxy_tunnel.local_port();
-                    Some(proxy_tunnel)
-                }
-                None => None,
-            };
-
-            let tunnel = match config.ssh_tunnel {
-                Some(ref ssh_config) => {
-                    let tunnel = SshTunnel::open(ssh_config, &config.host, config.port).await?;
-                    effective_config.host = "127.0.0.1".to_string();
-                    effective_config.port = tunnel.local_port();
-                    Some(tunnel)
-                }
-                None => None,
-            };
+            let _gate = self.files.enter(&config).await;
+            let (
+                effective_config,
+                NetworkPath {
+                    tunnel,
+                    proxy_tunnel,
+                },
+            ) = open_network_path(&config).await?;
 
             let mut cleanup = ConnectCleanup {
                 driver: Arc::clone(&driver),
@@ -288,6 +364,55 @@ impl SessionManager {
                 timeout_ms: Self::CONNECT_TIMEOUT_MS,
             }),
         }
+    }
+
+    pub fn driver(&self, driver_id: &str) -> Option<Arc<dyn DataEngine>> {
+        self.registry.get(driver_id)
+    }
+
+    /// Opens the file of `config`, or borrows the session that already holds it
+    /// when the engine accepts only one. The session is listed nowhere.
+    pub async fn open_file(&self, config: &ConnectionConfig) -> EngineResult<FileSession> {
+        let driver = self
+            .registry
+            .get(&config.driver)
+            .ok_or_else(|| EngineError::driver_not_found(&config.driver))?;
+        let gate = self.files.enter(config).await;
+        if let Some(path) = locked_file(config) {
+            let sessions = self.sessions.read().await;
+            let open = sessions
+                .iter()
+                .find(|(_, session)| locked_file(&session.config).as_ref() == Some(&path));
+            if let Some((session, _)) = open {
+                return Ok(FileSession {
+                    driver,
+                    session: *session,
+                    cleanup: None,
+                    _gate: gate,
+                });
+            }
+        }
+        let session = driver.connect(config).await?;
+        Ok(FileSession {
+            cleanup: Some(ConnectCleanup {
+                driver: Arc::clone(&driver),
+                session_id: Some(session),
+            }),
+            driver,
+            session,
+            _gate: gate,
+        })
+    }
+
+    /// Sessions opened from a saved connection, whatever its workspace.
+    pub async fn sessions_of_connection(&self, connection_id: &str) -> Vec<SessionId> {
+        self.sessions
+            .read()
+            .await
+            .iter()
+            .filter(|(_, session)| session.saved_connection_id.as_deref() == Some(connection_id))
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     #[instrument(skip(self), fields(session_id = %session_id.0))]
@@ -504,13 +629,21 @@ impl SessionManager {
         environment: &str,
         read_only: bool,
     ) {
+        let mut changed = Vec::new();
         let mut sessions = self.sessions.write().await;
-        for session in sessions.values_mut() {
+        for (id, session) in sessions.iter_mut() {
             if session.saved_connection_id.as_deref() == Some(connection_id)
                 && session.workspace_id.as_deref() == Some(workspace_id)
             {
                 session.config.environment = environment.to_owned();
                 session.config.read_only = read_only;
+                changed.push((*id, session.config.driver.clone()));
+            }
+        }
+        drop(sessions);
+        for (id, driver_id) in changed {
+            if let Some(driver) = self.registry.get(&driver_id) {
+                driver.set_read_only(id, read_only).await;
             }
         }
     }

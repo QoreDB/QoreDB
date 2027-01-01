@@ -3,12 +3,10 @@
 use std::sync::Arc;
 
 use qore_core::DriverRegistry;
-#[cfg(any(feature = "driver-cassandra", feature = "driver-scylladb"))]
-use qore_drivers::drivers::cassandra::CassandraDriver;
-#[cfg(feature = "driver-snowflake")]
-use qore_drivers::drivers::snowflake::SnowflakeDriver;
 #[cfg(feature = "driver-bigquery")]
 use qore_drivers::drivers::bigquery::BigQueryDriver;
+#[cfg(any(feature = "driver-cassandra", feature = "driver-scylladb"))]
+use qore_drivers::drivers::cassandra::CassandraDriver;
 #[cfg(feature = "driver-clickhouse")]
 use qore_drivers::drivers::clickhouse::ClickHouseDriver;
 #[cfg(feature = "driver-cockroachdb")]
@@ -49,6 +47,8 @@ use qore_drivers::drivers::postgres::PostgresDriver;
     feature = "driver-valkey"
 ))]
 use qore_drivers::drivers::redis::RedisDriver;
+#[cfg(feature = "driver-snowflake")]
+use qore_drivers::drivers::snowflake::SnowflakeDriver;
 #[cfg(feature = "driver-sqlite")]
 use qore_drivers::drivers::sqlite::SqliteDriver;
 #[cfg(any(
@@ -64,6 +64,7 @@ use qore_drivers::drivers::timescaledb::TimescaleDbDriver;
 use qore_drivers::query_manager::QueryManager;
 use qore_drivers::session_manager::SessionManager;
 
+use crate::branches::BranchStore;
 use crate::cache::QueryCache;
 use crate::interceptor::InterceptorPipeline;
 use crate::license::LicenseManager;
@@ -82,6 +83,7 @@ pub struct ServiceContext {
     pub policy: SafetyPolicy,
     pub interceptor: Arc<InterceptorPipeline>,
     pub virtual_relations: Arc<VirtualRelationStore>,
+    pub branches: Arc<BranchStore>,
     pub vault_lock: VaultLock,
     pub license_manager: LicenseManager,
 }
@@ -172,6 +174,11 @@ impl ServiceContext {
             data_dir.join("virtual_relations"),
         ));
 
+        let branches = Arc::new(BranchStore::new(
+            data_dir.join("branches"),
+            default_provider(),
+        ));
+
         let _ = vault_lock.auto_unlock_if_no_password();
         let license_manager = LicenseManager::new(default_provider());
 
@@ -184,6 +191,7 @@ impl ServiceContext {
             policy,
             interceptor,
             virtual_relations,
+            branches,
             vault_lock,
             license_manager,
         }

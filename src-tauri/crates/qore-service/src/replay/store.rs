@@ -15,7 +15,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::types::{ReplaySet, ReplaySetSummary};
+use super::types::{REPLAY_SET_VERSION, ReplaySet, ReplaySetSummary};
 
 pub const SET_EXTENSION: &str = ".qreplay.json";
 pub const REPLAYS_DIR: &str = "replays";
@@ -132,7 +132,15 @@ impl ReplaySetStore {
         }
         let content =
             fs::read_to_string(&path).map_err(|e| format!("Failed to read replay set: {}", e))?;
-        serde_json::from_str(&content).map_err(|e| format!("Failed to parse replay set: {}", e))
+        let mut set: ReplaySet = serde_json::from_str(&content)
+            .map_err(|e| format!("Failed to parse replay set: {}", e))?;
+        if set.version < 2 {
+            for entry in set.entries.iter_mut().filter(|entry| entry.is_mutation) {
+                entry.expected.row_count = entry.expected.row_count.filter(|count| *count > 0);
+            }
+            set.version = REPLAY_SET_VERSION;
+        }
+        Ok(set)
     }
 
     /// Refuses to overwrite an existing set. Recording twice under the same
@@ -178,7 +186,7 @@ impl ReplaySetStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::replay::types::{ExpectedOutcome, REPLAY_SET_VERSION, ReplayEntry, ReplaySource};
+    use crate::replay::types::{ExpectedOutcome, ReplayEntry, ReplaySource};
 
     #[test]
     fn failed_publication_preserves_destination_and_cleans_temporary_file() {
@@ -252,6 +260,27 @@ mod tests {
                 },
             }],
         }
+    }
+
+    #[test]
+    fn a_write_recorded_by_an_older_version_has_no_row_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ReplaySetStore::new(dir.path());
+        let mut set = sample_set();
+        set.version = 1;
+        set.entries.push(set.entries[0].clone());
+        set.entries[1].is_mutation = true;
+        set.entries[1].expected.row_count = Some(0);
+        store.save("old", &set).unwrap();
+        let counts = |slug: &str| {
+            let set = store.load(slug).unwrap();
+            let counts = set.entries.iter().map(|entry| entry.expected.row_count);
+            counts.collect::<Vec<_>>()
+        };
+        assert_eq!(counts("old"), [Some(42), None]);
+        set.version = REPLAY_SET_VERSION;
+        store.save("new", &set).unwrap();
+        assert_eq!(counts("new"), [Some(42), Some(0)]);
     }
 
     #[test]

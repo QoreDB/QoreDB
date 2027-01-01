@@ -23,7 +23,9 @@ import {
 import type { Driver } from '@/lib/connection/drivers';
 import { generateDiffSqlPatch, getDiffSqlPatchBlocker } from '@/lib/diffSqlGenerator';
 import { type DiffResult, exportDiffAsCSV, exportDiffAsJSON } from '@/lib/diffUtils';
+import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
+import { saveTextFile } from '@/lib/saveTextFile';
 import type { Namespace } from '@/lib/tauri';
 
 interface DiffToolbarProps {
@@ -57,8 +59,8 @@ export function DiffToolbar({
     setExporting(true);
     try {
       const csv = exportDiffAsCSV(diffResult);
-      await downloadFile(csv, 'diff-export.csv', 'text/csv');
-      notify.success(t('diff.exportSuccess'));
+      if (await saveTextFile(csv, 'diff-export.csv', 'text/csv'))
+        notify.success(t('diff.exportSuccess'));
     } catch (err) {
       notify.error(t('diff.exportError'), err);
     } finally {
@@ -71,8 +73,8 @@ export function DiffToolbar({
     setExporting(true);
     try {
       const json = exportDiffAsJSON(diffResult);
-      await downloadFile(json, 'diff-export.json', 'application/json');
-      notify.success(t('diff.exportSuccess'));
+      if (await saveTextFile(json, 'diff-export.json', 'application/json'))
+        notify.success(t('diff.exportSuccess'));
     } catch (err) {
       notify.error(t('diff.exportError'), err);
     } finally {
@@ -121,10 +123,10 @@ export function DiffToolbar({
     try {
       const sql = buildSqlPatch();
       if (!sql) return;
-      await downloadFile(sql, 'diff-patch.sql', 'application/sql');
-      notify.success(t('diff.exportSuccess'));
+      if (await saveTextFile(sql, 'diff-patch.sql', 'application/sql'))
+        notify.success(t('diff.exportSuccess'));
     } catch (err) {
-      notify.error(err instanceof Error ? err.message : t('diff.exportError'), err);
+      notify.error(errorText(err, t('diff.exportError')), err);
     } finally {
       setExporting(false);
     }
@@ -138,7 +140,7 @@ export function DiffToolbar({
       await navigator.clipboard.writeText(sql);
       notify.success(t('common.copied'));
     } catch (err) {
-      notify.error(err instanceof Error ? err.message : t('diff.exportError'), err);
+      notify.error(errorText(err, t('diff.exportError')), err);
     }
   };
 
@@ -206,16 +208,4 @@ export function DiffToolbar({
       </div>
     </div>
   );
-}
-
-async function downloadFile(content: string, filename: string, mimeType: string) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }

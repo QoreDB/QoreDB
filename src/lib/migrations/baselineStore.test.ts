@@ -21,12 +21,15 @@ const file = (version: number) => JSON.stringify({ version, baselines: { shop: s
 
 describe('baseline files', () => {
   it('reads those of older versions, which stay without a format', () => {
-    expect(parseBaselineFile(file(1)).baselines).toEqual({ shop: snapshot });
+    expect(parseBaselineFile(file(1))?.baselines).toEqual({ shop: snapshot });
   });
 
-  it('ignores what it does not know', () => {
-    expect(parseBaselineFile(file(3)).baselines).toEqual({});
-    expect(parseBaselineFile('not json').baselines).toEqual({});
+  it('never replaces a file it cannot read', async () => {
+    expect(parseBaselineFile(file(3))).toBeNull();
+    vi.mocked(wsReadBaseline).mockResolvedValue('not json');
+    await loadBaselineFile('connection');
+    await expect(saveBaseline('connection', null, snapshot)).rejects.toThrow('baseline_unreadable');
+    expect(wsWriteBaseline).not.toHaveBeenCalled();
   });
 
   it('keeps an older snapshot as it was next to a new one', async () => {

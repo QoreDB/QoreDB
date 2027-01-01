@@ -13,7 +13,7 @@ use super::{SharedStateExt, parse_session_id};
 use crate::commands::confirmation::resolve_dangerous_acknowledgement;
 use crate::commands::stream_msg::StreamDispatcher;
 use crate::engine::{
-    TableSchema, sql_safety,
+    TableSchema,
     types::{
         CollectionList, CollectionListOptions, CreationOptions, EventList, EventListOptions,
         ForeignKey, Hypertable, Namespace, PaginatedQueryResult, QueryId, QueryResult, RoutineList,
@@ -27,6 +27,7 @@ use crate::plugins::runtime::{
     HookContext as PluginHookContext, PluginHost, PostExecuteResult, QueryReadPayload,
 };
 use qore_service::governance;
+use qore_sql::script_split::{StatementSpan, statement_spans};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 const READ_ONLY_BLOCKED: &str = "Operation blocked: read-only mode";
@@ -129,6 +130,20 @@ pub struct QueryResponse {
     pub truncated: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated_total: Option<u64>,
+    /// Messages sent on the stream channel, which the page may receive after
+    /// this answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streamed_messages: Option<u32>,
+    /// Whether the session has a transaction open, when the query opened or
+    /// ended one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transaction_active: Option<bool>,
+}
+
+/// The statements of an editor, cut where the engine cuts them.
+#[tauri::command(async)]
+pub fn split_statements(driver: String, sql: String) -> Vec<StatementSpan> {
+    statement_spans(&driver, &sql)
 }
 
 #[derive(Debug, Serialize)]
@@ -218,6 +233,8 @@ pub async fn execute_query(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             });
         }
         true
@@ -243,6 +260,8 @@ pub async fn execute_query(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             });
         }
     };
@@ -270,6 +289,8 @@ pub async fn execute_query(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             });
         }
     };
@@ -313,6 +334,8 @@ pub async fn execute_query(
             query_id: None,
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         });
     }
 
@@ -330,6 +353,8 @@ pub async fn execute_query(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             });
         }
     }
@@ -348,17 +373,14 @@ pub async fn execute_query(
     let query_id_str = query_id.0.to_string();
 
     let sql_statements = if is_sql_driver {
-        match sql_safety::split_sql_statements(driver.driver_id(), &query) {
-            Ok(statements) if statements.len() > 1 => Some(statements),
-            _ => None,
-        }
+        qore_sql::script_split::script_statements(driver.driver_id(), &query)
     } else if matches!(
         driver.driver_id().to_ascii_lowercase().as_str(),
         "elasticsearch" | "opensearch"
     ) {
         // Multi-request console: several `METHOD /path` blocks run sequentially,
         // each producing its own result tab (via the shared multi-statement path).
-        let blocks = qore_drivers::drivers::search_compat::split_requests(&query);
+        let blocks = qore_sql::search_console::split_requests(&query);
         (blocks.len() > 1).then_some(blocks)
     } else {
         None
@@ -409,21 +431,18 @@ pub async fn execute_query(
         );
     }
 
+    let mut stream_forwarder = None;
     let stream_sender = if should_stream {
-        let (sender, mut receiver) = tokio::sync::mpsc::channel(1024);
+        let (sender, receiver) = tokio::sync::mpsc::channel(1024);
         let qid_cloned = query_id_str.clone();
         let window_cloned = window.clone();
         let on_stream_cloned = on_stream.clone();
 
-        // A long-lived `StreamDispatcher` lets the buffer-capacity hint
-        // accumulate across batches and avoids the realloc cascade in rmp_serde.
-        tokio::spawn(async move {
-            let mut dispatcher =
-                StreamDispatcher::new(Some(&on_stream_cloned), &window_cloned, &qid_cloned);
-            while let Some(event) = receiver.recv().await {
-                dispatcher.dispatch(event);
-            }
-        });
+        stream_forwarder = Some(tokio::spawn(async move {
+            StreamDispatcher::new(Some(&on_stream_cloned), &window_cloned, &qid_cloned)
+                .forward(receiver)
+                .await
+        }));
         Some(sender)
     } else {
         None
@@ -476,6 +495,16 @@ pub async fn execute_query(
     )
     .await;
 
+    // A failed query does not wait: its rows are dropped by the page.
+    let streamed_messages = match stream_forwarder {
+        Some(forwarder) if outcome.success => Some(
+            forwarder
+                .await
+                .map_err(|e| format!("Result stream stopped: {e}"))?,
+        ),
+        _ => None,
+    };
+
     Ok(QueryResponse {
         success: outcome.success,
         result: outcome.result,
@@ -484,6 +513,8 @@ pub async fn execute_query(
         query_id: Some(query_id_str),
         truncated: outcome.truncated,
         truncated_total: outcome.truncated_total,
+        streamed_messages,
+        transaction_active: outcome.transaction_active,
     })
 }
 
@@ -517,6 +548,8 @@ pub async fn cancel_query(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             });
         }
     };
@@ -537,6 +570,8 @@ pub async fn cancel_query(
                     query_id: None,
                     truncated: None,
                     truncated_total: None,
+                    streamed_messages: None,
+                    transaction_active: None,
                 });
             }
         }
@@ -554,6 +589,8 @@ pub async fn cancel_query(
                 query_id: Some(query_id_str),
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             })
         }
         Err(e) => Ok(QueryResponse {
@@ -564,6 +601,8 @@ pub async fn cancel_query(
             query_id: Some(query_id_str),
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         }),
     }
 }
@@ -975,6 +1014,8 @@ pub async fn preview_table(
             query_id: None,
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         }),
         Err(e) => Ok(QueryResponse {
             extra_results: Vec::new(),
@@ -984,6 +1025,8 @@ pub async fn preview_table(
             query_id: None,
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         }),
     }
 }
@@ -1098,6 +1141,8 @@ pub async fn peek_foreign_key(
             query_id: None,
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         });
     }
 
@@ -1110,6 +1155,8 @@ pub async fn peek_foreign_key(
             query_id: None,
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         });
     }
 
@@ -1124,6 +1171,8 @@ pub async fn peek_foreign_key(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             });
         }
     };
@@ -1156,6 +1205,8 @@ pub async fn peek_foreign_key(
             query_id: None,
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         }),
         Ok(Err(e)) => Ok(QueryResponse {
             extra_results: Vec::new(),
@@ -1165,6 +1216,8 @@ pub async fn peek_foreign_key(
             query_id: None,
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         }),
         Err(timeout_msg) => Ok(QueryResponse {
             extra_results: Vec::new(),
@@ -1174,6 +1227,8 @@ pub async fn peek_foreign_key(
             query_id: None,
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         }),
     }
 }
@@ -1207,6 +1262,8 @@ pub async fn create_database(
             query_id: None,
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         });
     }
 
@@ -1221,6 +1278,8 @@ pub async fn create_database(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             });
         }
     };
@@ -1248,6 +1307,8 @@ pub async fn create_database(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             });
         }
     };
@@ -1303,6 +1364,8 @@ pub async fn create_database(
             query_id: None,
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         });
     }
 
@@ -1337,6 +1400,8 @@ pub async fn create_database(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             })
         }
         Err(e) => {
@@ -1360,6 +1425,8 @@ pub async fn create_database(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             })
         }
     }
@@ -1393,6 +1460,8 @@ pub async fn drop_database(
             query_id: None,
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         });
     }
 
@@ -1407,6 +1476,8 @@ pub async fn drop_database(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             });
         }
     };
@@ -1434,6 +1505,8 @@ pub async fn drop_database(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             });
         }
     };
@@ -1489,6 +1562,8 @@ pub async fn drop_database(
             query_id: None,
             truncated: None,
             truncated_total: None,
+            streamed_messages: None,
+            transaction_active: None,
         });
     }
 
@@ -1521,6 +1596,8 @@ pub async fn drop_database(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             })
         }
         Err(e) => {
@@ -1544,6 +1621,8 @@ pub async fn drop_database(
                 query_id: None,
                 truncated: None,
                 truncated_total: None,
+                streamed_messages: None,
+                transaction_active: None,
             })
         }
     }

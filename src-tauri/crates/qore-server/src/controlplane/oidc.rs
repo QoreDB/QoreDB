@@ -92,9 +92,14 @@ impl OidcProvider {
         })
     }
 
+    pub fn is_https(&self) -> bool {
+        self.config.redirect_uri.starts_with("https://")
+    }
+
     /// Builds the IdP authorization URL and stores the PKCE verifier + nonce
-    /// keyed by the CSRF `state` for the callback to consume.
-    pub fn start(&self) -> Result<String, String> {
+    /// keyed by the CSRF `state` for the callback to consume. Returns the URL
+    /// and that state, which the browser must bring back.
+    pub fn start(&self) -> Result<(String, String), String> {
         let verifier = random_token(32);
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         let state = random_token(24);
@@ -128,7 +133,7 @@ impl OidcProvider {
             ],
         )
         .map_err(|e| e.to_string())?;
-        Ok(url.to_string())
+        Ok((url.to_string(), state))
     }
 
     /// Exchanges the authorization code, validates the id_token against the
@@ -189,6 +194,7 @@ impl OidcProvider {
         #[derive(Deserialize)]
         struct IdClaims {
             email: Option<String>,
+            email_verified: Option<serde_json::Value>,
             nonce: Option<String>,
         }
         let data =
@@ -197,6 +203,9 @@ impl OidcProvider {
         if data.claims.nonce.as_deref() != Some(pending.nonce.as_str()) {
             return Err("nonce mismatch".to_string());
         }
+        if is_refuted(data.claims.email_verified.as_ref()) {
+            return Err("the provider has not verified this email".to_string());
+        }
         data.claims
             .email
             .filter(|e| !e.is_empty())
@@ -204,8 +213,30 @@ impl OidcProvider {
     }
 }
 
+/// Some providers leave the claim out, and some send it as a text. An address
+/// that its owner never confirmed must not open the account of another.
+fn is_refuted(email_verified: Option<&serde_json::Value>) -> bool {
+    email_verified.is_some_and(|claim| *claim != true && *claim != "true")
+}
+
 pub fn random_token(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     rand::thread_rng().fill_bytes(&mut buf);
     URL_SAFE_NO_PAD.encode(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_unverified_email_is_refused() {
+        for claim in [json!(false), json!("false"), json!(null)] {
+            assert!(is_refuted(Some(&claim)), "{claim}");
+        }
+        for claim in [None, Some(json!(true)), Some(json!("true"))] {
+            assert!(!is_refuted(claim.as_ref()), "{claim:?}");
+        }
+    }
 }

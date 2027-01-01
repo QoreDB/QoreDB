@@ -27,6 +27,7 @@ use super::types::{
     RULE_ALERT_ERROR_RATE, RULE_ALERT_SLOW_QUERIES, RULE_N_PLUS_ONE, SafetyCheckResult, SafetyRule,
     SlowQueryEntry,
 };
+use qore_drivers::mongo_safety;
 use qore_sql::safety::{SqlOperationKind, SqlSafetyAnalysis};
 
 pub type AlertSink = Arc<dyn Fn(InterceptorAlert) + Send + Sync>;
@@ -251,22 +252,7 @@ impl InterceptorPipeline {
             driver_id.to_ascii_lowercase().as_str(),
             "mongodb" | "documentdb"
         ) {
-            let query_lower = query.to_lowercase();
-            if query_lower.contains("find") || query_lower.contains("aggregate") {
-                QueryOperationType::Select
-            } else if query_lower.contains("insert") {
-                QueryOperationType::Insert
-            } else if query_lower.contains("update") {
-                QueryOperationType::Update
-            } else if query_lower.contains("delete") || query_lower.contains("remove") {
-                QueryOperationType::Delete
-            } else if query_lower.contains("drop") {
-                QueryOperationType::Drop
-            } else if query_lower.contains("create") {
-                QueryOperationType::Create
-            } else {
-                QueryOperationType::Other
-            }
+            classify_mongo_operation(query)
         } else {
             self.classify_sql_operation(query)
         }
@@ -554,5 +540,48 @@ fn upsert_builtin_override(overrides: &mut Vec<BuiltinRuleOverride>, rule_id: &s
             id: rule_id.to_string(),
             enabled,
         });
+    }
+}
+
+fn classify_mongo_operation(query: &str) -> QueryOperationType {
+    let Some(operation) = mongo_safety::operation(query) else {
+        return QueryOperationType::Other;
+    };
+    let is_write = mongo_safety::classify(query) == mongo_safety::MongoQueryClass::Mutation;
+    match operation.as_str() {
+        "findoneandupdate" | "findoneandreplace" | "findandmodify" | "replaceone" | "bulkwrite" => {
+            QueryOperationType::Update
+        }
+        "findoneanddelete" | "remove" => QueryOperationType::Delete,
+        "renamecollection" => QueryOperationType::Alter,
+        "mapreduce" => QueryOperationType::Other,
+        name if name.starts_with("insert") => QueryOperationType::Insert,
+        name if name.starts_with("update") => QueryOperationType::Update,
+        name if name.starts_with("delete") => QueryOperationType::Delete,
+        name if name.starts_with("drop") => QueryOperationType::Drop,
+        name if name.starts_with("create") => QueryOperationType::Create,
+        // `$out` and `$merge`.
+        "aggregate" if is_write => QueryOperationType::Insert,
+        _ => QueryOperationType::Select,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mongo_operation_is_the_method_that_is_called() {
+        use QueryOperationType::*;
+        for (query, expected) in [
+            ("db.findings.deleteMany({})", Delete),
+            ("db.users.find({note: 'drop'})", Select),
+            ("db.users.findOneAndDelete({})", Delete),
+            ("db.finders.drop()", Drop),
+            (r#"{"operation":"updateMany","collection":"found"}"#, Update),
+            (r#"{"collection":"created","query":{}}"#, Select),
+        ] {
+            assert_eq!(classify_mongo_operation(query), expected, "{query}");
+        }
     }
 }

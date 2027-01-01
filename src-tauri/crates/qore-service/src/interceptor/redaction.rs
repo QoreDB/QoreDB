@@ -72,7 +72,9 @@ pub fn redact_query_forced(query: &str, driver_id: &str) -> String {
     let base = match driver_id.to_lowercase().as_str() {
         "mongodb" | "mongo" | "documentdb" => redact_mongo(query),
         "redis" | "valkey" | "dragonfly" | "keydb" | "garnet" => redact_redis(query),
-        _ => redact_sql(query),
+        // Requests of a search engine are JSON.
+        "elasticsearch" | "opensearch" => redact_mongo(query),
+        _ => redact_sql(query, driver_id),
     };
 
     apply_custom_patterns(&base)
@@ -96,33 +98,166 @@ pub fn redact_query_literals(query: &str) -> String {
     if !is_redaction_enabled() {
         return query.to_string();
     }
-    apply_custom_patterns(&redact_sql(query))
+    apply_custom_patterns(&redact_sql(query, ""))
 }
 
-fn redact_sql(query: &str) -> String {
+const SECRET_NAMES: &str =
+    r"password|passwd|pwd|secret|token|api[_\-]?key|access[_\-]?key|credentials|authorization";
+
+/// Literals first: once they are gone, nothing they hold can hide the end of
+/// one, or the end of a secret that follows.
+fn redact_sql(query: &str, driver_id: &str) -> String {
     static PATTERNS: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     let patterns = PATTERNS.get_or_init(|| {
         vec![
             // Connection strings with credentials
             (
-                Regex::new(r"(?i)((?:postgres|mysql|mongodb|redis|rediss)://)([^@\s]+)@").unwrap(),
+                Regex::new(
+                    r#"(?i)((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|mssql|sqlserver|clickhouse|oracle|amqps?|https?)://)[^\s/'"]*@"#,
+                )
+                .unwrap(),
                 "${1}***@",
             ),
             // Secret assignments: password=xxx, token=xxx, api_key=xxx, etc.
             (
-                Regex::new(r"(?i)(password|passwd|secret|token|api[_\-]?key)\s*=\s*\S+").unwrap(),
+                Regex::new(&format!(
+                    r#"(?i)({SECRET_NAMES})\s*=\s*(?:"[^"]*"|'[^']*'|[^\s,;)]+)"#
+                ))
+                .unwrap(),
                 "${1}=***",
             ),
-            // SQL string literals: 'value' → '[REDACTED]' (handles doubled quotes '')
-            (Regex::new(r"'(?:''|[^'])*'").unwrap(), "'[REDACTED]'"),
         ]
     });
 
-    let mut result = query.to_string();
+    let mut result = redact_literals(query, driver_id);
     for (re, replacement) in patterns.iter() {
         result = re.replace_all(&result, *replacement).into_owned();
     }
     result
+}
+
+fn redact_literals(query: &str, driver_id: &str) -> String {
+    let driver = driver_id.to_ascii_lowercase();
+    let is_mysql = matches!(
+        driver.as_str(),
+        "mysql" | "mariadb" | "planetscale" | "tidb" | "starrocks" | "doris" | "singlestore"
+    );
+    let reads_backslashes = is_mysql
+        || matches!(
+            driver.as_str(),
+            "clickhouse" | "snowflake" | "bigquery" | "databricks"
+        );
+    let quotes_strings_twice = is_mysql || matches!(driver.as_str(), "bigquery" | "databricks");
+
+    let mut out = String::with_capacity(query.len());
+    let mut i = 0;
+    while let Some(ch) = query[i..].chars().next() {
+        let rest = &query[i..];
+        let end = match ch {
+            '\'' | '"' | '`' => {
+                let is_escape_string = ch == '\'' && ends_with_escape_prefix(&query[..i]);
+                let backslash = ch != '`' && (reads_backslashes || is_escape_string);
+                let end = end_of_quoted(rest, ch, backslash);
+                match ch == '\'' || (ch == '"' && quotes_strings_twice) {
+                    true => out.push_str(&format!("{ch}[REDACTED]{ch}")),
+                    false => out.push_str(&rest[..end]),
+                }
+                end
+            }
+            '-' if rest.starts_with("--") => {
+                let end = rest.find('\n').unwrap_or(rest.len());
+                out.push_str(&redact_comment(&rest[..end]));
+                end
+            }
+            '/' if rest.starts_with("/*") => {
+                let end = rest.find("*/").map_or(rest.len(), |at| at + 2);
+                out.push_str(&redact_comment(&rest[..end]));
+                end
+            }
+            '$' if !is_mysql && !ends_with_word(&query[..i]) => match dollar_tag(rest) {
+                Some(tag) => {
+                    let body = &rest[tag.len()..];
+                    let length = body.find(tag).unwrap_or(body.len());
+                    let is_code = holds_code(&query[..i]);
+                    out.push_str(tag);
+                    match is_code {
+                        true => out.push_str(&redact_literals(&body[..length], driver_id)),
+                        false => out.push_str("[REDACTED]"),
+                    }
+                    out.push_str(tag);
+                    (tag.len() + length + tag.len()).min(rest.len())
+                }
+                None => {
+                    out.push('$');
+                    1
+                }
+            },
+            _ => {
+                out.push(ch);
+                ch.len_utf8()
+            }
+        };
+        i += end;
+    }
+    out
+}
+
+/// An apostrophe in a comment opens nothing, but a query put in comments still
+/// holds its values.
+fn redact_comment(comment: &str) -> String {
+    static LITERAL: OnceLock<Regex> = OnceLock::new();
+    LITERAL
+        .get_or_init(|| Regex::new(r"'(?:''|[^'])*'").unwrap())
+        .replace_all(comment, "'[REDACTED]'")
+        .into_owned()
+}
+
+fn end_of_quoted(text: &str, quote: char, backslash: bool) -> usize {
+    let mut chars = text.char_indices().skip(1).peekable();
+    while let Some((at, ch)) = chars.next() {
+        if ch == '\\' && backslash {
+            chars.next();
+        } else if ch == quote {
+            match chars.peek() {
+                Some((_, next)) if *next == quote => {
+                    chars.next();
+                }
+                _ => return at + ch.len_utf8(),
+            }
+        }
+    }
+    text.len()
+}
+
+fn ends_with_word(before: &str) -> bool {
+    before.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+}
+
+/// PostgreSQL's `E'...'`, which reads backslashes.
+fn ends_with_escape_prefix(before: &str) -> bool {
+    before
+        .strip_suffix(['e', 'E'])
+        .is_some_and(|start| !ends_with_word(start))
+}
+
+fn dollar_tag(text: &str) -> Option<&str> {
+    let length = text[1..].find('$')?;
+    let name = &text[1..1 + length];
+    let is_name = !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+    is_name.then(|| &text[..length + 2])
+}
+
+/// Whether the text opened here is the body of a function or of a `DO` block,
+/// worth keeping in the journal, and not a value.
+fn holds_code(before: &str) -> bool {
+    let mut words = before.split_whitespace().rev();
+    let last = words.next().unwrap_or_default();
+    last.eq_ignore_ascii_case("AS")
+        || last.eq_ignore_ascii_case("DO")
+        || words
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("LANGUAGE"))
 }
 
 fn redact_mongo(query: &str) -> String {
@@ -133,19 +268,19 @@ fn redact_mongo(query: &str) -> String {
 
     let field_pattern = FIELD_PATTERN.get_or_init(|| {
         Regex::new(
-            r#"(?i)(["'](?:password|passwd|secret|token|api[_\-]?key|credentials|authorization|auth)["'])\s*:\s*"(?:\\.|[^"\\])*""#,
+            r#"(?i)(["'](?:password|passwd|pwd|secret|token|api[_\-]?key|access[_\-]?key|credentials|authorization|auth)["'])\s*:\s*"(?:\\.|[^"\\])*""#,
         )
         .unwrap()
     });
     let field_pattern_single = FIELD_PATTERN_SINGLE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(["'](?:password|passwd|secret|token|api[_\-]?key|credentials|authorization|auth)["'])\s*:\s*'(?:\\.|[^'\\])*'"#,
+            r#"(?i)(["'](?:password|passwd|pwd|secret|token|api[_\-]?key|access[_\-]?key|credentials|authorization|auth)["'])\s*:\s*'(?:\\.|[^'\\])*'"#,
         )
         .unwrap()
     });
     let bare_key_pattern = BARE_KEY_PATTERN.get_or_init(|| {
         Regex::new(
-            r#"(?i)\b(password|passwd|secret|token|api[_\-]?key|credentials|authorization|auth)\s*:\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"#,
+            r#"(?i)\b(password|passwd|pwd|secret|token|api[_\-]?key|access[_\-]?key|credentials|authorization|auth)\s*:\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"#,
         )
         .unwrap()
     });
@@ -200,21 +335,45 @@ fn redact_redis_line(line: &str) -> String {
             }
             out
         }
+        // HELLO <version> AUTH <user> <password>, MIGRATE … AUTH <password>
+        "HELLO" | "MIGRATE" => {
+            let secrets = tokens
+                .iter()
+                .position(|t| t.eq_ignore_ascii_case("AUTH") || t.eq_ignore_ascii_case("AUTH2"))
+                .map_or(tokens.len(), |at| at + 1);
+            let count = match cmd == "MIGRATE" && tokens[secrets - 1].len() == 4 {
+                true => 1,
+                false => 2,
+            };
+            let hidden = secrets..secrets + count;
+            tokens
+                .iter()
+                .enumerate()
+                .map(|(at, token)| match hidden.contains(&at) {
+                    true => "***".to_string(),
+                    false => token.clone(),
+                })
+                .collect()
+        }
         // CONFIG SET <key> <value> — redact value when key is sensitive.
         "CONFIG" if tokens.len() >= 4 && tokens[1].eq_ignore_ascii_case("SET") => {
-            let key = tokens[2].to_lowercase();
-            if matches!(
-                key.as_str(),
-                "requirepass" | "masterauth" | "masteruser" | "tls-key-file-pass"
-            ) {
-                let mut out = vec![tokens[0].clone(), tokens[1].clone(), tokens[2].clone()];
-                for _ in 3..tokens.len() {
-                    out.push("***".to_string());
+            // Redis 7 sets several at once.
+            let mut out = tokens.clone();
+            for at in (2..tokens.len()).step_by(2) {
+                let key = tokens[at].trim_matches(['"', '\'']).to_lowercase();
+                let is_secret = matches!(
+                    key.as_str(),
+                    "requirepass"
+                        | "masterauth"
+                        | "masteruser"
+                        | "tls-key-file-pass"
+                        | "tls-client-key-file-pass"
+                );
+                if is_secret && at + 1 < out.len() {
+                    out[at + 1] = "***".to_string();
                 }
-                out
-            } else {
-                tokens.clone()
             }
+            out
         }
         // Lua scripts may embed secrets; collapse the body.
         "EVAL" | "EVALSHA" => {
@@ -341,6 +500,71 @@ mod tests {
         let q = "SET password=hunter2";
         let r = redact_query(q, "postgres");
         assert_eq!(r, "SET password=***");
+    }
+
+    #[test]
+    fn sql_secrets_do_not_survive_the_way_they_are_written() {
+        let _guard = reset();
+        for (driver, query, expected) in [
+            (
+                "mysql",
+                r#"ALTER USER a IDENTIFIED BY "hunter2""#,
+                r#"ALTER USER a IDENTIFIED BY "[REDACTED]""#,
+            ),
+            (
+                "mysql",
+                r"SELECT 'it\'s hunter2', `it's`, 'x'",
+                "SELECT '[REDACTED]', `it's`, '[REDACTED]'",
+            ),
+            (
+                "postgres",
+                r"SELECT 'C:\', E'it\'s hunter2', 'x'",
+                "SELECT '[REDACTED]', E'[REDACTED]', '[REDACTED]'",
+            ),
+            (
+                "postgres",
+                "SET password = 'hunter2 and more'",
+                "SET password=***",
+            ),
+            (
+                "postgres",
+                r#"SELECT "it's", 'hunter2' -- don't"#,
+                r#"SELECT "it's", '[REDACTED]' -- don't"#,
+            ),
+            (
+                "postgres",
+                "ALTER ROLE a PASSWORD $$hunter2$$",
+                "ALTER ROLE a PASSWORD $$[REDACTED]$$",
+            ),
+            (
+                "postgres",
+                "DO $x$ BEGIN PERFORM f('hunter2'); END $x$; SELECT $1",
+                "DO $x$ BEGIN PERFORM f('[REDACTED]'); END $x$; SELECT $1",
+            ),
+            (
+                "postgres",
+                "-- postgresql://me:p@hunter2@host/db",
+                "-- postgresql://***@host/db",
+            ),
+            (
+                "elasticsearch",
+                r#"{"doc":{"password":"hunter2","city":"Paris"}}"#,
+                r#"{"doc":{"password": "[REDACTED]","city":"Paris"}}"#,
+            ),
+            (
+                "redis",
+                "HELLO 3 AUTH me hunter2 SETNAME x",
+                "HELLO 3 AUTH *** *** SETNAME x",
+            ),
+            (
+                "redis",
+                r#"CONFIG SET maxmemory 1mb "requirepass" hunter2"#,
+                r#"CONFIG SET maxmemory 1mb "requirepass" ***"#,
+            ),
+            ("redis", "HELLO 3", "HELLO 3"),
+        ] {
+            assert_eq!(redact_query(query, driver), expected, "{driver}");
+        }
     }
 
     #[test]

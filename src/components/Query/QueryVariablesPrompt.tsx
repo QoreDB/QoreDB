@@ -20,6 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import type { Driver } from '@/lib/connection/drivers';
 import { extractVariableReferences, substituteVariables } from '@/lib/notebook/notebookVariables';
 import type { QueryVariable } from '@/lib/query/queryLibrary';
 
@@ -29,6 +30,7 @@ interface QueryVariablesPromptProps {
   title: string;
   query: string;
   variables?: Record<string, QueryVariable>;
+  driver?: Driver | string;
   /** Receives the query with all placeholders substituted. */
   onSubmit: (resolvedQuery: string) => void;
 }
@@ -53,6 +55,7 @@ export function QueryVariablesPrompt({
   title,
   query,
   variables,
+  driver,
   onSubmit,
 }: QueryVariablesPromptProps) {
   const { t } = useTranslation();
@@ -77,7 +80,7 @@ export function QueryVariablesPrompt({
     for (const def of definitions) {
       resolved[def.name] = { ...def, currentValue: values[def.name] };
     }
-    onSubmit(substituteVariables(query, resolved));
+    onSubmit(substituteVariables(query, resolved, driver));
     onOpenChange(false);
   }
 

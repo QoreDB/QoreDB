@@ -14,8 +14,10 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { DatabaseBrowserTab } from '@/components/Browser/DatabaseBrowser';
 import type { TableBrowserTab } from '@/components/Browser/TableBrowser';
+import { useBranches } from '@/hooks/useBranches';
 import { useRecovery } from '@/hooks/useRecovery';
 import { useSavedConnections } from '@/hooks/useSavedConnections';
+import { describeBranchError } from '@/lib/branches';
 import { Driver } from '@/lib/connection/drivers';
 import {
   type CrashRecoverySnapshot,
@@ -25,20 +27,24 @@ import { shouldSaveQueryDrafts } from '@/lib/diagnostics/crashRecoverySettings';
 import { UI_EVENT_CONNECTIONS_CHANGED, UI_EVENT_WORKSPACE_CHANGED } from '@/lib/events/uiEvents';
 import { notify } from '@/lib/notify';
 import { isOnboardingCompleted } from '@/lib/onboardingState';
+import { isSessionWorking } from '@/lib/sessionActivity';
+import { confirmSessionEnd } from '@/lib/sessionEnd';
 import {
   handleCloseConnectionModal as closeConnectionModal,
   setSettingsOpen,
 } from '@/lib/stores/modalStore';
+import { getTransactionState } from '@/lib/stores/transactionStore';
 import { setUpdateAvailable } from '@/lib/stores/updateStore';
 import type { OpenTab } from '@/lib/tabs';
 import {
+  type Branch,
   type ConnectionHealth,
   type ConnectionHealthEvent,
   connectSavedConnection,
   type DriverCapabilities,
   disconnect,
+  findConnection,
   getDriverInfo,
-  listSavedConnections,
   type SavedConnection,
 } from '@/lib/tauri';
 import { isWeb, listen, type UnlistenFn } from '@/lib/transport';
@@ -104,6 +110,7 @@ export interface SessionContextValue {
   connectionHealth: ConnectionHealth;
   hasConnections: boolean;
   savedConnections: SavedConnection[];
+  branches: Branch[];
   sidebarRefreshTrigger: number;
   schemaRefreshTrigger: number;
   recovery: ReturnType<typeof useRecovery>;
@@ -164,6 +171,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const recovery = useRecovery();
 
   const { connections: savedConnections } = useSavedConnections(sidebarRefreshTrigger);
+  const branches = useBranches();
   const hasConnections = savedConnections.length > 0;
 
   useEffect(() => {
@@ -286,7 +294,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       tabs: tabs.flatMap(tab => {
         // schema-diff tabs hold two connection ids that aren't persisted here, so
         // they can't be meaningfully restored — treat them as transient like plugin-output.
-        if (tab.type === 'plugin-output' || tab.type === 'schema-diff') return [];
+        // A branch-changes tab reopens from its branch.
+        if (
+          tab.type === 'plugin-output' ||
+          tab.type === 'schema-diff' ||
+          tab.type === 'branch-changes'
+        ) {
+          return [];
+        }
         return [
           {
             id: tab.id,
@@ -294,6 +309,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             title: tab.title,
             namespace: tab.namespace,
             tableName: tab.tableName,
+            notebookPath: tab.notebookPath,
+            connectionId: tab.connectionId,
           },
         ];
       }),
@@ -336,6 +353,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setSchemaRefreshTrigger(prev => prev + 1);
   }, []);
 
+  /** The tabs stay, with what they were editing. */
+  const closeSession = useCallback(() => {
+    sessionIdRef.current = null;
+    setSessionId(null);
+    setActiveConnection(null);
+    setDriverCapabilities(null);
+    setConnectionHealth('healthy');
+    setCurrentConnectionId(null);
+  }, [setCurrentConnectionId]);
+
   const disconnectActiveConnection = useCallback(async (): Promise<boolean> => {
     if (!sessionId) return true;
 
@@ -356,14 +383,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
     if (sessionIdRef.current !== currentSessionId) return false;
 
-    sessionIdRef.current = null;
-    setSessionId(null);
-    setActiveConnection(null);
-    setDriverCapabilities(null);
-    setConnectionHealth('healthy');
-    setCurrentConnectionId(null);
+    closeSession();
     return true;
-  }, [sessionId, setCurrentConnectionId]);
+  }, [closeSession, sessionId]);
 
   useEffect(() => {
     if (!sessionId) return;
@@ -372,6 +394,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const scheduleDisconnect = () => {
       window.clearTimeout(timeoutId);
       timeoutId = window.setTimeout(() => {
+        // Disconnecting would interrupt a query or an export, or roll back what
+        // waits for a Commit.
+        if (isSessionWorking(sessionId) || getTransactionState(sessionId).active) {
+          scheduleDisconnect();
+          return;
+        }
         void disconnectActiveConnection().then(disconnected => {
           if (disconnected) notify.info(t('status.disconnectedAfterIdle'));
         });
@@ -442,17 +470,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (targetTabId) setActiveTabIdAction(targetTabId);
         return true;
       }
+      if (!(await confirmSessionEnd(sessionId, t))) return false;
       try {
-        const cached = savedConnections.find(c => c.id === connectionId);
         const connection =
-          cached ?? (await listSavedConnections(projectId)).find(c => c.id === connectionId);
+          savedConnections.find(c => c.id === connectionId) ??
+          (await findConnection(projectId, connectionId));
         if (!connection) {
           notify.error(t('sidebar.connectError'));
           return false;
         }
         const result = await connectSavedConnection(projectId, connection.id);
         if (!result.success || !result.session_id) {
-          notify.error(t('sidebar.connectionToFailed', { name: connection.name }), result.error);
+          notify.error(
+            t('sidebar.connectionToFailed', { name: connection.name }),
+            result.error && describeBranchError(t, result.error)
+          );
+          return false;
+        }
+        if (targetTabId && activeTabIdRef.current !== targetTabId) {
+          // The user has gone to another tab in the meantime.
+          await disconnect(result.session_id).catch(err =>
+            console.warn('Failed to close a session no longer wanted', err)
+          );
           return false;
         }
         const previousSessionId = sessionId;
@@ -540,9 +579,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               } catch (err) {
                 console.warn('Failed to disconnect previous session after reconnect failure', err);
               }
-              setSessionId(null);
-              setActiveConnection(null);
-              resetTabs({ currentConnectionId: null });
+              closeSession();
             }
           } catch (err) {
             if (attemptId !== reconnectAttemptRef.current) return;
@@ -556,14 +593,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
                 disconnectErr
               );
             }
-            setSessionId(null);
-            setActiveConnection(null);
-            resetTabs();
+            closeSession();
           }
         })();
       }
     },
-    [activeConnection, handleConnected, projectId, resetTabs, sessionId, t]
+    [activeConnection, closeSession, handleConnected, projectId, sessionId, t]
   );
 
   const value = useMemo<SessionContextValue>(
@@ -575,6 +610,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       connectionHealth,
       hasConnections,
       savedConnections,
+      branches,
       sidebarRefreshTrigger,
       schemaRefreshTrigger,
       recovery,
@@ -595,6 +631,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       connectionHealth,
       hasConnections,
       savedConnections,
+      branches,
       sidebarRefreshTrigger,
       schemaRefreshTrigger,
       recovery,

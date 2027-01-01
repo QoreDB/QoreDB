@@ -2,12 +2,11 @@
 
 //! Statement splitter for migration scripts.
 //!
-//! Unlike [`crate::safety::split_sql_statements`], which round-trips through
-//! sqlparser and therefore re-renders the SQL, this splitter returns borrowed
-//! slices of the original script. Migrations are hand-written SQL that must
-//! reach the database exactly as authored — comments, casing and formatting
-//! included. Constructs that cannot be split safely are rejected rather than
-//! guessed at.
+//! Migrations are hand-written SQL that must reach the database exactly as
+//! authored, so the splitter returns slices of the original script. Constructs
+//! that cannot be split safely are rejected rather than guessed at;
+//! [`crate::script_split`] does its best with them for the editor and imports.
+//! Both share the lexical rules below.
 
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -64,21 +63,31 @@ impl SplitError {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct SplitDialect {
+pub(crate) struct SplitDialect {
     dollar_quoting: bool,
     backtick_ident: bool,
     /// SQL Server only: elsewhere `a[1]` is an array index, not a quoted identifier.
     bracket_ident: bool,
-    go_batch: bool,
+    pub(crate) go_batch: bool,
     /// Postgres `E'…'`: backslash escapes, opt-in per literal.
     e_strings: bool,
     hash_comment: bool,
     /// MySQL needs whitespace after `--`; `SELECT 1--2` is arithmetic, not a comment.
     dash_comment_needs_space: bool,
     nested_block_comments: bool,
+    /// `//` comments, as in Snowflake and CQL.
+    slash_comment: bool,
+    /// Backslash escapes in every quoted text.
+    pub(crate) backslash_escapes: bool,
+    /// BigQuery `'''…'''` and `"""…"""`.
+    triple_quotes: bool,
+    /// MySQL runs what is inside `/*! … */`.
+    pub(crate) executable_comments: bool,
+    /// TiDB also runs what is inside `/*T! … */`.
+    tidb_comments: bool,
 }
 
-fn dialect_for(driver_id: &str) -> SplitDialect {
+pub(crate) fn dialect_for(driver_id: &str) -> SplitDialect {
     let base = SplitDialect {
         dollar_quoting: false,
         backtick_ident: false,
@@ -88,21 +97,27 @@ fn dialect_for(driver_id: &str) -> SplitDialect {
         hash_comment: false,
         dash_comment_needs_space: false,
         nested_block_comments: false,
+        slash_comment: false,
+        backslash_escapes: false,
+        triple_quotes: false,
+        executable_comments: false,
+        tidb_comments: false,
     };
     match driver_id.to_ascii_lowercase().as_str() {
-        "postgres" | "cockroachdb" | "timescaledb" | "supabase" | "neon" | "yugabytedb" => {
-            SplitDialect {
-                dollar_quoting: true,
-                e_strings: true,
-                nested_block_comments: true,
-                ..base
-            }
-        }
+        "postgres" | "postgresql" | "cockroachdb" | "cockroach" | "timescaledb" | "supabase"
+        | "neon" | "yugabytedb" | "duckdb" | "motherduck" => SplitDialect {
+            dollar_quoting: true,
+            e_strings: true,
+            nested_block_comments: true,
+            ..base
+        },
         "mysql" | "mariadb" | "planetscale" | "tidb" | "starrocks" | "doris" | "singlestore" => {
             SplitDialect {
                 backtick_ident: true,
                 hash_comment: true,
                 dash_comment_needs_space: true,
+                executable_comments: true,
+                tidb_comments: driver_id.eq_ignore_ascii_case("tidb"),
                 ..base
             }
         }
@@ -114,6 +129,32 @@ fn dialect_for(driver_id: &str) -> SplitDialect {
         "sqlserver" | "mssql" | "azuresql" | "synapse" => SplitDialect {
             bracket_ident: true,
             go_batch: true,
+            nested_block_comments: true,
+            ..base
+        },
+        "clickhouse" => SplitDialect {
+            dollar_quoting: true,
+            nested_block_comments: true,
+            backtick_ident: true,
+            backslash_escapes: true,
+            ..base
+        },
+        "snowflake" => SplitDialect {
+            dollar_quoting: true,
+            backslash_escapes: true,
+            slash_comment: true,
+            ..base
+        },
+        "bigquery" => SplitDialect {
+            backtick_ident: true,
+            backslash_escapes: true,
+            triple_quotes: true,
+            hash_comment: true,
+            ..base
+        },
+        "cassandra" => SplitDialect {
+            dollar_quoting: true,
+            slash_comment: true,
             ..base
         },
         _ => base,
@@ -141,22 +182,121 @@ fn is_e_string(bytes: &[u8], i: usize) -> bool {
 
 /// Skips past an opaque region (string, comment, quoted identifier, dollar-quote)
 /// starting at `i`. Returns the next offset, or `None` when `i` opens nothing.
-fn skip_opaque(bytes: &[u8], i: usize, d: SplitDialect) -> Result<Option<usize>, SplitError> {
+pub(crate) fn skip_opaque(
+    bytes: &[u8],
+    i: usize,
+    d: SplitDialect,
+) -> Result<Option<usize>, SplitError> {
     let len = bytes.len();
+    if let Some(end) = comment_end(bytes, i, d)? {
+        return Ok(Some(end));
+    }
     match bytes[i] {
-        b'-' if is_dash_comment(bytes, i, d) => Ok(Some(skip_to_eol(bytes, i))),
-        b'#' if d.hash_comment => Ok(Some(skip_to_eol(bytes, i))),
-        b'/' if i + 1 < len && bytes[i + 1] == b'*' => skip_block_comment(bytes, i, d).map(Some),
+        quote @ (b'\'' | b'"') if d.triple_quotes && bytes[i..].starts_with(&[quote; 3]) => {
+            skip_triple_quoted(bytes, i, quote).map(Some)
+        }
+        b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+            skip_executable_comment(bytes, i, d).map(Some)
+        }
         b'\'' => {
-            let escapes = d.e_strings && is_e_string(bytes, i);
+            let escapes = d.backslash_escapes || (d.e_strings && is_e_string(bytes, i));
             skip_quoted(bytes, i, b'\'', escapes).map(Some)
         }
-        b'"' => skip_quoted(bytes, i, b'"', false).map(Some),
+        b'"' => skip_quoted(bytes, i, b'"', d.backslash_escapes).map(Some),
         b'`' if d.backtick_ident => skip_quoted(bytes, i, b'`', false).map(Some),
         b'[' if d.bracket_ident => skip_bracket(bytes, i).map(Some),
         b'$' if d.dollar_quoting => skip_dollar_quote(bytes, i),
         _ => Ok(None),
     }
+}
+
+/// The end of the comment that starts at `i`, if one does. What MySQL runs from
+/// a comment is not one.
+pub(crate) fn comment_end(
+    bytes: &[u8],
+    i: usize,
+    d: SplitDialect,
+) -> Result<Option<usize>, SplitError> {
+    let next = bytes.get(i + 1);
+    match bytes[i] {
+        b'-' if is_dash_comment(bytes, i, d) => Ok(Some(skip_to_eol(bytes, i))),
+        b'#' if d.hash_comment => Ok(Some(skip_to_eol(bytes, i))),
+        b'/' if d.slash_comment && next == Some(&b'/') => Ok(Some(skip_to_eol(bytes, i))),
+        b'/' if next == Some(&b'*') && executable_comment_body(bytes, i, d).is_none() => {
+            skip_block_comment(bytes, i, d).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Where the SQL of a `/*!50003 … */`, `/*M!100100 … */` or `/*T![ttl] … */`
+/// starts.
+pub(crate) fn executable_comment_body(bytes: &[u8], i: usize, d: SplitDialect) -> Option<usize> {
+    if !d.executable_comments || !bytes[i..].starts_with(b"/*") {
+        return None;
+    }
+    let mut at = i + 2;
+    let is_tidb = d.tidb_comments && bytes.get(at) == Some(&b'T');
+    if is_tidb || bytes.get(at).is_some_and(|c| c.eq_ignore_ascii_case(&b'm')) {
+        at += 1;
+    }
+    if bytes.get(at) != Some(&b'!') {
+        return None;
+    }
+    at += 1;
+    if is_tidb {
+        if bytes.get(at) == Some(&b'[') {
+            at += bytes[at..].iter().position(|c| *c == b']')? + 1;
+        }
+        return Some(at);
+    }
+    let digits = bytes[at..]
+        .iter()
+        .take(6)
+        .take_while(|c| c.is_ascii_digit())
+        .count();
+    Some(if digits >= 5 { at + digits } else { at })
+}
+
+fn skip_executable_comment(
+    bytes: &[u8],
+    start: usize,
+    d: SplitDialect,
+) -> Result<usize, SplitError> {
+    let mut i = executable_comment_body(bytes, start, d).unwrap_or(start + 2);
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"*/") {
+            return Ok(i + 2);
+        }
+        i = skip_opaque(bytes, i, d)?.unwrap_or(i + 1);
+    }
+    Err(unterminated_comment(start))
+}
+
+fn unterminated_comment(offset: usize) -> SplitError {
+    SplitError::new(
+        SplitErrorCode::UnterminatedComment,
+        offset,
+        "Unterminated block comment: the script has a `/*` with no matching `*/`",
+    )
+}
+
+fn skip_triple_quoted(bytes: &[u8], start: usize, quote: u8) -> Result<usize, SplitError> {
+    let mut i = start + 3;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+        } else if bytes[i..].starts_with(&[quote; 3]) {
+            return Ok(i + 3);
+        } else {
+            i += 1;
+        }
+    }
+    Err(SplitError::new(
+        SplitErrorCode::UnterminatedString,
+        start,
+        "Unterminated triple-quoted text",
+    ))
 }
 
 fn skip_to_eol(bytes: &[u8], mut i: usize) -> usize {
@@ -186,11 +326,7 @@ fn skip_block_comment(bytes: &[u8], start: usize, d: SplitDialect) -> Result<usi
         }
         i += 1;
     }
-    Err(SplitError::new(
-        SplitErrorCode::UnterminatedComment,
-        start,
-        "Unterminated block comment: the script has a `/*` with no matching `*/`",
-    ))
+    Err(unterminated_comment(start))
 }
 
 /// Skips a `quote`-delimited region. Doubling the quote escapes it, and so does
@@ -249,19 +385,27 @@ fn skip_bracket(bytes: &[u8], start: usize) -> Result<usize, SplitError> {
     ))
 }
 
+pub(crate) fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$') || !byte.is_ascii()
+}
+
 /// Reads a dollar-quote opener (`$$` or `$tag$`) at `i` and returns the tag's
 /// byte length including both `$`. `None` when this `$` opens no quote — e.g.
 /// the `$1` of a Postgres parameter, whose tag would start with a digit.
 fn dollar_tag_len(bytes: &[u8], i: usize) -> Option<usize> {
     let len = bytes.len();
+    // An identifier may contain `$`: `a$$` opens nothing.
+    if i > 0 && is_word_byte(bytes[i - 1]) {
+        return None;
+    }
     let mut j = i + 1;
     if j < len && bytes[j] == b'$' {
         return Some(2);
     }
-    if j >= len || !(bytes[j].is_ascii_alphabetic() || bytes[j] == b'_') {
+    if j >= len || !is_word_byte(bytes[j]) || bytes[j].is_ascii_digit() {
         return None;
     }
-    while j < len && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+    while j < len && bytes[j] != b'$' && is_word_byte(bytes[j]) {
         j += 1;
     }
     (j < len && bytes[j] == b'$').then(|| j - i + 1)
@@ -353,10 +497,22 @@ fn match_go(bytes: &[u8], i: usize) -> Result<Option<usize>, SplitError> {
     }
 }
 
-fn scan_go_batches(sql: &str, d: SplitDialect) -> Result<Vec<Range<usize>>, SplitError> {
+pub(crate) fn scan_go_batches(sql: &str, d: SplitDialect) -> Result<Vec<Range<usize>>, SplitError> {
+    let mut out = Vec::new();
+    let start = push_go_batches(sql, d, &mut out)?;
+    out.push(start..sql.len());
+    Ok(out)
+}
+
+/// The batches that end with `GO`, up to an error if there is one. Returns where
+/// the last batch starts.
+pub(crate) fn push_go_batches(
+    sql: &str,
+    d: SplitDialect,
+    out: &mut Vec<Range<usize>>,
+) -> Result<usize, SplitError> {
     let bytes = sql.as_bytes();
     let len = bytes.len();
-    let mut out = Vec::new();
     let mut start = 0usize;
     let mut i = 0usize;
     while i < len {
@@ -372,8 +528,7 @@ fn scan_go_batches(sql: &str, d: SplitDialect) -> Result<Vec<Range<usize>>, Spli
         }
         i += 1;
     }
-    out.push(start..len);
-    Ok(out)
+    Ok(start)
 }
 
 fn scan_semicolons(
@@ -420,7 +575,7 @@ fn push_trimmed<'a>(out: &mut Vec<MigrationStatement<'a>>, sql: &'a str, span: R
 
 /// True when a slice holds nothing but comments and whitespace. Such a slice is
 /// not a statement: sending it to the driver would be a no-op at best.
-fn is_comment_only(sql: &str, d: SplitDialect) -> bool {
+pub(crate) fn is_comment_only(sql: &str, d: SplitDialect) -> bool {
     let bytes = sql.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
@@ -429,47 +584,75 @@ fn is_comment_only(sql: &str, d: SplitDialect) -> bool {
             i += 1;
             continue;
         }
-        let is_comment_start = (bytes[i] == b'-' && i + 1 < len && bytes[i + 1] == b'-')
-            || (bytes[i] == b'#' && d.hash_comment)
-            || (bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*');
-        if !is_comment_start {
-            return false;
-        }
-        match skip_opaque(bytes, i, d) {
+        match comment_end(bytes, i, d) {
             Ok(Some(next)) => i = next,
+            Ok(None) => return false,
             // Unterminated: the caller's scan already errored, so treat the rest
             // as comment and let that error surface.
-            _ => return true,
+            Err(_) => return true,
         }
     }
     true
 }
 
-fn first_keywords(s: &str) -> String {
-    s.split_whitespace()
+/// The first words, comments before them left out.
+fn first_keywords(s: &str, d: SplitDialect) -> Vec<String> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match comment_end(bytes, i, d) {
+            _ if bytes[i].is_ascii_whitespace() => i += 1,
+            Ok(Some(end)) => i = end,
+            _ => break,
+        }
+    }
+    s[i..]
+        .split_whitespace()
         .take(6)
-        .map(|w| w.to_ascii_uppercase())
-        .collect::<Vec<_>>()
-        .join(" ")
+        .map(str::to_ascii_uppercase)
+        .collect()
+}
+
+/// The first `count` words, comments left out. Stops at anything else.
+fn leading_words(sql: &str, d: SplitDialect, count: usize) -> Vec<String> {
+    let bytes = sql.as_bytes();
+    let (mut i, mut words) = (0, Vec::new());
+    while i < bytes.len() && words.len() < count {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+        } else if let Ok(Some(end)) = comment_end(bytes, i, d) {
+            i = end;
+        } else {
+            let length = bytes[i..].iter().take_while(|b| is_word_byte(**b)).count();
+            if length == 0 {
+                break;
+            }
+            words.push(sql[i..i + length].to_ascii_uppercase());
+            i += length;
+        }
+    }
+    words
 }
 
 /// True when the statement opens a procedural body whose inner `;` are part of
 /// the body rather than separators.
-fn is_procedural(sql: &str, d: SplitDialect) -> bool {
-    let head = first_keywords(sql);
-    if d.go_batch {
-        return head.starts_with("CREATE PROC")
-            || head.starts_with("CREATE OR ALTER PROC")
-            || head.starts_with("ALTER PROC")
-            || head.starts_with("CREATE FUNCTION")
-            || head.starts_with("CREATE TRIGGER");
+pub(crate) fn is_procedural(sql: &str, d: SplitDialect) -> bool {
+    if !d.go_batch {
+        return false;
     }
-    false
+    let words = leading_words(sql, d, 4);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    matches!(
+        words.as_slice(),
+        ["CREATE", "OR", "ALTER", kind, ..] | ["CREATE" | "ALTER", kind, ..]
+            if matches!(*kind, "PROC" | "PROCEDURE" | "FUNCTION" | "TRIGGER")
+    )
 }
 
 fn reject_unsupported(stmt: &str, d: SplitDialect, offset: usize) -> Result<(), SplitError> {
-    let head = first_keywords(stmt);
-    if d.hash_comment && head.starts_with("DELIMITER") {
+    let head = first_keywords(stmt, d);
+    let starts_with = |keyword: &str| head.first().is_some_and(|word| word == keyword);
+    if d.hash_comment && starts_with("DELIMITER") {
         return Err(SplitError::new(
             SplitErrorCode::UnsupportedDelimiter,
             offset,
@@ -480,9 +663,12 @@ fn reject_unsupported(stmt: &str, d: SplitDialect, offset: usize) -> Result<(), 
     // Without DELIMITER, a MySQL routine body's `;` are indistinguishable from
     // separators — splitting would silently truncate the body.
     if d.hash_comment || d.backtick_ident {
-        let is_routine = head.contains("PROCEDURE") || head.contains("FUNCTION");
-        let is_trigger = head.contains("TRIGGER");
-        if head.starts_with("CREATE") && (is_routine || is_trigger) {
+        let is_routine = head
+            .iter()
+            // What follows is a name.
+            .take_while(|word| !matches!(word.as_str(), "TABLE" | "VIEW" | "INDEX"))
+            .any(|word| matches!(word.as_str(), "PROCEDURE" | "FUNCTION" | "TRIGGER"));
+        if starts_with("CREATE") && is_routine {
             return Err(SplitError::new(
                 SplitErrorCode::UnsupportedProceduralBlock,
                 offset,
@@ -849,9 +1035,29 @@ mod tests {
     }
 
     #[test]
+    fn a_table_named_after_a_routine_is_no_routine() {
+        for driver in ["mysql", "sqlite", "duckdb"] {
+            let sql = "CREATE TABLE function (id int);\nCREATE INDEX by_id ON trigger (id);";
+            assert_eq!(split_migration_statements(driver, sql).unwrap().len(), 2);
+        }
+    }
+
+    #[test]
     fn mysql_create_procedure_is_rejected() {
         assert_eq!(
             err("mysql", "CREATE PROCEDURE p() BEGIN SELECT 1; END;").code,
+            SplitErrorCode::UnsupportedProceduralBlock
+        );
+    }
+
+    #[test]
+    fn a_name_that_holds_a_keyword_is_no_routine() {
+        assert_eq!(
+            split("mysql", "CREATE TABLE user_functions (id INT)").len(),
+            1
+        );
+        assert_eq!(
+            err("mysql", "-- why\nCREATE PROCEDURE p() BEGIN SELECT 1; END").code,
             SplitErrorCode::UnsupportedProceduralBlock
         );
     }

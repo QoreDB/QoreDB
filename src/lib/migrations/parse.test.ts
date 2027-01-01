@@ -30,6 +30,16 @@ describe('parseMigration', () => {
     });
   });
 
+  it('reads the sections as the backend does', () => {
+    for (const content of [
+      '--migrate:up\r\nA;\r\n--migrate:down\r\nB;\r\n',
+      '\uFEFF-- header\n  --  migrate:up  \nA;\n-- migrate:down\nB;',
+      '-- migrate:down\nB;\n-- migrate:up\nA;',
+    ]) {
+      expect(parseMigration(content)).toEqual({ up: 'A;', down: 'B;' });
+    }
+  });
+
   it('round-trips through serializeMigration', () => {
     const up = 'CREATE TABLE t (id int);';
     const down = 'DROP TABLE t;';

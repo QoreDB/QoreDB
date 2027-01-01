@@ -46,6 +46,14 @@ impl Dialect {
         }
     }
 
+    /// `SELECT columns rest`, its first rows only.
+    pub fn first_rows(&self, columns: &str, rest: &str, count: u32) -> String {
+        match self {
+            Dialect::SqlServer => format!("SELECT TOP ({count}) {columns} {rest}"),
+            _ => format!("SELECT {columns} {rest} LIMIT {count}"),
+        }
+    }
+
     pub fn quote_string(&self, value: &str) -> String {
         escape_string_literal(*self, value)
     }

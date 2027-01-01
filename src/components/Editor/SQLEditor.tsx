@@ -20,13 +20,16 @@ import {
   placeholder,
 } from '@codemirror/view';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { isMySqlFamily } from '@/lib/connection/driverCapabilities';
+import { notify } from '@/lib/notify';
 import { usePlugins } from '@/providers/PluginProvider';
 import { useSchemaCache } from '../../hooks/useSchemaCache';
 import { useTheme } from '../../hooks/useTheme';
 import { Driver } from '../../lib/connection/drivers';
 import { SQL_SNIPPETS } from '../../lib/query/sqlSnippets';
-import type { Collection, Namespace } from '../../lib/tauri';
+import { statementAt } from '../../lib/query/statementSpans';
+import { type Collection, type Namespace, splitStatements } from '../../lib/tauri';
 
 interface SQLEditorProps {
   value: string;
@@ -45,6 +48,8 @@ interface SQLEditorProps {
 export interface SQLEditorHandle {
   insertSnippet: (snippetText: string) => void;
   getSelection: () => string;
+  /** The statement of the cursor, empty when there is none. */
+  getStatement: () => Promise<string>;
   /** Replaces the selection, or the whole document when nothing is selected. */
   replaceSelectionOrAll: (text: string) => void;
   focus: () => void;
@@ -76,26 +81,6 @@ function getTableKey(ns: Namespace, tableName: string): string {
   return `${ns.database}:${ns.schema || ''}:${tableName}`;
 }
 
-// Extract the statement around the cursor, delimited by top-level semicolons.
-// Heuristic (ignores semicolons in strings/comments) — enough for ad-hoc scratch buffers.
-function getStatementAround(doc: string, pos: number): string {
-  let start = 0;
-  let end = doc.length;
-  for (let i = pos - 1; i >= 0; i--) {
-    if (doc[i] === ';') {
-      start = i + 1;
-      break;
-    }
-  }
-  for (let i = pos; i < doc.length; i++) {
-    if (doc[i] === ';') {
-      end = i;
-      break;
-    }
-  }
-  return doc.slice(start, end);
-}
-
 export const SQLEditor = forwardRef<SQLEditorHandle, SQLEditorProps>(function SQLEditor(
   {
     value,
@@ -121,6 +106,17 @@ export const SQLEditor = forwardRef<SQLEditorHandle, SQLEditorProps>(function SQ
   const onExecuteSelectionRef = useRef(onExecuteSelection);
   const onFormatRef = useRef(onFormat);
   const readOnlyRef = useRef(readOnly);
+  const { t } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const dialectRef = useRef(dialect);
+  dialectRef.current = dialect;
+  const statementOf = useCallback(async (view: EditorView) => {
+    const sql = view.state.doc.toString();
+    const cursor = view.state.selection.main.head;
+    const span = statementAt(sql, await splitStatements(dialectRef.current, sql), cursor);
+    return span ? sql.slice(span.from, span.to) : '';
+  }, []);
   const { isDark } = useTheme();
   const schemaCache = useSchemaCache(sessionId || '');
   const schemaCacheRef = useRef(schemaCache);
@@ -401,6 +397,7 @@ export const SQLEditor = forwardRef<SQLEditorHandle, SQLEditorProps>(function SQ
         const { from, to } = view.state.selection.main;
         return view.state.sliceDoc(from, to);
       },
+      getStatement: async () => (viewRef.current ? statementOf(viewRef.current) : ''),
       replaceSelectionOrAll: text => {
         const view = viewRef.current;
         if (!view || readOnlyRef.current) return;
@@ -437,14 +434,12 @@ export const SQLEditor = forwardRef<SQLEditorHandle, SQLEditorProps>(function SQ
           }
 
           if (onExecuteSelectionRef.current) {
-            const statement = getStatementAround(
-              view.state.doc.toString(),
-              view.state.selection.main.head
-            );
-            if (statement.trim()) {
-              onExecuteSelectionRef.current(statement);
-              return true;
-            }
+            statementOf(view)
+              .then(statement => {
+                if (statement) onExecuteSelectionRef.current?.(statement);
+              })
+              .catch(error => notify.error(tRef.current('query.queryFailed'), error));
+            return true;
           }
 
           if (onExecuteRef.current) {

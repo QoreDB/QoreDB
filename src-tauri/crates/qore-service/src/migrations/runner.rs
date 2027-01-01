@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
-use qore_core::{EngineResult, QueryResult, Value};
+use qore_core::{EngineError, EngineResult, QueryResult, Value};
 use serde::{Deserialize, Serialize};
 
 use super::drivers::{
@@ -18,6 +18,8 @@ use super::history::{
     History, HistoryRow, HistoryState, MigrationTarget, checksum_matches, checksum_v2,
     prepare_history, read_history, sql_str,
 };
+use super::script::{Script, read_script};
+use super::sqlite;
 use crate::interceptor::{
     Environment, InterceptorPipeline, QueryContext, QueryExecutionResult, QueryOperationType,
     QuerySource, SafetyAction,
@@ -342,6 +344,7 @@ impl<'a> OpenRun<'a> {
     async fn open(
         target: &'a MigrationTarget,
         transactional: bool,
+        without_foreign_keys: bool,
         lock: RunLock,
     ) -> Result<OpenRun<'a>, ApplyMigrationResponse> {
         let supports_tx = target
@@ -362,7 +365,13 @@ impl<'a> OpenRun<'a> {
             return Ok(run);
         }
 
-        if let Err(e) = target.driver.begin_transaction(target.session).await {
+        let begun = if without_foreign_keys {
+            let driver = &target.driver;
+            driver.begin_without_foreign_keys(target.session).await
+        } else {
+            target.driver.begin_transaction(target.session).await
+        };
+        if let Err(e) = begun {
             return Err(fail(format!(
                 "Failed to begin transaction: {}",
                 e.sanitized_message()
@@ -511,17 +520,19 @@ pub(crate) async fn run_migration(run: MigrationRun<'_>) -> ApplyMigrationRespon
         );
     }
 
-    let statements =
-        match qore_sql::migration_split::split_migration_statements(driver_id, run.script) {
-            Ok(s) => s,
-            Err(e) => {
-                return blocked(
-                    MigrationBlockReason::UnsplittableScript,
-                    format!("Cannot split this migration safely: {e}"),
-                    false,
-                );
-            }
-        };
+    let Script {
+        statements,
+        without_foreign_keys,
+    } = match read_script(driver_id, run.script) {
+        Ok(script) => script,
+        Err(e) => {
+            return blocked(
+                MigrationBlockReason::UnsplittableScript,
+                format!("Cannot run this migration safely: {e}"),
+                false,
+            );
+        }
+    };
     if statements.is_empty() {
         return blocked(
             MigrationBlockReason::EmptyScript,
@@ -636,7 +647,7 @@ pub(crate) async fn run_migration(run: MigrationRun<'_>) -> ApplyMigrationRespon
             .iter()
             .all(|(_, sql, ctx, _)| mysql_statement_is_transaction_safe(ctx.operation_type, sql));
     let lock = run_lock(driver_id, &target.history_table(), &target.database);
-    let open = match OpenRun::open(target, transactional, lock).await {
+    let open = match OpenRun::open(target, transactional, without_foreign_keys, lock).await {
         Ok(open) => open,
         Err(refusal) => return refusal,
     };
@@ -662,10 +673,23 @@ pub(crate) async fn run_migration(run: MigrationRun<'_>) -> ApplyMigrationRespon
         _ => run.version,
     };
 
+    let broken_before = match without_foreign_keys {
+        // SQLite refuses to check a schema where a reference has no unique key.
+        true => sqlite::broken_references(target).await.ok(),
+        false => None,
+    };
     let started = std::time::Instant::now();
     for (index, sql, ctx, warn) in &planned {
         let t0 = std::time::Instant::now();
-        let res = open.execute_script(sql).await;
+        let refusal = match driver_id == "sqlite" && !without_foreign_keys {
+            true => sqlite::refuse_cascading_drop(target, sql).await,
+            false => Ok(None),
+        };
+        let res = match refusal {
+            Ok(None) => open.execute_script(sql).await,
+            Ok(Some(message)) => Err(EngineError::execution_error(message)),
+            Err(error) => Err(error),
+        };
         let ms = t0.elapsed().as_micros() as f64 / 1000.0;
         let error = match res {
             Ok(r) => {
@@ -728,19 +752,48 @@ pub(crate) async fn run_migration(run: MigrationRun<'_>) -> ApplyMigrationRespon
     // two can never disagree.
     let elapsed_ms = started.elapsed().as_millis() as u64;
 
-    if run.direction == MigrationDirection::Up {
-        let sql = format!(
-            "UPDATE {} SET execution_ms = {elapsed_ms} WHERE version = {}",
-            target.history_table(),
-            sql_str(history_version)
-        );
-        if let Err(e) = target.execute(&sql).await {
+    if without_foreign_keys {
+        let refusal = match (broken_before, sqlite::broken_references(target).await) {
+            (None, _) => None,
+            (Some(before), Ok(broken)) if broken <= before => None,
+            (Some(before), Ok(broken)) => Some(format!(
+                "{} row(s) would refer to a row that no longer exists. Nothing was changed.",
+                broken - before
+            )),
+            (Some(_), Err(e)) => Some(e.sanitized_message()),
+        };
+        if let Some(message) = refusal {
             open.abandon().await;
-            return fail(format!(
-                "Failed to record migration history: {}",
-                e.sanitized_message()
-            ));
+            return fail(format!("Foreign key check failed: {message}"));
         }
+    }
+
+    let recorded = match run.direction {
+        MigrationDirection::Up => format!("execution_ms = {elapsed_ms}"),
+        MigrationDirection::Down => format!("rolled_back_at = {}", sql_str(&now)),
+    };
+    let sql = format!(
+        "UPDATE {} SET {recorded} WHERE version = {}{}",
+        target.history_table(),
+        sql_str(history_version),
+        match run.direction {
+            MigrationDirection::Up => String::new(),
+            MigrationDirection::Down => format!(" AND rolled_back_at = {}", sql_str(&now)),
+        }
+    );
+    let failure = match target.execute(&sql).await {
+        // What the script called rolled back, and the claim with it.
+        Ok(result) if result.affected_rows == Some(0) => Some(
+            "the script undid what the run had recorded, most likely with a ROLLBACK. Check \
+             the schema before going further."
+                .to_string(),
+        ),
+        Ok(_) => None,
+        Err(e) => Some(e.sanitized_message()),
+    };
+    if let Some(message) = failure {
+        open.abandon().await;
+        return fail(format!("Failed to record migration history: {message}"));
     }
 
     if let Err(message) = open.finish().await {

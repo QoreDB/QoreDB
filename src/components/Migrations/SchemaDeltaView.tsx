@@ -5,6 +5,7 @@ import type {
   ColumnChange,
   ObjectChange,
   SchemaDelta,
+  SchemaGap,
   SchemaGapKind,
   TableChange,
   TableStatus,
@@ -27,8 +28,20 @@ const GAP_LABELS: Record<SchemaGapKind, string> = {
   constraint: 'CONSTRAINT',
   constraint_option: 'CONSTRAINT',
   storage_option: 'WITH',
+  type: 'TYPE',
+  identity_option: 'IDENTITY',
   unavailable: '',
 };
+
+function gapLabel(gap: SchemaGap): string {
+  const label = `${GAP_LABELS[gap.kind]} ${gap.name}`.trim();
+  return gap.detail ? `${label} (${gap.detail})` : label;
+}
+
+/** `database.schema.table`, whose schema is empty where the engine has none. */
+function tableName(key: string): string {
+  return key.replace('..', '.');
+}
 
 function changeTone(kind: ChangeKind): string {
   if (kind === 'added') return 'text-emerald-600 dark:text-emerald-400';
@@ -54,7 +67,7 @@ export function SchemaDeltaView({
   if (!delta.hasChanges) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-4 text-sm text-muted-foreground">
-        {emptyMessage ?? t('migrations.driftNone')}
+        <p>{emptyMessage ?? t('migrations.driftNone')}</p>
         <UncomparedList delta={delta} />
       </div>
     );
@@ -101,7 +114,9 @@ export function SchemaDeltaView({
 /** What may differ without anyone being told, so that it is not taken for equal. */
 function UncomparedList({ delta }: { delta: SchemaDelta }) {
   const { t } = useTranslation();
-  if (delta.uncompared.length === 0) return null;
+  if (delta.uncompared.length === 0) {
+    return <p className="text-xs text-muted-foreground">{t('migrations.onlyTables')}</p>;
+  }
 
   return (
     <div className="max-w-full rounded-md border border-border/60 px-3 py-2 text-xs text-muted-foreground">
@@ -109,11 +124,11 @@ function UncomparedList({ delta }: { delta: SchemaDelta }) {
       <ul className="mt-1 max-h-40 overflow-y-auto font-mono">
         {delta.uncompared.map(table => (
           <li key={table.key} className="truncate">
-            {table.key}:{' '}
-            {table.gaps.map(gap => `${GAP_LABELS[gap.kind]} ${gap.name}`.trim()).join(', ')}
+            {tableName(table.key)}: {table.gaps.map(gapLabel).join(', ')}
           </li>
         ))}
       </ul>
+      <p className="mt-1">{t('migrations.onlyTables')}</p>
     </div>
   );
 }
@@ -142,7 +157,7 @@ function TableChangeRow({
         >
           {statusLabel}
         </span>
-        <span className="font-mono text-xs truncate">{change.key}</span>
+        <span className="font-mono text-xs truncate">{tableName(change.key)}</span>
       </div>
       {change.status === 'modified' && (
         <div className="px-3 py-2 flex flex-col gap-1 text-xs font-mono">

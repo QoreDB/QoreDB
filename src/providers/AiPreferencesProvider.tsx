@@ -74,7 +74,7 @@ function loadSensitiveDataPreference(): boolean {
 function loadSavedModels(): Partial<Record<AiProvider, string>> {
   try {
     const saved = localStorage.getItem(MODELS_STORAGE_KEY);
-    if (saved) return JSON.parse(saved) as Partial<Record<AiProvider, string>>;
+    if (saved) return (JSON.parse(saved) as Partial<Record<AiProvider, string>> | null) ?? {};
   } catch {
     // ignore
   }
@@ -84,7 +84,7 @@ function loadSavedModels(): Partial<Record<AiProvider, string>> {
 function loadSavedBaseUrls(): Partial<Record<AiProvider, string>> {
   try {
     const saved = localStorage.getItem(BASE_URLS_STORAGE_KEY);
-    if (saved) return JSON.parse(saved) as Partial<Record<AiProvider, string>>;
+    if (saved) return (JSON.parse(saved) as Partial<Record<AiProvider, string>> | null) ?? {};
   } catch {
     // ignore
   }

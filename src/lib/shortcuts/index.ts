@@ -3,7 +3,14 @@
 export { detectConflicts } from './conflicts';
 export { SHORTCUT_DEFINITIONS } from './defaults';
 export { formatChord } from './format';
-export { chordMatches, chordSignature, chordsEqual, isSystemReserved, normalizeKey } from './match';
+export {
+  chordMatches,
+  chordSignature,
+  chordsEqual,
+  findShortcut,
+  isSystemReserved,
+  normalizeKey,
+} from './match';
 export {
   clearAllOverrides,
   clearOverride,

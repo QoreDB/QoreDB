@@ -5,15 +5,13 @@
 //! Resolves connection aliases to session IDs, analyzes WHERE clause for pushdown
 //! opportunities, and generates the final `FederationPlan`.
 
-use std::collections::HashMap;
-
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::masking::ConnectionMasking;
 use qore_sql::generator::SqlDialect;
 
 use super::parser::{
     CandidatePredicate, PredicateKind, SourceOptimizationAnalysis, analyze_source_optimizations,
-    build_dotted_name, parse_federation_refs, rewrite_query,
+    parse_federation_refs, rewrite_query,
 };
 use super::types::{
     ConnectionAliasMap, DEFAULT_ROW_LIMIT, FederatedTableRef, FederationPlan, SourceFetchPlan,
@@ -33,8 +31,7 @@ pub fn build_plan(
     let optimizations = analyze_source_optimizations(sql, &federated_refs);
 
     let sources = resolve_sources(&federated_refs, &optimizations, alias_map, row_limit)?;
-    let mappings = build_rewrite_mappings(&federated_refs);
-    let duckdb_query = rewrite_query(sql, &mappings)?;
+    let duckdb_query = rewrite_query(sql, &federated_refs)?;
 
     Ok(FederationPlan {
         sources,
@@ -78,9 +75,14 @@ fn resolve_sources(
                 let preds = opt
                     .predicates
                     .iter()
+                    .filter(|p| keeps_every_match(p, dialect))
                     .map(|p| render_candidate_predicate(p, dialect))
                     .collect();
-                (opt.columns.clone(), preds)
+                let columns = opt
+                    .columns
+                    .clone()
+                    .filter(|columns| columns.iter().all(|c| is_sure_name(c, dialect)));
+                (columns, preds)
             } else {
                 (None, Vec::new())
             }
@@ -93,12 +95,65 @@ fn resolve_sources(
             session_id: entry.session_id,
             driver_id: entry.driver_id.clone(),
             columns,
+            named_columns: optimizations
+                .get(idx)
+                .and_then(|opt| opt.columns.clone())
+                .unwrap_or_default(),
             pushdown_predicates,
             row_limit: effective_limit,
         });
     }
 
     Ok(sources)
+}
+
+/// DuckDB ignores the case of a name. PostgreSQL and Snowflake do not once it is
+/// quoted, so a name in another case than theirs is left for DuckDB to match.
+fn is_sure_name(name: &str, dialect: SqlDialect) -> bool {
+    match dialect {
+        SqlDialect::Postgres => !name.chars().any(char::is_uppercase),
+        SqlDialect::Snowflake => !name.chars().any(char::is_lowercase),
+        _ => true,
+    }
+}
+
+/// DuckDB filters again what a source returns, so a source may return more rows
+/// than needed, never fewer. A server that ignores case or accents finds more
+/// with `=`, but fewer with `<>`, and orders texts its own way.
+fn keeps_every_match(pred: &CandidatePredicate, dialect: SqlDialect) -> bool {
+    let is_usable = |literal: &str| match literal.strip_prefix('\'') {
+        // A backslash is read differently from one server to another. Dates are
+        // plain text in SQLite, which would not compare them as dates.
+        Some(text) => !(text.contains('\\') || dialect == SqlDialect::Sqlite && is_date(text)),
+        None => !(dialect == SqlDialect::SqlServer && matches!(literal, "TRUE" | "FALSE")),
+    };
+    is_sure_name(&pred.column, dialect)
+        && match &pred.kind {
+            PredicateKind::IsNull | PredicateKind::IsNotNull => true,
+            PredicateKind::Comparison { op, literal_sql } => {
+                let is_ordered = match literal_sql.strip_prefix('\'') {
+                    Some(text) => is_date(text),
+                    None => true,
+                };
+                is_usable(literal_sql) && (*op == "=" || is_ordered)
+            }
+            PredicateKind::InList {
+                negated,
+                literals_sql,
+            } => {
+                let is_text = literals_sql.iter().any(|l| l.starts_with('\''));
+                literals_sql.iter().all(|l| is_usable(l)) && !(*negated && is_text)
+            }
+        }
+}
+
+fn is_date(text: &str) -> bool {
+    let text = text.as_bytes();
+    text.len() >= 10
+        && text[..10].iter().enumerate().all(|(at, c)| match at {
+            4 | 7 => *c == b'-',
+            _ => c.is_ascii_digit(),
+        })
 }
 
 fn render_candidate_predicate(pred: &CandidatePredicate, dialect: SqlDialect) -> String {
@@ -167,30 +222,6 @@ fn extract_leading_quoted_ident(predicate: &str) -> Option<String> {
     None
 }
 
-/// Builds the rewrite mapping from original dotted names to local DuckDB aliases.
-fn build_rewrite_mappings(refs: &[FederatedTableRef]) -> HashMap<String, String> {
-    let mut mappings = HashMap::new();
-    for r in refs {
-        // Dotted name as written in SQL: alias.database[.schema].table.
-        let dotted = if let Some(ref schema) = r.namespace.schema {
-            build_dotted_name(&[
-                r.connection_alias.clone(),
-                r.namespace.database.clone(),
-                schema.clone(),
-                r.table.clone(),
-            ])
-        } else {
-            build_dotted_name(&[
-                r.connection_alias.clone(),
-                r.namespace.database.clone(),
-                r.table.clone(),
-            ])
-        };
-        mappings.insert(dotted, r.local_alias.clone());
-    }
-    mappings
-}
-
 /// Builds the source query to fetch data from a single source table.
 ///
 /// Generates: `SELECT {columns} FROM {table} WHERE {predicates} LIMIT {limit}`
@@ -210,19 +241,43 @@ pub fn build_source_query(source: &SourceFetchPlan) -> String {
         _ => "*".to_string(),
     };
 
-    let table_name = &source.table_ref.table;
+    let is_sql_server = dialect == SqlDialect::SqlServer;
+    let namespace = &source.table_ref.namespace;
+    let mut table = dialect.quote_ident(&source.table_ref.table);
+    // SQL Server has no namespace to set for one query, and PostgreSQL would go
+    // on to `public` for a table missing from the schema.
+    if let (SqlDialect::Postgres | SqlDialect::SqlServer, Some(schema)) =
+        (dialect, &namespace.schema)
+        && SqlDialect::from_driver_id(&source.driver_id).is_some()
+    {
+        table = format!("{}.{table}", dialect.quote_ident(schema));
+    }
+    if is_sql_server {
+        let separator = if namespace.schema.is_some() {
+            "."
+        } else {
+            ".."
+        };
+        table = format!(
+            "{}{separator}{table}",
+            dialect.quote_ident(&namespace.database)
+        );
+    }
 
-    let mut sql = format!(
-        "SELECT {columns_clause} FROM {}",
-        dialect.quote_ident(table_name)
-    );
+    let limit = source.row_limit;
+    let mut sql = match is_sql_server {
+        true => format!("SELECT TOP ({limit}) {columns_clause} FROM {table}"),
+        false => format!("SELECT {columns_clause} FROM {table}"),
+    };
 
     if !source.pushdown_predicates.is_empty() {
         let where_clause = source.pushdown_predicates.join(" AND ");
         sql.push_str(&format!(" WHERE {where_clause}"));
     }
 
-    sql.push_str(&format!(" LIMIT {}", source.row_limit));
+    if !is_sql_server {
+        sql.push_str(&format!(" LIMIT {limit}"));
+    }
     sql
 }
 
@@ -398,10 +453,7 @@ mod tests {
         );
         assert_eq!(
             plan.sources[1].pushdown_predicates,
-            vec![
-                "`status` IN ('gold', 'silver')",
-                "`deleted_at` IS NULL"
-            ]
+            vec!["`status` IN ('gold', 'silver')", "`deleted_at` IS NULL"]
         );
         let mysql_sql = build_source_query(&plan.sources[1]);
         assert_eq!(
@@ -421,7 +473,10 @@ mod tests {
         let plan = build_plan(sql, &alias_map, None, false).unwrap();
 
         assert_eq!(plan.sources[0].columns, None);
-        assert_eq!(plan.sources[0].pushdown_predicates, vec!["\"country\" = 'FR'"]);
+        assert_eq!(
+            plan.sources[0].pushdown_predicates,
+            vec!["\"country\" = 'FR'"]
+        );
         assert_eq!(
             plan.sources[1].columns,
             Some(vec!["bio".to_string(), "user_id".to_string()])
@@ -460,6 +515,72 @@ mod tests {
         };
         strip_masked_predicates(&mut plan.sources[0], &masking);
 
-        assert_eq!(plan.sources[0].pushdown_predicates, vec!["\"country\" = 'FR'"]);
+        assert_eq!(
+            plan.sources[0].pushdown_predicates,
+            vec!["\"country\" = 'FR'"]
+        );
+    }
+
+    #[test]
+    fn a_source_never_filters_out_what_duckdb_would_keep() {
+        let predicates = |alias: &str, condition: &str| {
+            let sql = format!("SELECT t.id FROM {alias}.db.t t WHERE {condition}");
+            let plan = build_plan(&sql, &test_alias_map(), None, false).unwrap();
+            plan.sources[0].pushdown_predicates.join(" AND ")
+        };
+        for refused in [
+            "t.status <> 'paid'",
+            "t.status NOT IN ('paid')",
+            "t.name < 'm'",
+            r"t.path = 'C:\temp'",
+        ] {
+            assert_eq!(predicates("app_mysql", refused), "", "{refused}");
+        }
+        assert_eq!(
+            predicates(
+                "app_mysql",
+                "t.n <> 3 AND t.day >= '2026-01-02' AND t.status = 'paid'"
+            ),
+            "`n` != 3 AND `day` >= '2026-01-02' AND `status` = 'paid'"
+        );
+        assert_eq!(predicates("prod_pg", "t.ID = 3"), "");
+    }
+
+    #[test]
+    fn a_name_in_another_case_is_left_to_duckdb() {
+        let sql = "SELECT e.ID FROM prod_pg.public.t e";
+        let plan = build_plan(sql, &test_alias_map(), None, false).unwrap();
+        assert_eq!(plan.sources[0].columns, None);
+    }
+
+    #[test]
+    fn sql_server_and_schemas_are_named_in_the_source_query() {
+        let mut alias_map = test_alias_map();
+        let entry = AliasEntry {
+            session_id: SessionId::new(),
+            driver_id: "sqlserver".to_string(),
+            display_name: "MS".to_string(),
+        };
+        alias_map.insert("ms".to_string(), entry);
+        let query = |table: &str| {
+            let sql = format!("SELECT t.id FROM {table} t WHERE t.ok = true");
+            build_source_query(
+                &build_plan(&sql, &alias_map, Some(9), false)
+                    .unwrap()
+                    .sources[0],
+            )
+        };
+        assert_eq!(
+            query("ms.shop.sales.orders"),
+            "SELECT TOP (9) [id], [ok] FROM [shop].[sales].[orders]"
+        );
+        assert_eq!(
+            query("ms.shop.orders"),
+            "SELECT TOP (9) [id], [ok] FROM [shop]..[orders]"
+        );
+        assert_eq!(
+            query("prod_pg.shop.sales.orders"),
+            r#"SELECT "id", "ok" FROM "sales"."orders" WHERE "ok" = TRUE LIMIT 9"#
+        );
     }
 }

@@ -6,9 +6,9 @@ import { useTranslation } from 'react-i18next';
 
 import { Input } from '@/components/ui/input';
 import { getConnectionUrlPlaceholder } from '@/lib/connection/connectionUrls';
+import { errorText } from '@/lib/errorText';
 import { type PartialConnectionConfig, parseConnectionUrl } from '@/lib/tauri';
 import { cn } from '@/lib/utils';
-
 import type { ConnectionFormData } from './types';
 
 interface UrlInputProps {
@@ -91,7 +91,7 @@ export function UrlInput({
         }
       } catch (err) {
         setParseResult('error');
-        setParseError(err instanceof Error ? err.message : t('common.error'));
+        setParseError(errorText(err, t('common.error')));
         setParsedPreview(null);
       } finally {
         setParsing(false);

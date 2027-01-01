@@ -3,10 +3,10 @@
 import { autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap } from '@codemirror/commands';
 import { json } from '@codemirror/lang-json';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSchemaCache } from '../../hooks/useSchemaCache';
 import { useTheme } from '../../hooks/useTheme';
@@ -34,7 +34,11 @@ export function MongoEditor({
 }: MongoEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const initialValueRef = useRef(value);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+  const [editable] = useState(() => new Compartment());
   const onChangeRef = useRef(onChange);
   const onExecuteRef = useRef(onExecute);
   const sessionIdRef = useRef(sessionId);
@@ -91,7 +95,7 @@ export function MongoEditor({
           onChangeRef.current(update.state.doc.toString());
         }
       }),
-      EditorView.editable.of(!readOnly),
+      editable.of(EditorView.editable.of(!readOnlyRef.current)),
     ];
 
     if (isDark) {
@@ -126,7 +130,7 @@ export function MongoEditor({
     );
 
     const state = EditorState.create({
-      doc: initialValueRef.current,
+      doc: valueRef.current,
       extensions,
     });
 
@@ -140,7 +144,14 @@ export function MongoEditor({
     return () => {
       view.destroy();
     };
-  }, [isDark, readOnly, t]);
+  }, [isDark, editable, t]);
+
+  // Made again on each run, the editor would lose its cursor and its history.
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: editable.reconfigure(EditorView.editable.of(!readOnly)),
+    });
+  }, [readOnly, editable]);
 
   useEffect(() => {
     const view = viewRef.current;

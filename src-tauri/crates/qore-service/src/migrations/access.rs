@@ -7,6 +7,7 @@
 use qore_core::{ConnectionConfig, SessionId};
 use qore_drivers::session_manager::SessionManager;
 
+use super::drivers::{has_search_path, is_mysql_family, is_sqlserver};
 use crate::agent_access::AgentVault;
 use crate::vault::credentials::{SavedConnection, StoredCredentials};
 
@@ -25,9 +26,13 @@ pub async fn open_session(
     session_manager: &SessionManager,
     connection_id: &str,
     access: MigrationAccess,
+    database: Option<&str>,
 ) -> Result<SessionId, String> {
-    let saved = vault.get(connection_id)?;
+    let mut saved = vault.get(connection_id)?;
     require_access(&saved, access)?;
+    if let Some(database) = database {
+        aim_at(&mut saved, database)?;
+    }
     let creds = vault.credentials(connection_id)?;
     let session = crate::connection::connect(session_manager, config(&saved, &creds, access)?)
         .await
@@ -36,6 +41,23 @@ pub async fn open_session(
         .set_saved_connection_identity(session, saved.id.clone(), saved.name.clone())
         .await;
     Ok(session)
+}
+
+/// Statements run in the database of the session on most engines, whatever they
+/// are told: it has to be the one asked for.
+fn aim_at(connection: &mut SavedConnection, database: &str) -> Result<(), String> {
+    let driver = connection.driver.as_str();
+    if has_search_path(driver) || is_sqlserver(driver) || is_mysql_family(driver) {
+        connection.database = Some(database.to_string());
+        return Ok(());
+    }
+    // The only one of an embedded engine.
+    if database == "main" || connection.database.as_deref() == Some(database) {
+        return Ok(());
+    }
+    Err(format!(
+        "Driver '{driver}' does not support choosing a target database"
+    ))
 }
 
 fn require_access(connection: &SavedConnection, access: MigrationAccess) -> Result<(), String> {
@@ -109,6 +131,18 @@ mod tests {
         let read_only = connection(false, true, true);
         assert!(require_access(&read_only, MigrationAccess::Inspect).is_ok());
         assert!(require_access(&read_only, MigrationAccess::Apply).is_err());
+    }
+
+    #[test]
+    fn the_session_opens_on_the_chosen_database() {
+        let mut saved = connection(false, true, false);
+        aim_at(&mut saved, "other").unwrap();
+        assert_eq!(saved.database.as_deref(), Some("other"));
+
+        saved.driver = "sqlite".into();
+        saved.database = None;
+        assert!(aim_at(&mut saved, "main").is_ok());
+        assert!(aim_at(&mut saved, "other").is_err());
     }
 
     #[test]

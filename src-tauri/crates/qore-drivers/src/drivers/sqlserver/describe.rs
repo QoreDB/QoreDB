@@ -53,7 +53,8 @@ WHERE p.class = 1 AND p.name = N'MS_Description' AND p.major_id = @P1";
 
 const INDEXES: &str = "\
 SELECT i.name, i.type_desc, i.is_unique, i.is_primary_key, i.is_unique_constraint, \
-       i.filter_definition, c.name, ic.is_descending_key, ic.is_included_column \
+       i.filter_definition, c.name, ic.is_descending_key, ic.is_included_column, \
+       CAST(CASE WHEN i.is_disabled = 1 OR i.ignore_dup_key = 1 THEN 1 ELSE 0 END AS bit) \
 FROM sys.indexes i \
 JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id \
@@ -141,6 +142,7 @@ impl Reader<'_> {
         self.gaps.push(SchemaGap {
             kind,
             name: name.to_string(),
+            detail: None,
         });
     }
 }
@@ -214,6 +216,9 @@ pub(super) async fn describe_table(
     for row in reader.optional_rows(INDEXES, &object, "INDEX").await? {
         let name = text(&row, 0).unwrap_or_default();
         if indexes.last().is_none_or(|index| index.name != name) {
+            if flag(&row, 9) {
+                reader.gap(SchemaGapKind::StorageOption, &name);
+            }
             indexes.push(TableIndex {
                 name,
                 index_type: text(&row, 1).map(|kind| kind.to_ascii_lowercase()),

@@ -14,6 +14,7 @@ import {
   type SearchResult,
 } from '@/components/Search/GlobalSearch';
 import { markVersionSeen, useCurrentChangelog, useWhatsNew } from '@/hooks/useWhatsNew';
+import type { Driver } from '@/lib/connection/drivers';
 import { shouldShowNewsletterPrompt } from '@/lib/newsletter';
 import { isOnboardingCompleted } from '@/lib/onboardingState';
 import {
@@ -26,7 +27,7 @@ import {
   setWhatsNewOpen,
   useModalStore,
 } from '@/lib/stores/modalStore';
-import type { Namespace, SavedConnection, SearchFilter } from '@/lib/tauri';
+import type { Branch, Namespace, SavedConnection, SearchFilter } from '@/lib/tauri';
 import { getQueryCount } from '@/lib/usageCounter';
 import { APP_VERSION } from '@/lib/version';
 
@@ -39,8 +40,10 @@ interface AppOverlaysProps {
   onConnected: (sessionId: string, connection: SavedConnection) => void;
   onConnectionSaved: (connection: SavedConnection) => void;
   onSearchSelect: (result: SearchResult) => void | Promise<void>;
+  driver?: Driver | string;
   onSelectLibraryQuery: (query: string) => void;
   onNavigateToTable: (namespace: Namespace, tableName: string, searchFilter?: SearchFilter) => void;
+  branches: Branch[];
   paletteCommands: CommandItem[];
   paletteFeatures: CommandItem[];
   sessionId: string | null;
@@ -51,8 +54,10 @@ export const AppOverlays = memo(function AppOverlays({
   onConnected,
   onConnectionSaved,
   onSearchSelect,
+  driver,
   onSelectLibraryQuery,
   onNavigateToTable,
+  branches,
   paletteCommands,
   paletteFeatures,
   sessionId,
@@ -117,11 +122,13 @@ export const AppOverlays = memo(function AppOverlays({
         isOpen={searchOpen}
         onClose={() => setSearchOpen(false)}
         onSelect={onSearchSelect}
+        branches={branches}
         commands={paletteCommands}
         features={paletteFeatures}
       />
       <QueryLibraryModal
         isOpen={libraryModalOpen}
+        driver={driver}
         onClose={() => setLibraryModalOpen(false)}
         onSelectQuery={onSelectLibraryQuery}
       />
@@ -143,7 +150,7 @@ export const AppOverlays = memo(function AppOverlays({
         onClose={() => setNewsletterPromptOpen(false)}
       />
       <ProActivationDialog />
-      <CrashReportOverlay />
+      <CrashReportOverlay held={showOnboarding || whatsNewOpen || newsletterPromptOpen} />
     </>
   );
 });

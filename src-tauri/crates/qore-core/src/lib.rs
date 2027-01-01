@@ -2,11 +2,13 @@
 
 //! QoreCore — universal database engine abstraction: types, traits, errors.
 
+pub mod branch;
 pub mod cursor;
 pub mod error;
 pub mod masking;
 pub mod registry;
 pub mod sensitive;
+pub mod substitution;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod traits;

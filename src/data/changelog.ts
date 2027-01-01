@@ -20,6 +20,466 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.1.45',
+    date: '2026-12-28',
+    items: [
+      {
+        title: 'Local branches of SQLite and DuckDB databases',
+        description:
+          'Right-click a connection and create a branch: a copy on your machine in which you can change anything. The original is only read. Reset the branch to start over, or delete it when you are done. The free version keeps one branch at a time; Pro removes the limit.',
+        type: 'feature',
+      },
+      {
+        title: 'Sensitive columns are replaced in the copy',
+        description:
+          'Emails, names, phone numbers and other columns that look sensitive get substitute values before anything is written to the branch. Values keep their type, stay unique, and foreign keys still join. You can copy a column as it is after confirming it; Pro lets you choose the masking of every column.',
+        type: 'feature',
+      },
+      {
+        title: 'See what a branch changed',
+        description:
+          'The Changes screen lists the rows added, modified and deleted, the schema changes, and the rows that also changed in the original since the copy.',
+        type: 'feature',
+      },
+      {
+        title: 'Bring a branch back as scripts',
+        description:
+          'QoreDB writes a migration for the schema and a script for the rows. Conflicts, masked values and tables without a primary key are left out, each with its reason. Nothing is run on the original database for you.',
+        type: 'feature',
+        proOnly: true,
+      },
+      {
+        title: 'App lock',
+        description:
+          'Set a password in Settings > Security: QoreDB asks for it at startup, after a period of inactivity, or when you choose Lock now. Your tabs, drafts and running queries stay as they are; the Instant Data API stops.',
+        type: 'feature',
+      },
+      {
+        title: 'The query library is free',
+        description:
+          'Save, search, open and run your queries without a licence, favorites included. Folders, tags, variables, import and export stay in Pro.',
+        type: 'improvement',
+      },
+      {
+        title: 'Cross-database federation is now part of Pro',
+        description:
+          'A query over several connections needs a Pro licence from this version on. The queries you saved are kept.',
+        type: 'improvement',
+      },
+      {
+        title: 'Complete results in the editor',
+        description:
+          'A query result could show rows twice, and its list stopped at 50 rows with no way to reach the rest. Every row is now shown once and can be scrolled to.',
+        type: 'fix',
+      },
+      {
+        title: 'Transactions typed in the editor',
+        description:
+          'BEGIN, COMMIT and ROLLBACK typed in the editor could run on different connections, so a rollback did not always undo the changes. They now work like the buttons, and the indicator shows the real state of the transaction, even when the server ended it. An AI agent can no longer end a transaction you opened.',
+        type: 'fix',
+      },
+      {
+        title: 'Scripts with their own transaction',
+        description:
+          'In the editor and the SQL import, a script with BEGIN and COMMIT could run on several connections: SQLite answered that the database was locked, and other engines did not group the changes. It now runs as one transaction, rolled back if a statement fails.',
+        type: 'fix',
+      },
+      {
+        title: 'Your SQL is sent as you wrote it',
+        description:
+          'Statements were rewritten before being sent, which could change or break a script: comments and hints lost, some procedures and triggers refused.',
+        type: 'fix',
+      },
+      {
+        title: 'Read-only and production protections',
+        description:
+          'Some statements got past the read-only mode of a connection or ran without the production confirmation, the import of an SQL file among them. The database itself now also refuses writes on a read-only connection, where it offers that mode.',
+        type: 'fix',
+      },
+      {
+        title: 'Safer backup and restore',
+        description:
+          'Backups follow the SSH tunnel, proxy and TLS settings of the connection. A failed backup keeps the previous file and is reported as failed. A restore stops at the first error, is refused on a read-only connection and asks you to type the name of the target.',
+        type: 'fix',
+      },
+      {
+        title: 'Every row of a sorted table',
+        description:
+          'Going through a sorted table could skip rows or show them again: columns with empty values on most databases, enumerations, binary, JSON and long decimal columns, arrays in MongoDB. MySQL numbers above 9,223,372,036,854,775,807 are no longer shown as negative.',
+        type: 'fix',
+      },
+      {
+        title: 'Edits on ClickHouse',
+        description:
+          'ClickHouse lets several rows share the same key, and editing or deleting one changed them all. QoreDB now refuses the operation in that case, and pages no longer skip rows.',
+        type: 'fix',
+      },
+      {
+        title: 'HTML export',
+        description:
+          'A value that contains HTML could run code when the exported file was opened. Values are now always shown as text. Export again the files you share.',
+        type: 'fix',
+      },
+      {
+        title: 'Progress of data contracts',
+        description:
+          'The contracts screen did not follow a run in progress, and its alerts were never shown.',
+        type: 'fix',
+      },
+      {
+        title: 'Work in progress is kept',
+        description:
+          'Escape no longer closes the tab you are working in, a notebook comes back as you left it, sandbox changes survive a restart, and editing a text keeps its line breaks. An export no longer runs a statement that writes a second time.',
+        type: 'fix',
+      },
+      {
+        title: 'Actions run on the connection of their tab',
+        description:
+          'After switching to another connection, a tab left open could send its query or its edit to the wrong database. Each tab now stays bound to its own connection. When that connection is unreachable, the tab says so and lets you copy its query.',
+        type: 'fix',
+      },
+      {
+        title: 'An edit that changes nothing is an error',
+        description:
+          'Editing or deleting a row that no longer exists, or whose key is binary, was reported as successful. QoreDB now finds the rows with a binary key, and says when a row was not found.',
+        type: 'fix',
+      },
+      {
+        title: 'Exact values on SQL Server and MySQL',
+        description:
+          'Long decimals, money, time zones, negative times and values other than 0 and 1 in a TINYINT(1) are shown as the server holds them, and MySQL texts with a binary collation are shown as text. On SQL Server, a login in a language that writes the day first no longer swaps the day and the month, and sql_variant, hierarchyid and geography columns can be displayed.',
+        type: 'fix',
+      },
+      {
+        title: 'SQL Server statements really stop',
+        description:
+          'A cancelled statement, or one past its time limit, kept running on the server and could still write. It is now stopped, without any special permission. Connecting to a server that is down fails at once, with the reason.',
+        type: 'fix',
+      },
+      {
+        title: 'MySQL backups include routines and events',
+        description:
+          'Complete and schema-only backups left out stored procedures, functions and scheduled events without saying so. They are now included, and QoreDB warns you when your account may not read them.',
+        type: 'fix',
+      },
+      {
+        title: 'SQLite table count includes views',
+        description:
+          'The total shown for a SQLite database left out its views while the list showed them.',
+        type: 'fix',
+      },
+      {
+        title: 'Migrations stop instead of guessing',
+        description:
+          'A section written --migrate:down, without the space, was run together with the up section. It is now read as its own section, and a marker that cannot be read is refused. A COMMIT or ROLLBACK inside a migration is refused too: a failed migration could be recorded as applied. qore migrate --database now opens the database you name on PostgreSQL and SQL Server.',
+        type: 'fix',
+      },
+      {
+        title: 'Rebuilding a SQLite table keeps the linked rows',
+        description:
+          'A migration that rebuilt a table could empty the tables that refer to it. It now stops and says so, and the usual PRAGMA foreign_keys = OFF is honoured, with a check of the references before the end.',
+        type: 'fix',
+      },
+      {
+        title: 'Masked columns stay masked for AI agents',
+        description:
+          'A query written by an AI agent could show a masked value under another name. Such queries are now refused. In the assistant, text is withheld when a query renames or combines a sensitive column. An agent can no longer read files or URLs through DuckDB, nor end your open transaction with a schema change on MySQL.',
+        type: 'fix',
+      },
+      {
+        title: 'Notebook values follow the quoting of the database',
+        description:
+          'A value that held a backslash could end its quotes on MySQL, ClickHouse, BigQuery and Snowflake. Values are no longer written inside a text or a comment either, numbers excepted.',
+        type: 'fix',
+      },
+      {
+        title: 'A saved password stays with its server',
+        description:
+          'In a shared workspace, the connection file can be edited by others. When its server, encryption or tunnel changed since the password was saved, QoreDB no longer sends the password: it asks you to check the connection and to enter it again. The PGHOSTADDR variable of the system no longer redirects PostgreSQL connections either.',
+        type: 'fix',
+      },
+      {
+        title: 'Plugins ask again when they want more',
+        description:
+          'An update that asks for other hosts, folders or secrets loses the consent given before, and a plugin installed from the marketplace now shows what it asks for. A plugin can no longer reach a host you did not approve through a redirect.',
+        type: 'fix',
+      },
+      {
+        title: 'Fewer secrets in the history and the logs',
+        description:
+          'Passwords written between double quotes or dollar signs, after an escaped quote, in a search request or in a Redis HELLO are now removed from what QoreDB stores.',
+        type: 'fix',
+      },
+      {
+        title: 'Parameters of the local API',
+        description:
+          'An endpoint with a parameter inside quotes or a comment is refused: the value of a request could change the query.',
+        type: 'fix',
+      },
+      {
+        title: 'First administrator of QoreDB Server',
+        description:
+          'Creating the first account now asks for the token of the server, so nobody else can take a new instance. Without a token, it is only possible from the machine itself.',
+        type: 'fix',
+      },
+      {
+        title: 'Federated queries read the right data',
+        description:
+          'Two tables of the same name in different schemas or databases are told apart, decimals and dates keep their exact value, and a name that fits several sources is refused instead of read from one of them. Cancel stops the query.',
+        type: 'fix',
+      },
+      {
+        title: 'Schema comparison says what it leaves out',
+        description:
+          'Changes that a migration cannot write, such as an enum type, a storage engine or a hidden index, are now listed instead of ignored. Views, routines and sequences are still not compared, and the screen says so.',
+        type: 'fix',
+      },
+      {
+        title: 'Generated migrations run in the right order',
+        description:
+          'Computed columns are dropped before the columns they read and added after them, a MySQL key under an auto-increment column is replaced in one step, and a computed column whose source would come back empty is left for you to review.',
+        type: 'fix',
+      },
+      {
+        title: 'Undo scripts of Time Travel',
+        description:
+          'The generated SQL leaves out the columns the database computes, and writes identity columns, arrays and JSON in a form that PostgreSQL and SQL Server accept.',
+        type: 'fix',
+      },
+      {
+        title: 'Replays count written rows',
+        description:
+          'Comparing two recordings now takes into account how many rows a write changed. Record sessions with writes again to benefit from it.',
+        type: 'fix',
+      },
+      {
+        title: 'Unreadable project files are kept',
+        description:
+          'A damaged or conflicted file of the .qoredb folder is no longer replaced by an empty one when you save.',
+        type: 'fix',
+      },
+      {
+        title: 'Data contracts',
+        description:
+          'Patterns such as \\d+ work on MySQL, SQL Server shows samples of the rows that break a rule, and checks wait while a PostgreSQL transaction is open instead of putting it at risk.',
+        type: 'fix',
+      },
+      {
+        title: 'MongoDB commands in the syntax of the shell',
+        description:
+          '`db.users.find({…}).sort({…}).limit(10)`, `insertOne`, `updateMany`, `aggregate` and the other usual methods now run as written. They used to return nothing or report a success without writing. Anything QoreDB does not understand is refused.',
+        type: 'fix',
+      },
+      {
+        title: 'Documents keep their types',
+        description:
+          'Editing a MongoDB document no longer changes the type of its numbers and identifiers, and a field that you remove is removed.',
+        type: 'fix',
+      },
+      {
+        title: 'Large integers inside documents',
+        description:
+          'JSON values keep every digit of their integers when you view, edit, copy or export them. Numeric columns of a result sort by value.',
+        type: 'fix',
+      },
+      {
+        title: 'Columns of the same name',
+        description: 'A join that returns two columns named `id` shows both, and exports both.',
+        type: 'fix',
+      },
+      {
+        title: 'Export of a filtered table',
+        description:
+          'Exporting a filtered or sorted table writes the rows you see, in their order, instead of the whole table.',
+        type: 'fix',
+      },
+      {
+        title: 'Snapshots of whole tables',
+        description:
+          'A snapshot reads the whole table, up to 100,000 rows, not only the rows already loaded. A partial snapshot is marked, and a comparison with it no longer suggests deletions.',
+        type: 'fix',
+      },
+      {
+        title: 'CSV import',
+        description:
+          'Rows with too many or too few fields are refused, the errors are shown, and an import that stops leaves nothing behind. Empty text and NULL are told apart, and binary columns are read as bytes.',
+        type: 'fix',
+      },
+      {
+        title: 'Copy as SQL and patches',
+        description:
+          'Binary, JSON and array values are written in the syntax of the database, with quoted names.',
+        type: 'fix',
+      },
+      {
+        title: 'Filters on ClickHouse and Elasticsearch',
+        description:
+          'The filters of the grid are applied, and so is the search on ClickHouse. Elasticsearch 8 indexes can be browsed. ClickHouse decimals keep all their digits.',
+        type: 'fix',
+      },
+      {
+        title: 'Redis commands',
+        description:
+          'Empty arguments and `\\n` are kept, commands run in the database you are looking at, and a cancelled `BLPOP` no longer blocks the session. Numbers are shown as they are stored.',
+        type: 'fix',
+      },
+      {
+        title: 'SQLite and DuckDB files',
+        description:
+          'Testing a connection no longer creates or changes a file. File names with `%` or `?` open the right file, and a read-only connection leaves the file as it is.',
+        type: 'fix',
+      },
+      {
+        title: 'Rows returned by SQL Server',
+        description: '`UPDATE … OUTPUT` and procedures show their rows.',
+        type: 'fix',
+      },
+      {
+        title: 'AI assistant',
+        description:
+          'Leaving the assistant during an answer stops the run and keeps the conversation.',
+        type: 'fix',
+      },
+      {
+        title: 'Triggers in production',
+        description:
+          'Enabling or disabling a trigger of a production database asks for a confirmation.',
+        type: 'fix',
+      },
+      {
+        title: 'Your text stays in the editor',
+        description:
+          'Running a MongoDB, Elasticsearch or Lua query no longer puts the first text of the editor back in place of what you typed.',
+        type: 'fix',
+      },
+      {
+        title: 'Crash report under the new version window',
+        description:
+          'After an update, the notice about a crash report could be neither opened nor closed while the window presenting the new version was shown. It now waits for that window to close.',
+        type: 'fix',
+      },
+      {
+        title: 'History on Neon, Supabase and TimescaleDB',
+        description:
+          'The history of a table stayed empty on these databases. It now records your changes with their values before and after. The button is hidden where history is not available, such as MySQL.',
+        type: 'fix',
+      },
+      {
+        title: 'Exports on macOS',
+        description:
+          'The export of a comparison, a migration script, the history of a table, the audit log or the profiling data saved nothing on macOS. QoreDB now asks where to save the file.',
+        type: 'fix',
+      },
+      {
+        title: 'Sandbox on MongoDB',
+        description:
+          'The sandbox button was shown on MongoDB and DocumentDB collections, but edits went straight to the database. It is no longer offered there.',
+        type: 'fix',
+      },
+      {
+        title: 'SQLite triggers',
+        description:
+          'The source of a trigger opens, its event is no longer read from the statements inside it, and actions that SQLite does not have are hidden.',
+        type: 'fix',
+      },
+      {
+        title: 'Menus and command palette',
+        description:
+          'Entries that did nothing are gone or now work: the ER diagram opens from the palette, and the sidebar has a shortcut (Ctrl+B or Cmd+B).',
+        type: 'fix',
+      },
+      {
+        title: 'Contract alerts',
+        description:
+          'When a change made in the grid breaks a data contract, a message now says which one.',
+        type: 'fix',
+      },
+      {
+        title: 'Licence key',
+        description:
+          'A key that the installed version cannot read is kept instead of being erased, and an expired licence ends without a restart.',
+        type: 'fix',
+      },
+      {
+        title: 'Logs attached to a bug report',
+        description:
+          'The log file was nearly empty: errors of the interface, the drivers and the plugins are now written to it. An error message of a database can quote a value: read the file before you share it.',
+        type: 'fix',
+      },
+      {
+        title: 'Descriptions of Pro features',
+        description:
+          'The upgrade screens announced options that do not exist, such as a GraphQL endpoint or the restoration of whole tables. They now describe what the application does.',
+        type: 'fix',
+      },
+      {
+        title: 'Queries on several open connections',
+        description:
+          'A connection named like one of its databases or schemas had its ordinary queries sent to federation, where they failed. They now run on the connection.',
+        type: 'fix',
+      },
+      {
+        title: 'Confirming in production',
+        description:
+          'A confirmed statement such as ALTER TABLE … ADD COLUMN no longer fails with “confirmation required”, and notebooks ask before they change a production database, as the editor does.',
+        type: 'fix',
+      },
+      {
+        title: 'Work kept',
+        description:
+          'Switching workspace asks before closing tabs with unsaved text, the disconnection after 30 minutes waits for a running query, an export or an open transaction, and an export shows its end after its tab is left.',
+        type: 'fix',
+      },
+      {
+        title: 'Values in queries',
+        description:
+          'A text parameter or notebook variable keeps its line breaks, a negative number after a minus sign no longer starts a comment, and running a query from the history whose values were replaced by [REDACTED] asks first.',
+        type: 'fix',
+      },
+      {
+        title: 'Smaller fixes',
+        description:
+          'Unreadable settings no longer stop the application at startup, a full local storage no longer reports a finished query as failed, “Save and connect” saves one connection however many attempts it takes, a federation query can be cancelled from the editor, a cancellation that fails says so, errors of the native side keep their message instead of a bare “Error”, the Ctrl+Shift shortcuts of notebooks work, and missing plurals and translations were added.',
+        type: 'fix',
+      },
+      {
+        title: 'Disconnecting asks first',
+        description:
+          'Closing the last tab of a connection, going to a tab of another connection or disconnecting now asks first when a transaction is open or when a query, an import or an export is running.',
+        type: 'fix',
+      },
+      {
+        title: 'Table changes in production',
+        description:
+          'The table designer asks you to confirm on a production connection instead of being refused.',
+        type: 'fix',
+      },
+      {
+        title: 'Scripts on PostgreSQL and MySQL',
+        description:
+          'After an error in a PostgreSQL transaction, ROLLBACK works again. In a transaction, a query that fails shows its own error, not the one of the interrupted transaction. In a MySQL script, ROW_COUNT() describes your last statement.',
+        type: 'fix',
+      },
+      {
+        title: 'Expiry of Redis strings',
+        description: 'Editing the value of a string keeps its time to live.',
+        type: 'fix',
+      },
+      {
+        title: 'Schema migrations say what they delete',
+        description:
+          'A migration warns before it deletes a table or a column with its data, which is also how a renaming appears.',
+        type: 'fix',
+      },
+      {
+        title: 'Missing translations',
+        description:
+          'A few buttons and messages showed an internal name such as common.refresh, and seven languages kept some texts in English. All languages are now complete.',
+        type: 'fix',
+      },
+    ],
+  },
+  {
     version: '0.1.44',
     date: '2026-12-27',
     items: [

@@ -32,9 +32,12 @@ import {
 import { useHypertables } from '@/hooks/useHypertables';
 import { useTourManager } from '@/hooks/useTourManager';
 import { buildCreateIndexSQL, buildQualifiedTableName } from '@/lib/ddl';
+import { errorText } from '@/lib/errorText';
 import { onTableChange } from '@/lib/events/tableEvents';
 import { UI_EVENT_REFRESH_TABLE } from '@/lib/events/uiEvents';
+import { exactJsonText } from '@/lib/query/exactInt';
 import { type SearchMode, searchCost } from '@/lib/query/indexCost';
+import { readWholeTable } from '@/lib/query/readWholeTable';
 import { defaultSearchColumns } from '@/lib/query/searchScope';
 import {
   acknowledgeSandboxChanges,
@@ -50,7 +53,6 @@ import {
   getSandboxSession,
   importChanges,
   isSandboxActive,
-  saveSandboxBackup,
   subscribeSandbox,
   subscribeSandboxPreferences,
 } from '@/lib/sandbox/sandboxStore';
@@ -59,7 +61,11 @@ import { recordTableVisit } from '@/lib/tableInsights';
 import { cn } from '@/lib/utils';
 import { useInfiniteTableData } from '../../hooks/useInfiniteTableData';
 import { useSchemaCache } from '../../hooks/useSchemaCache';
-import { isDocumentDatabase, isMySqlFamily } from '../../lib/connection/driverCapabilities';
+import {
+  isDocumentDatabase,
+  isMySqlFamily,
+  supportsSandbox,
+} from '../../lib/connection/driverCapabilities';
 import { Driver, getDriverMetadata } from '../../lib/connection/drivers';
 import {
   applySandboxChanges,
@@ -74,6 +80,7 @@ import {
   type SandboxChangeDto,
   type SearchFilter,
   type SortDirection,
+  type TableQueryOptions,
   type TableSchema,
   type TotalRowsSource,
   type Value,
@@ -279,9 +286,9 @@ export function TableBrowser({
   const isDocument = isDocumentDatabase(driver);
 
   const streamingExportQuery = useMemo(() => {
-    if (!namespace || !tableName || relationFilter) return undefined;
+    if (!namespace || !tableName) return undefined;
     return buildStreamingExportQuery(driver, namespace, tableName);
-  }, [driver, namespace, tableName, relationFilter]);
+  }, [driver, namespace, tableName]);
 
   const [docEditorOpen, setDocEditorOpen] = useState(false);
   const [docEditorMode, setDocEditorMode] = useState<'insert' | 'edit'>('insert');
@@ -416,6 +423,44 @@ export function TableBrowser({
     enabled: schemaSettled,
   });
 
+  const isNarrowed = Boolean(infiniteScrollFilters || debouncedSearchTerm);
+  const viewOptions = useMemo<TableQueryOptions>(
+    () => ({
+      sort_column: sortColumn,
+      sort_direction: sortDirection,
+      search: debouncedSearchTerm || undefined,
+      search_columns: searchColumns,
+      search_mode: searchMode,
+      keyset_columns: keysetColumns,
+      filters: infiniteScrollFilters,
+    }),
+    [
+      sortColumn,
+      sortDirection,
+      debouncedSearchTerm,
+      searchColumns,
+      searchMode,
+      keysetColumns,
+      infiniteScrollFilters,
+    ]
+  );
+  // Without any of them, the query reads the same rows in one go.
+  const exportView = useMemo(
+    () => (isNarrowed || sortColumn ? { table: tableName, options: viewOptions } : undefined),
+    [isNarrowed, sortColumn, tableName, viewOptions]
+  );
+  const maxOffsetWindow = driverCapabilities?.pagination?.max_offset_window ?? undefined;
+  const readAllRows = useCallback(async () => {
+    const rows = await readWholeTable(
+      sessionId,
+      namespace,
+      tableName,
+      viewOptions,
+      maxOffsetWindow
+    );
+    return { ...rows, isPartial: rows.isPartial || isNarrowed };
+  }, [sessionId, namespace, tableName, viewOptions, maxOffsetWindow, isNarrowed]);
+
   useEffect(() => {
     let cancelled = false;
     setSchema(null);
@@ -547,9 +592,6 @@ export function TableBrowser({
       if (sandboxPrefs.autoCollapsePanel && changes.length === 0) {
         setChangesPanelOpen(false);
       }
-      if (connectionId) {
-        saveSandboxBackup(connectionId, sessionId);
-      }
     };
 
     loadSandboxState();
@@ -561,7 +603,7 @@ export function TableBrowser({
     });
 
     return unsubscribe;
-  }, [sessionId, namespace, tableName, sandboxPrefs.autoCollapsePanel, connectionId]);
+  }, [sessionId, namespace, tableName, sandboxPrefs.autoCollapsePanel]);
 
   useEffect(() => {
     return () => {
@@ -667,7 +709,7 @@ export function TableBrowser({
         setMigrationError(result.error || 'Failed to generate SQL');
       }
     } catch (err) {
-      setMigrationError(err instanceof Error ? err.message : 'Failed to generate SQL');
+      setMigrationError(errorText(err, 'Failed to generate SQL'));
     } finally {
       setMigrationLoading(false);
     }
@@ -771,7 +813,7 @@ export function TableBrowser({
         return;
       }
       setDocEditorMode('edit');
-      setDocEditorData(JSON.stringify(doc, null, 2));
+      setDocEditorData(exactJsonText(doc, 2));
       setDocOriginalId(idValue);
       setDocEditorOpen(true);
     },
@@ -805,16 +847,18 @@ export function TableBrowser({
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <SandboxToggle
-            sessionId={sessionId}
-            environment={environment}
-            onToggle={active => {
-              setSandboxActive(active);
-              if (active) {
-                setChangesPanelOpen(true);
-              }
-            }}
-          />
+          {supportsSandbox(driver) && (
+            <SandboxToggle
+              sessionId={sessionId}
+              environment={environment}
+              onToggle={active => {
+                setSandboxActive(active);
+                if (active) {
+                  setChangesPanelOpen(true);
+                }
+              }}
+            />
+          )}
 
           {sandboxActive && sandboxChanges.length > 0 && (
             <Button
@@ -844,7 +888,7 @@ export function TableBrowser({
             <Plus size={14} />
             {t('common.insert')}
           </Button>
-          {onOpenTimeTravel && (
+          {onOpenTimeTravel && driverCapabilities?.row_history !== false && (
             <Button
               variant="ghost"
               size="sm"
@@ -969,6 +1013,8 @@ export function TableBrowser({
             onSandboxUpdate={handleSandboxUpdate}
             onSandboxDelete={handleSandboxDelete}
             exportQuery={streamingExportQuery}
+            exportView={exportView}
+            onReadAll={readAllRows}
             exportNamespace={namespace}
             infiniteScrollTotalRows={totalRows}
             infiniteScrollTotalRowsSource={totalRowsSource}
@@ -1073,7 +1119,12 @@ export function TableBrowser({
             }
           }}
         >
-          <DialogContent className="max-w-md">
+          {/* The next change would replace them: the user has to choose. */}
+          <DialogContent
+            className="max-w-md [&>button]:hidden"
+            onEscapeKeyDown={event => event.preventDefault()}
+            onInteractOutside={event => event.preventDefault()}
+          >
             <DialogHeader>
               <DialogTitle>{t('sandbox.restore.title')}</DialogTitle>
             </DialogHeader>
@@ -1106,7 +1157,6 @@ export function TableBrowser({
                   if (pendingBackup?.changes?.length) {
                     importChanges(sessionId, pendingBackup.changes);
                     activateSandbox(sessionId);
-                    clearSandboxBackup(connectionId);
                   }
                   setRestoreBackupOpen(false);
                 }}
@@ -1360,7 +1410,7 @@ function TableInfoPanel({
 
       setStats(newStats);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load stats');
+      setError(errorText(err, 'Failed to load stats'));
     } finally {
       setLoading(false);
     }
@@ -1549,7 +1599,7 @@ function TableInfoPanel({
                   toast.error(res.error ?? t('common.unknownError'));
                 }
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : t('common.unknownError'));
+                toast.error(errorText(e, t('common.unknownError')));
               } finally {
                 setDropLoading(false);
               }

@@ -21,8 +21,10 @@ import {
   savePanelCollapsed,
   savePanelSize,
 } from '@/hooks/useResizableSidebar';
+import { errorText } from '@/lib/errorText';
 import { UI_EVENT_AI_INLINE_EDIT, UI_EVENT_OPEN_HISTORY } from '@/lib/events/uiEvents';
 import { estimateBigQueryScan } from '@/lib/query/bigqueryEstimate';
+import { exactJsonText } from '@/lib/query/exactInt';
 import { useWorkspaceStore } from '@/lib/stores/workspaceStore';
 import { createNotebookTab } from '@/lib/tabs';
 import { recordQueryAndMaybeNotify } from '@/lib/usageBanner';
@@ -35,7 +37,8 @@ import { getQueryDialect, isDocumentDatabase } from '../../lib/connection/driver
 import { Driver } from '../../lib/connection/drivers';
 import {
   buildAliasMap,
-  buildAliasSet,
+  cancelFederationQuery,
+  editorAliases,
   executeFederationQuery,
   type FederationSource,
   isFederationQuery,
@@ -43,6 +46,7 @@ import {
 } from '../../lib/connection/federation';
 import { logError } from '../../lib/diagnostics/errorLog';
 import {
+  confirmationReason,
   ENVIRONMENT_CONFIG,
   getDangerousQueryTarget,
   getDropDatabaseDocumentTarget,
@@ -53,9 +57,10 @@ import {
 } from '../../lib/environment';
 import { addToHistory } from '../../lib/query/history';
 import { formatSql } from '../../lib/query/sqlFormatter';
+import { REDACTED } from '../../lib/redaction';
+import { confirmDialog } from '../../lib/stores/confirmStore';
 import {
   incrementTransactionStatements,
-  resetTransactionState,
   setTransactionActive,
   useTransactionStore,
 } from '../../lib/stores/transactionStore';
@@ -72,6 +77,7 @@ import {
   type QueryStreamHandlers,
   type Row,
   rollbackTransaction,
+  splitStatements,
   type Value,
 } from '../../lib/tauri';
 import { DocumentEditorModal } from '../Editor/DocumentEditorModal';
@@ -88,8 +94,8 @@ import { QueryPanelToolbar } from './QueryPanelToolbar';
 import { QueryStatusAnnouncer } from './QueryStatusAnnouncer';
 import {
   extractUseDatabase,
-  getCollectionFromQuery,
   getDefaultQuery,
+  getDocumentTarget,
   shouldRefreshSchema,
 } from './queryPanelUtils';
 import { SaveQueryDialog } from './SaveQueryDialog';
@@ -213,6 +219,8 @@ export function QueryPanel({
     bypassLimits: boolean;
   } | null>(null);
   const scanRequest = useRef(0);
+  const lastRun = useRef<string | null>(null);
+  const federatedRun = useRef<string | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A context change invalidates pending scan estimates.
   useEffect(() => {
     scanRequest.current += 1;
@@ -321,19 +329,16 @@ export function QueryPanel({
   }, [sessionId, isActive, tourManager.startTour, tourManager.shouldShowTour]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Transaction state
-  const transactionState = useTransactionStore();
+  const transactionState = useTransactionStore(sessionId);
   const supportsTransactions = driverCapabilities?.transactions ?? false;
-
-  // Reset transaction state when session changes
-  const currentSessionId = sessionId;
-  useEffect(() => {
-    void currentSessionId;
-    resetTransactionState();
-  }, [currentSessionId]);
 
   // Federation state
   const [federationSources, setFederationSources] = useState<FederationSource[]>([]);
-  const federationAliasSet = useMemo(() => buildAliasSet(federationSources), [federationSources]);
+  const federationAliasSet = useMemo(
+    () =>
+      editorAliases(federationSources, sessionId, activeNamespace?.database ?? connectionDatabase),
+    [federationSources, sessionId, activeNamespace?.database, connectionDatabase]
+  );
 
   // Load federation sources when sessionId changes
   useEffect(() => {
@@ -356,7 +361,7 @@ export function QueryPanel({
   const [docModalMode, setDocModalMode] = useState<'insert' | 'edit'>('insert');
   const [docModalData, setDocModalData] = useState('{}'); // JSON string
   const [docOriginalId, setDocOriginalId] = useState<Value | undefined>(undefined);
-  const collectionName = getCollectionFromQuery(query);
+  const [docTarget, setDocTarget] = useState({ database: '', collection: '', source: '' });
 
   const onQueryDraftChangeRef = useRef(onQueryDraftChange);
   onQueryDraftChangeRef.current = onQueryDraftChange;
@@ -391,6 +396,7 @@ export function QueryPanel({
       const queryId =
         crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
       setActiveQueryId(queryId);
+      lastRun.current = queryId;
 
       const startTime = performance.now();
 
@@ -505,6 +511,7 @@ export function QueryPanel({
 
         // Detect federation queries and route accordingly
         const isFederated =
+          isFeatureEnabled('federation') &&
           federationSources.length >= 2 &&
           kind === 'query' &&
           !isDocument &&
@@ -533,6 +540,7 @@ export function QueryPanel({
           return;
         }
 
+        if (isFederated) federatedRun.current = queryId;
         const response = isFederated
           ? await executeFederationQuery(queryToRun, buildAliasMap(federationSources), {
               queryId,
@@ -555,6 +563,12 @@ export function QueryPanel({
         const totalTime = endTime - startTime;
 
         cancelAnimationFrame(streamRafId);
+
+        const transactionActive =
+          'transaction_active' in response ? response.transaction_active : undefined;
+        if (typeof transactionActive === 'boolean') {
+          setTransactionActive(sessionId, transactionActive);
+        }
 
         if (response.success) {
           let finalResult = response.result;
@@ -595,19 +609,21 @@ export function QueryPanel({
             const extraResults = isFederated
               ? []
               : ((response as { extra_results?: QueryResult[] }).extra_results ?? []);
-            // Best-effort per-tab labels: only when the local split matches the
-            // number of result sets returned by the backend.
-            const statementParts = queryToRun
-              .split(';')
-              .map(part => part.trim())
-              .filter(Boolean);
-            const labels =
-              statementParts.length === extraResults.length + 1 ? statementParts : null;
+            const spans =
+              queryDialect === 'sql' && dialect && !isFederated
+                ? await splitStatements(dialect, queryToRun).catch(() => [])
+                : [];
+            const hasSpans = spans.length === extraResults.length + 1;
+            const labels = hasSpans
+              ? spans.map(span => queryToRun.slice(span.from, span.to))
+              : null;
+            const writes = (index: number) => (hasSpans ? spans[index].writes : didMutate);
 
             const extraEntries: QueryResultEntry[] = extraResults.map((res, i) => ({
               id: `${queryId}#${i + 1}`,
               kind,
               query: labels ? labels[i + 1] : queryToRun,
+              writes: writes(i + 1),
               result: { ...res, total_time_ms: totalTime } as QueryResult & {
                 total_time_ms: number;
               },
@@ -624,6 +640,7 @@ export function QueryPanel({
                 id: queryId,
                 kind,
                 query: labels ? labels[0] : queryToRun,
+                writes: writes(0),
                 result: enrichedResult,
                 executedAt: Date.now(),
                 totalTimeMs: totalTime,
@@ -667,7 +684,7 @@ export function QueryPanel({
 
             if (kind === 'query') {
               recordQueryAndMaybeNotify(tier, t);
-              incrementTransactionStatements();
+              if (transactionActive === undefined) incrementTransactionStatements(sessionId);
             }
 
             if (shouldRefreshSchema(queryToRun, isDocument, dialect)) {
@@ -683,6 +700,25 @@ export function QueryPanel({
               }
             }
           }
+        } else if (
+          kind === 'query' &&
+          !acknowledgedDangerous &&
+          confirmationReason(response.error) !== null
+        ) {
+          const production = environment === 'production';
+          setResults(prev => prev.filter(entry => entry.id !== queryId));
+          setPendingQuery(queryToRun);
+          setDangerConfirmLabel(
+            production
+              ? (connectionDatabase || connectionName || 'PROD').trim() || 'PROD'
+              : undefined
+          );
+          setDangerConfirmInfo(
+            [confirmationReason(response.error), production && t('environment.prodWarning')]
+              .filter(Boolean)
+              .join(' | ') || undefined
+          );
+          setDangerConfirmOpen(true);
         } else {
           const errorMsg = response.error || t('query.queryFailed');
           const isTimeout = /operation timed out/i.test(errorMsg);
@@ -730,7 +766,7 @@ export function QueryPanel({
       } catch (err) {
         cancelAnimationFrame(streamRafId);
 
-        const errorMessage = err instanceof Error ? err.message : t('common.error');
+        const errorMessage = errorText(err, t('common.error'));
         const entry: QueryResultEntry = {
           id: queryId,
           kind,
@@ -762,8 +798,10 @@ export function QueryPanel({
             : undefined,
         });
       } finally {
-        setLoading(false);
-        setActiveQueryId(null);
+        if (lastRun.current === queryId) {
+          setLoading(false);
+          setActiveQueryId(null);
+        }
       }
     },
     [
@@ -780,6 +818,9 @@ export function QueryPanel({
       queryDialect,
       federationSources,
       federationAliasSet,
+      isFeatureEnabled,
+      environment,
+      connectionName,
       tier,
       aiEnabled,
       handleFixWithAi,
@@ -800,6 +841,17 @@ export function QueryPanel({
 
       if (readOnly && isMutation) {
         toast.error(t('environment.blocked'));
+        return;
+      }
+
+      if (
+        queryToRun.includes(REDACTED) &&
+        !(await confirmDialog({
+          title: t('query.redactedTitle'),
+          description: t('query.redactedText'),
+          confirmLabel: t('query.redactedRun'),
+        }))
+      ) {
         return;
       }
 
@@ -875,7 +927,7 @@ export function QueryPanel({
     const queryToRun = pendingQuery;
     setPendingQuery(null);
     setConfirmOpen(false);
-    await runQuery(queryToRun, false, 'query');
+    await runQuery(queryToRun, true, 'query');
   }, [pendingQuery, runQuery]);
 
   const handleOverrideLimits = useCallback(
@@ -923,31 +975,51 @@ export function QueryPanel({
     setCancelling(true);
     scanRequest.current += 1;
     try {
-      await cancelQuery(sessionId, activeQueryId ?? undefined);
+      // Federation runs beside the connection, which does not know its queries.
+      const response =
+        activeQueryId && federatedRun.current === activeQueryId
+          ? { success: await cancelFederationQuery(activeQueryId), error: undefined }
+          : await cancelQuery(sessionId, activeQueryId ?? undefined);
+      if (response.success) setLoading(false);
+      else toast.error(response.error || t('query.cancelFailed'));
     } catch (err) {
-      console.error('Failed to cancel:', err);
+      toast.error(t('query.cancelFailed'), {
+        description: err instanceof Error ? err.message : String(err),
+      });
     } finally {
       setCancelling(false);
-      setLoading(false);
     }
   }, [sessionId, loading, activeQueryId, canCancel, t]);
 
-  const handleEditDocument = useCallback(
-    (doc: Record<string, unknown>, idValue?: Value) => {
-      if (!isDocument) return;
-      setDocModalMode('edit');
-      setDocModalData(JSON.stringify(doc, null, 2));
-      setDocOriginalId(idValue);
+  const openDocModal = useCallback(
+    (source: string): boolean => {
+      const target = getDocumentTarget(source, activeNamespace?.database ?? connectionDatabase);
+      if (!target.database || !target.collection) {
+        toast.error(t('document.noTarget'));
+        return false;
+      }
+      setDocTarget({ database: target.database, collection: target.collection, source });
       setDocModalOpen(true);
+      return true;
     },
-    [isDocument]
+    [activeNamespace, connectionDatabase, t]
+  );
+
+  const handleEditDocument = useCallback(
+    (source: string, doc: Record<string, unknown>, idValue?: Value) => {
+      if (!isDocument || !openDocModal(source)) return;
+      setDocModalMode('edit');
+      setDocModalData(exactJsonText(doc, 2));
+      setDocOriginalId(idValue);
+    },
+    [isDocument, openDocModal]
   );
 
   const handleNewDocument = () => {
+    if (!openDocModal(query)) return;
     setDocModalMode('insert');
     setDocModalData('{\n  \n}');
     setDocOriginalId(undefined);
-    setDocModalOpen(true);
   };
 
   const handleTemplateSelect = useCallback((templateKey: keyof typeof MONGO_TEMPLATES) => {
@@ -967,15 +1039,32 @@ export function QueryPanel({
     openTab(tab);
   }, [query, activeNamespace, openTab]);
 
+  /** Shows what a query reads now, unless it would write again. */
+  const refreshResult = useCallback(
+    (source: string) => {
+      if (!isMutationQuery(source, queryDialect === 'document' ? 'mongodb' : 'sql')) {
+        void handleExecute(source);
+      }
+    },
+    [handleExecute, queryDialect]
+  );
+
   const executeResolvedExplain = useCallback(
     async (queryToExplain: string) => {
-      const trimmed = queryToExplain.replace(/;+\s*$/, '');
+      const statements = dialect ? await splitStatements(dialect, queryToExplain) : [];
+      if (statements.length !== 1) {
+        toast.error(t('query.explainOneStatement'));
+        return;
+      }
+      // Its plan is asked for, but whatever follows would run.
+      const [{ from, to }] = statements;
+      const trimmed = queryToExplain.slice(from, to);
       // The driver declares its own EXPLAIN syntax; the PostgreSQL form is the
       // fallback while capabilities are still loading.
       const prefix = driverCapabilities?.explain_prefix ?? 'EXPLAIN (FORMAT JSON)';
       await runQuery(`${prefix} ${trimmed}`, false, 'explain');
     },
-    [driverCapabilities, runQuery]
+    [dialect, driverCapabilities, runQuery, t]
   );
 
   const handleExplain = useCallback(async () => {
@@ -983,7 +1072,9 @@ export function QueryPanel({
       return;
     }
     const selection = sqlEditorRef.current?.getSelection();
-    const rawToExplain = selection && selection.trim().length > 0 ? selection : query;
+    const rawToExplain = selection?.trim()
+      ? selection
+      : ((await sqlEditorRef.current?.getStatement()) ?? query);
     if (!rawToExplain.trim()) return;
 
     const queryToExplain = params.resolve(rawToExplain, 'explain');
@@ -1018,8 +1109,6 @@ export function QueryPanel({
     (selection: string) => handleExecute(selection),
     [handleExecute]
   );
-
-  const runCurrentQuery = useCallback(() => handleExecute(), [handleExecute]);
 
   const handleAiToggle = useCallback(() => {
     setShowAiPanel(prev => {
@@ -1219,7 +1308,7 @@ export function QueryPanel({
     if (!sessionId) return;
     const result = await beginTransaction(sessionId);
     if (result.success) {
-      setTransactionActive(true);
+      setTransactionActive(sessionId, true);
       toast.success(t('transaction.beginSuccess'));
     } else {
       toast.error(t('transaction.beginError', { error: result.error }));
@@ -1229,8 +1318,9 @@ export function QueryPanel({
   const handleCommitTransaction = useCallback(async () => {
     if (!sessionId) return;
     const result = await commitTransaction(sessionId);
+    // A failed commit ends the transaction too.
+    setTransactionActive(sessionId, false);
     if (result.success) {
-      resetTransactionState();
       toast.success(t('transaction.commitSuccess'));
     } else {
       toast.error(t('transaction.commitError', { error: result.error }));
@@ -1240,8 +1330,8 @@ export function QueryPanel({
   const handleRollbackTransaction = useCallback(async () => {
     if (!sessionId) return;
     const result = await rollbackTransaction(sessionId);
+    setTransactionActive(sessionId, false);
     if (result.success) {
-      resetTransactionState();
       toast.success(t('transaction.rollbackSuccess'));
     } else {
       toast.error(t('transaction.rollbackError', { error: result.error }));
@@ -1472,7 +1562,7 @@ export function QueryPanel({
               return next;
             });
           }}
-          onRowsDeleted={runCurrentQuery}
+          onRowsDeleted={refreshResult}
           onEditDocument={handleEditDocument}
           onFixWithAi={handleFixWithAi}
           onExplainResultWithAi={handleExplainResultWithAi}
@@ -1604,12 +1694,10 @@ export function QueryPanel({
         mode={docModalMode}
         initialData={docModalData}
         sessionId={sessionId || ''}
-        database={connectionDatabase || 'admin'}
-        collection={collectionName}
+        database={docTarget.database}
+        collection={docTarget.collection}
         originalId={docOriginalId}
-        onSuccess={() => {
-          handleExecuteCurrent();
-        }}
+        onSuccess={() => refreshResult(docTarget.source)}
         readOnly={readOnly}
         environment={environment}
         connectionName={connectionName}
@@ -1626,6 +1714,7 @@ export function QueryPanel({
 
       <QueryLibraryModal
         isOpen={libraryOpen}
+        driver={dialect}
         onClose={() => setLibraryOpen(false)}
         onSelectQuery={q => setQuery(q)}
       />

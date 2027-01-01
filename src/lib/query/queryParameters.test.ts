@@ -6,6 +6,7 @@ import {
   areAllQueryParametersFilled,
   extractQueryParameters,
   formatQueryParameter,
+  replaceValues,
   substituteQueryParameters,
 } from './queryParameters';
 
@@ -55,8 +56,14 @@ describe('substituteQueryParameters', () => {
       ':deleted': { value: '', type: 'null' },
     });
     expect(result).toBe(
-      "SELECT * FROM orders WHERE id = 9007199254740993 AND total = 42.50 AND created_at >= '2026-11-19' AND note = 'O''Brien :total $1line2' AND deleted_at IS NULL"
+      "SELECT * FROM orders WHERE id = 9007199254740993 AND total = 42.50 AND created_at >= '2026-11-19' AND note = 'O''Brien :total $1\nline2' AND deleted_at IS NULL"
     );
+  });
+
+  it('does not turn a negative number into a comment', () => {
+    const params = { ':n': { value: '-1', type: 'number' as const } };
+    expect(substituteQueryParameters('SELECT 5-:n', params)).toBe('SELECT 5- -1');
+    expect(replaceValues('SELECT 5-{{n}}', /\{\{n\}\}/g, () => '-1')).toBe('SELECT 5- -1');
   });
 
   it('leaves unfilled or invalid parameters untouched without injecting', () => {
@@ -126,9 +133,19 @@ describe('dialect-aware parameters', () => {
     expect(extractQueryParameters(sql, Driver.Mysql)).toEqual([':id']);
   });
 
-  it('escapes backslashes for MySQL-family drivers', () => {
+  it('skips the comments of each database', () => {
+    const sql = "# don't :no\nSELECT * FROM t WHERE id = :id";
+    expect(extractQueryParameters(sql, Driver.Mysql)).toEqual([':id']);
+    const json = "SELECT doc #>> '{a}' FROM t WHERE id = :id";
+    expect(extractQueryParameters(json, Driver.Postgres)).toEqual([':id']);
+  });
+
+  it('writes a backslash so that no MySQL session reads it as an escape', () => {
     const value = { value: "x\\' OR 1=1 -- ", type: 'text' as const };
-    expect(formatQueryParameter(value, Driver.Mariadb)).toBe("'x\\\\'' OR 1=1 -- '");
+    expect(formatQueryParameter(value, Driver.Mariadb)).toBe(
+      "_utf8mb4 X'785c27204f5220313d31202d2d20'"
+    );
+    expect(formatQueryParameter(value, Driver.StarRocks)).toBe("'x\\\\'' OR 1=1 -- '");
     expect(formatQueryParameter(value, Driver.Postgres)).toBe("'x\\'' OR 1=1 -- '");
   });
 

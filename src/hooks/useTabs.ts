@@ -3,7 +3,8 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { DatabaseBrowserTab } from '@/components/Browser/DatabaseBrowser';
 import type { TableBrowserTab } from '@/components/Browser/TableBrowser';
-import type { OpenTab } from '@/lib/tabs';
+import { forgetNotebook } from '@/lib/notebook/openNotebooks';
+import { type OpenTab, showsSameContent } from '@/lib/tabs';
 import type { Namespace } from '@/lib/tauri';
 
 export type BeforeCloseTabHandler = (tabId: string) => Promise<boolean> | boolean;
@@ -45,18 +46,7 @@ export function useTabs(options: UseTabsOptions = {}) {
       connectionId: tab.connectionId ?? currentConnectionIdRef.current ?? undefined,
     };
     setTabs(prev => {
-      // For non-query tabs, check if already exists
-      const existing =
-        stamped.type === 'query'
-          ? undefined
-          : prev.find(
-              t =>
-                t.type === stamped.type &&
-                t.namespace?.database === stamped.namespace?.database &&
-                t.namespace?.schema === stamped.namespace?.schema &&
-                t.tableName === stamped.tableName &&
-                t.connectionId === stamped.connectionId
-            );
+      const existing = prev.find(t => showsSameContent(t, stamped));
 
       if (existing) {
         setActiveTabId(existing.id);
@@ -135,6 +125,7 @@ export function useTabs(options: UseTabsOptions = {}) {
         const allowed = await beforeCloseTabRef.current(tabId);
         if (!allowed) return false;
       }
+      forgetNotebook(tabId);
       doCloseTab(tabId);
       return true;
     },

@@ -20,6 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { errorText } from '@/lib/errorText';
 import { isDocumentDatabase, isMySqlFamily } from '../../lib/connection/driverCapabilities';
 import { getDriverMetadata } from '../../lib/connection/drivers';
 import {
@@ -156,7 +157,7 @@ export function CreateDatabaseModal({
       }
     } catch (err) {
       toast.error(t('common.error'), {
-        description: err instanceof Error ? err.message : t('common.unknownError'),
+        description: errorText(err, t('common.unknownError')),
       });
     } finally {
       setLoading(false);

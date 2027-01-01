@@ -174,6 +174,18 @@ pub fn save_semantic_context(
         .map_err(|e| format!("Failed to serialize semantic context: {e}"))?;
 
     let primary = primary_context_path(workspace_dir);
+    // It was shown as empty, and must not become so.
+    for path in candidate_context_paths(workspace_dir) {
+        if !path.is_file() {
+            continue;
+        }
+        fs::read_to_string(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|raw| {
+                serde_json::from_str::<SemanticContextFile>(&raw).map_err(|error| error.to_string())
+            })
+            .map_err(|error| format!("{} cannot be read: {error}", path.display()))?;
+    }
     crate::atomic_write::write_atomic(&primary, serialized.as_bytes())
         .map_err(|e| format!("Failed to write {}: {e}", primary.display()))?;
 
@@ -438,6 +450,17 @@ mod tests {
     use crate::engine::types::TableColumn;
 
     #[test]
+    fn an_unreadable_file_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let context = SemanticContextFile::default();
+        let path = save_semantic_context(dir.path(), &context).unwrap();
+        let conflicted = "<<<<<<< HEAD\n{\"version\": 1}\n";
+        std::fs::write(&path, conflicted).unwrap();
+        assert!(save_semantic_context(dir.path(), &context).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), conflicted);
+    }
+
+    #[test]
     fn roundtrips_semantic_context_and_cleans_blank_entries() {
         let dir = tempfile::tempdir().unwrap();
         let mut ctx = SemanticContextFile {
@@ -499,6 +522,12 @@ mod tests {
         let loaded = load_semantic_context(&qoredb_dir);
         assert_eq!(loaded.domain_notes.as_deref(), Some("Shared via Git"));
         assert_eq!(loaded.business_rules, vec!["Net = Gross - Tax"]);
+
+        let conflict = "<<<<<<< HEAD\n{}";
+        fs::write(&dotfile, conflict).unwrap();
+        let context = load_semantic_context(&qoredb_dir);
+        assert!(save_semantic_context(&qoredb_dir, &context).is_err());
+        assert_eq!(fs::read_to_string(&dotfile).unwrap(), conflict);
     }
 
     #[test]

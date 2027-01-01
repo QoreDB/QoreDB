@@ -116,12 +116,16 @@ export type SchemaGapKind =
   | 'constraint'
   | 'constraint_option'
   | 'storage_option'
+  | 'type'
+  | 'identity_option'
   | 'unavailable';
 
 /** Something a table has that its description leaves out. */
 export interface SchemaGap {
   kind: SchemaGapKind;
   name: string;
+  /** What it says, when it is read all the same. */
+  detail?: string;
 }
 
 export interface TableSchema {
@@ -182,6 +186,8 @@ export interface DriverCapabilities {
   /** Prefix that yields an execution plan in the engine's dialect; absent when unsupported. */
   explain_prefix?: string | null;
   maintenance: boolean;
+  /** Changes made in the grid are recorded with the values before and after. */
+  row_history?: boolean;
   pagination: PaginationCapability;
 }
 

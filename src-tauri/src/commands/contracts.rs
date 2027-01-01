@@ -9,7 +9,7 @@
 //! await invoke('save_contract', { name, source });
 //! await invoke('delete_contract', { name });
 //! const run = await invoke('run_contract', { sessionId, source });
-//! window.listen('contract.run', (e) => …);
+//! window.listen('contract:run', (e) => …);
 //! const history = await invoke('get_contract_history', { name, limit: 20 });
 //! ```
 
@@ -26,7 +26,10 @@ use crate::contracts::runner::{RunOptions, RunnerError, run_contract as run_cont
 use crate::contracts::storage;
 use crate::contracts::{ContractMeta, ContractRun};
 
+use super::license::require_pro;
 use super::parse_session_id;
+
+const PRO_REQUIRED: &str = "Data contracts require a Pro license.";
 
 /// Lock the workspace manager and clone the active `.qoredb/` path.
 async fn active_workspace_path(
@@ -59,10 +62,12 @@ pub async fn load_contract(
 /// match `name` (the filename) or the call is rejected.
 #[tauri::command]
 pub async fn save_contract(
+    state: State<'_, crate::SharedState>,
     ws_manager: State<'_, SharedWorkspaceManager>,
     name: String,
     source: String,
 ) -> Result<(), String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     let root = active_workspace_path(&ws_manager).await;
     storage::save_contract_source(&root, &name, &source)
         .map(|_| ())
@@ -79,7 +84,7 @@ pub async fn delete_contract(
     storage::delete_contract(&root, &name).map_err(|e| e.to_string())
 }
 
-/// Streams progress over the `contract.run` Tauri topic while it runs, then
+/// Streams progress over the `contract:run` Tauri topic while it runs, then
 /// returns the aggregated [`ContractRun`]. The run is also appended to the
 /// contract's history JSONL.
 #[tauri::command]
@@ -91,6 +96,7 @@ pub async fn run_contract(
     source: String,
     connection_id: Option<String>,
 ) -> Result<ContractRun, String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     let contract = parse_contract(&source, Format::Auto).map_err(|e| e.to_string())?;
     let session = parse_session_id(&session_id)?;
 
@@ -212,7 +218,21 @@ impl ContractEventSink for TauriContractSink {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_target_connection;
+    use super::{CONTRACT_RUN_EVENT, resolve_target_connection};
+    use crate::contracts::alert::CONTRACT_ALERT_EVENT;
+
+    /// Tauri drops an event whose name it refuses, and says so to nobody.
+    #[test]
+    fn event_names_are_accepted_and_shared() {
+        for name in [CONTRACT_RUN_EVENT, CONTRACT_ALERT_EVENT] {
+            let is_legal = |c: char| c.is_alphanumeric() || matches!(c, '-' | '/' | ':' | '_');
+            assert!(name.chars().all(is_legal), "{name}");
+        }
+        let interface = include_str!("../../../src/lib/contracts/api.ts");
+        for name in [CONTRACT_RUN_EVENT, CONTRACT_ALERT_EVENT] {
+            assert!(interface.contains(&format!("'{name}'")), "{name}");
+        }
+    }
 
     #[test]
     fn accepts_authoritative_saved_connection_id() {

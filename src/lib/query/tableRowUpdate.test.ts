@@ -7,6 +7,7 @@ import { estimatePayloadBytes } from './payloadSize';
 import {
   matchesColumnFilter,
   prepareTableRowUpdate,
+  readInsertedRow,
   reconcileTableRowInsert,
   reconcileTableRowUpdate,
   type TableCellUpdate,
@@ -197,8 +198,7 @@ describe('confirmed table row reconciliation', () => {
     const bytes = estimatePayloadBytes(scope.rows);
     const inserted = reconcileTableRowInsert(
       scope.rows,
-      columns,
-      { tenant: 'a::b', id: 999, rank: 7, name: 'inserted-local' },
+      { values: ['a::b', 999, 7, 'inserted-local'] },
       bytes
     );
     expect(inserted).not.toBeNull();
@@ -207,6 +207,25 @@ describe('confirmed table row reconciliation', () => {
     expect(inserted?.anchorReason).toBe('inserted');
     expect(inserted?.rows[0].values).toEqual(['a::b', 999, 7, 'inserted-local']);
     expect(inserted?.rows[235]).toBe(scope.rows[234]);
+  });
+
+  it('shows an inserted row as it was stored, or not at all', async () => {
+    const values = { tenant: 'a::b', id: 999, name: 'typed' };
+    const read = (given: Record<string, Value>) =>
+      readInsertedRow('session', namespace, 'items', columns, primaryKey, given);
+
+    mockedInvoke.mockResolvedValue({
+      success: true,
+      result: readback(['a::b', 999, 7, 'BY TRIGGER']),
+    });
+    expect(await read(values)).toEqual({ values: ['a::b', 999, 7, 'BY TRIGGER'] });
+
+    mockedInvoke.mockClear();
+    expect(await read({ name: 'typed' })).toBeNull();
+    expect(mockedInvoke).not.toHaveBeenCalled();
+
+    mockedInvoke.mockRejectedValueOnce(new Error('offline'));
+    expect(await read(values)).toBeNull();
   });
 
   it('evaluates column filter predicates client-side across operators', () => {

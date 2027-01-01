@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import i18n from '../i18n';
-import type { Namespace, QueryResult, RelationFilter, SearchFilter } from './tauri';
+import type { Branch, Namespace, QueryResult, RelationFilter, SearchFilter } from './tauri';
 
 export type TabType =
   | 'query'
@@ -16,7 +16,8 @@ export type TabType =
   | 'migrations'
   | 'plugin-output'
   | 'chat'
-  | 'replay';
+  | 'replay'
+  | 'branch-changes';
 
 export interface DiffSource {
   type: 'query' | 'table' | 'snapshot';
@@ -53,12 +54,67 @@ export interface OpenTab {
   showAiPanel?: boolean;
   aiTableContext?: string;
   aiPendingExplain?: { query: string; summary: string };
+  // Branch-specific
+  branchId?: string;
   // Notebook-specific
   notebookPath?: string;
   notebookDirty?: boolean;
   // Time-Travel-specific
   timeTravelNamespace?: Namespace;
   timeTravelTableName?: string;
+}
+
+const WITHOUT_SESSION: ReadonlySet<TabType> = new Set([
+  'plugin-output',
+  'branch-changes',
+  'schema-diff',
+  'federation',
+  'snapshots',
+]);
+
+/** Whether `tab` must not be shown with the session of `connectionId`. */
+export function belongsToAnotherConnection(tab: OpenTab, connectionId?: string): boolean {
+  return (
+    tab.connectionId !== undefined &&
+    tab.connectionId !== connectionId &&
+    !WITHOUT_SESSION.has(tab.type)
+  );
+}
+
+/** Whether opening `tab` only has to show `open`, which already has its content. */
+export function showsSameContent(open: OpenTab, tab: OpenTab): boolean {
+  if (
+    open.type !== tab.type ||
+    open.connectionId !== tab.connectionId ||
+    open.namespace?.database !== tab.namespace?.database ||
+    open.namespace?.schema !== tab.namespace?.schema ||
+    open.tableName !== tab.tableName
+  ) {
+    return false;
+  }
+  switch (tab.type) {
+    case 'query':
+      return false;
+    case 'notebook':
+      return tab.notebookPath !== undefined && open.notebookPath === tab.notebookPath;
+    case 'diff':
+      return [open, tab].every(({ diffLeftSource, diffRightSource }) => {
+        return !diffLeftSource && !diffRightSource;
+      });
+    case 'time-travel':
+      return (
+        open.timeTravelTableName === tab.timeTravelTableName &&
+        open.timeTravelNamespace?.database === tab.timeTravelNamespace?.database &&
+        open.timeTravelNamespace?.schema === tab.timeTravelNamespace?.schema
+      );
+    case 'schema-diff':
+      return (
+        open.schemaDiffLeftConnectionId === tab.schemaDiffLeftConnectionId &&
+        open.schemaDiffRightConnectionId === tab.schemaDiffRightConnectionId
+      );
+    default:
+      return true;
+  }
 }
 
 export function generateTabId(): string {
@@ -187,6 +243,16 @@ export function createChatTab(): OpenTab {
     id: generateTabId(),
     type: 'chat',
     title: 'Qore AI',
+  };
+}
+
+export function createBranchChangesTab(branch: Branch, title: string): OpenTab {
+  return {
+    id: generateTabId(),
+    type: 'branch-changes',
+    title,
+    connectionId: branch.connection.id,
+    branchId: branch.id,
   };
 }
 

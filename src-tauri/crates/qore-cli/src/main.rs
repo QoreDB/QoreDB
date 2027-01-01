@@ -338,9 +338,15 @@ async fn migrate(
         ));
     }
 
-    let session =
-        migrations::open_session(vault, &ctx.session_manager, &target.connection_id, access)
-            .await?;
+    let database = target.database.as_deref();
+    let session = migrations::open_session(
+        vault,
+        &ctx.session_manager,
+        &target.connection_id,
+        access,
+        database,
+    )
+    .await?;
     let selection = TargetSelection {
         database: target.database.as_deref().or(saved.database.as_deref()),
         schema: target.schema.as_deref(),

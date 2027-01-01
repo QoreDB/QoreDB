@@ -479,14 +479,24 @@ impl BigQueryClient {
         start_index: u64,
         max_results: u32,
     ) -> EngineResult<TableData> {
-        self.get_json(
-            &format!("projects/{project}/datasets/{dataset}/tables/{table}/data"),
-            &[
-                ("startIndex", start_index.to_string()),
-                ("maxResults", max_results.to_string()),
-            ],
-        )
-        .await
+        let path = format!("projects/{project}/datasets/{dataset}/tables/{table}/data");
+        let mut data = TableData::default();
+        // An answer stops at a size, whatever the number of rows asked for.
+        while (data.rows.len() as u64) < u64::from(max_results) {
+            let read = data.rows.len() as u64;
+            let query = [
+                ("startIndex", (start_index + read).to_string()),
+                ("maxResults", (u64::from(max_results) - read).to_string()),
+            ];
+            let next: TableData = self.get_json(&path, &query).await?;
+            let is_last = next.rows.is_empty() || next.page_token.is_none();
+            data.total_rows = next.total_rows;
+            data.rows.extend(next.rows);
+            if is_last {
+                break;
+            }
+        }
+        Ok(data)
     }
 
     pub async fn create_dataset(&self, project: &str, dataset: &str) -> EngineResult<()> {

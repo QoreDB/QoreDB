@@ -40,6 +40,7 @@ export function TriggerContextMenu({
 }: TriggerContextMenuProps) {
   const { t } = useTranslation();
   const [showDropConfirm, setShowDropConfirm] = useState(false);
+  const [showToggleConfirm, setShowToggleConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const isProduction = environment === 'production';
@@ -80,6 +81,7 @@ export function TriggerContextMenu({
       notify.error(t('environment.blocked'));
       return;
     }
+    setLoading(true);
     try {
       const result = await toggleTrigger(
         sessionId,
@@ -87,7 +89,8 @@ export function TriggerContextMenu({
         trigger.namespace.schema,
         trigger.name,
         trigger.table_name,
-        !trigger.enabled
+        !trigger.enabled,
+        isProduction
       );
 
       if (result.success) {
@@ -95,12 +98,15 @@ export function TriggerContextMenu({
           ? 'triggerManager.disableSuccess'
           : 'triggerManager.enableSuccess';
         notify.success(t(key, { name: trigger.name }));
+        setShowToggleConfirm(false);
         onToggle();
       } else {
         notify.error(t('triggerManager.toggleFailed', { name: trigger.name }), result.error);
       }
     } catch (err) {
       notify.error(t('common.error'), err);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -115,7 +121,10 @@ export function TriggerContextMenu({
           </ContextMenuItem>
 
           {supportsToggle && (
-            <ContextMenuItem onClick={handleToggle} disabled={readOnly}>
+            <ContextMenuItem
+              onClick={() => (isProduction ? setShowToggleConfirm(true) : void handleToggle())}
+              disabled={readOnly}
+            >
               {trigger.enabled ? (
                 <PowerOff size={14} className="mr-2" />
               ) : (
@@ -150,6 +159,20 @@ export function TriggerContextMenu({
         confirmLabel={t('common.delete')}
         loading={loading}
         onConfirm={handleDrop}
+      />
+
+      <DangerConfirmDialog
+        open={showToggleConfirm}
+        onOpenChange={open => !open && setShowToggleConfirm(false)}
+        title={trigger.enabled ? t('triggerManager.disable') : t('triggerManager.enable')}
+        description={t(
+          trigger.enabled ? 'triggerManager.disableConfirm' : 'triggerManager.enableConfirm',
+          { name: trigger.name, table: trigger.table_name }
+        )}
+        confirmationLabel={trigger.name}
+        confirmLabel={trigger.enabled ? t('triggerManager.disable') : t('triggerManager.enable')}
+        loading={loading}
+        onConfirm={handleToggle}
       />
     </>
   );

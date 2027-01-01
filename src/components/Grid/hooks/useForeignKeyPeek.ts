@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { exactJsonText } from '@/lib/query/exactInt';
 import {
   type ForeignKey,
   type Namespace,
@@ -40,7 +41,7 @@ function serializePeekValue(value: Value): string {
   if (value === null) return 'null';
   if (typeof value === 'object') {
     try {
-      return JSON.stringify(value);
+      return exactJsonText(value);
     } catch {
       return String(value);
     }

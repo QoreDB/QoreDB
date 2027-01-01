@@ -7,7 +7,7 @@ import { ConnectionModal } from '../../../src/components/Connection/ConnectionMo
 import { ProjectTransferCard } from '../../../src/components/Settings/ProjectTransferCard';
 import { TooltipProvider } from '../../../src/components/ui/tooltip';
 import { useOpenNotebook } from '../../../src/hooks/useOpenNotebook';
-import { consumePendingNotebook } from '../../../src/lib/notebook/notebookIO';
+import { getOpenNotebook } from '../../../src/lib/notebook/openNotebooks';
 import { resolveConfirm, useConfirmState } from '../../../src/lib/stores/confirmStore';
 import {
   setActiveWorkspace,
@@ -28,7 +28,7 @@ function Probe() {
   window.__loading = setWorkspaceLoading;
   window.__confirm = useConfirmState();
   window.__resolveConfirm = resolveConfirm;
-  window.__consume = consumePendingNotebook;
+  window.__openNotebookOf = getOpenNotebook;
   return (
     <TooltipProvider>
       <ProjectTransferCard projectId={projectId} />

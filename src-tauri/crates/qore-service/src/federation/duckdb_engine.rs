@@ -6,9 +6,11 @@
 //! into temporary tables, executes the rewritten query, and returns results.
 //! The connection is dropped after use, freeing all memory.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use duckdb::{Connection, params_from_iter, types::Value as DuckValue};
+use duckdb::{Connection, InterruptHandle, params_from_iter, types::Value as DuckValue};
 
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::types::{ColumnInfo, QueryResult, Row, Value};
@@ -20,6 +22,20 @@ const INSERT_BATCH_SIZE: usize = 1000;
 /// Wraps an in-memory DuckDB connection for a single federation query.
 pub struct DuckDbEngine {
     conn: Connection,
+    stop: Arc<StopSignal>,
+}
+
+/// Ends the work of an engine from another task.
+pub struct StopSignal {
+    interrupt: Arc<InterruptHandle>,
+    is_stopped: AtomicBool,
+}
+
+impl StopSignal {
+    pub fn stop(&self) {
+        self.is_stopped.store(true, Ordering::Relaxed);
+        self.interrupt.interrupt();
+    }
 }
 
 impl DuckDbEngine {
@@ -27,7 +43,19 @@ impl DuckDbEngine {
     pub fn new() -> EngineResult<Self> {
         let conn = Connection::open_in_memory()
             .map_err(|e| EngineError::internal(format!("Failed to open DuckDB: {e}")))?;
-        Ok(Self { conn })
+        let stop = Arc::new(StopSignal {
+            interrupt: conn.interrupt_handle(),
+            is_stopped: AtomicBool::new(false),
+        });
+        Ok(Self { conn, stop })
+    }
+
+    pub fn stop_signal(&self) -> Arc<StopSignal> {
+        Arc::clone(&self.stop)
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stop.is_stopped.load(Ordering::Relaxed)
     }
 
     /// Once the sources are loaded, the query may only read the temp tables:
@@ -60,7 +88,7 @@ impl DuckDbEngine {
                 } else if is_exact_decimal(&c.data_type) {
                     exact_decimal_type(c, index, rows)?
                 } else {
-                    map_type_to_duckdb(&c.data_type).to_string()
+                    column_type(c, index, rows).to_string()
                 };
                 Ok(format!("\"{}\" {}", c.name.replace('"', "\"\""), duck_type))
             })
@@ -103,14 +131,29 @@ impl DuckDbEngine {
                 .unchecked_transaction()
                 .map_err(|e| EngineError::internal(format!("DuckDB transaction failed: {e}")))?;
 
+            // An interruption only ends the statement that is running.
+            if self.is_stopped() {
+                return Err(EngineError::Cancelled);
+            }
             {
                 let mut stmt = tx
                     .prepare_cached(&sql)
                     .map_err(|e| EngineError::internal(format!("DuckDB prepare failed: {e}")))?;
 
                 for row in chunk {
-                    let duck_values: Vec<DuckValue> =
-                        row.values.iter().map(value_to_duckdb).collect();
+                    let duck_values: Vec<DuckValue> = row
+                        .values
+                        .iter()
+                        .zip(columns)
+                        .map(|(value, column)| match value {
+                            // The shortest text of a decimal is the one the
+                            // source holds, its binary value is not.
+                            Value::Float(f) if is_exact_decimal(&column.data_type) => {
+                                DuckValue::Text(f.to_string())
+                            }
+                            value => value_to_duckdb(value),
+                        })
+                        .collect();
 
                     stmt.execute(params_from_iter(duck_values.iter()))
                         .map_err(|e| EngineError::internal(format!("DuckDB insert failed: {e}")))?;
@@ -138,20 +181,15 @@ impl DuckDbEngine {
         })
     }
 
-    /// Executes a query and returns columns + rows for streaming.
-    ///
-    /// This is synchronous because DuckDB types are not `Send`/`Sync`.
-    /// The caller is responsible for sending results through the stream channel.
-    pub fn execute_query_for_stream(&self, sql: &str) -> EngineResult<(Vec<ColumnInfo>, Vec<Row>)> {
-        self.execute_and_collect(sql)
-    }
-
     /// Shared implementation: uses `conn.prepare` + `stmt.query` to execute,
     /// then reads column metadata and rows from the executed statement.
     ///
     /// In DuckDB 1.4+, `column_count()` and `column_name()` both require
     /// the statement to have been executed first (they access `result_unwrap()`).
     fn execute_and_collect(&self, sql: &str) -> EngineResult<(Vec<ColumnInfo>, Vec<Row>)> {
+        if self.is_stopped() {
+            return Err(EngineError::Cancelled);
+        }
         let mut stmt = self
             .conn
             .prepare(sql)
@@ -199,10 +237,13 @@ impl DuckDbEngine {
 
 fn is_exact_decimal(data_type: &str) -> bool {
     let lower = data_type.trim().to_ascii_lowercase();
-    matches!(
-        lower.split('(').next().unwrap_or("").trim(),
-        "numeric" | "decimal" | "money"
-    )
+    if lower.ends_with("[]") {
+        return false;
+    }
+    // SQL Server says `decimaln`, `moneyn` or `smallmoney`.
+    ["numeric", "decimal", "money", "smallmoney"]
+        .iter()
+        .any(|name| lower.starts_with(name))
 }
 
 /// Infer from the complete fetched column, including scale differences between
@@ -220,6 +261,7 @@ fn exact_decimal_type(column: &ColumnInfo, index: usize, rows: &[Row]) -> Engine
             Value::Null => continue,
             Value::Text(text) => text.clone(),
             Value::Int(value) => value.to_string(),
+            Value::Float(value) => value.to_string(),
             _ => {
                 return Err(EngineError::validation(format!(
                     "Federation column '{}' requires an exact decimal value",
@@ -248,6 +290,47 @@ fn exact_decimal_type(column: &ColumnInfo, index: usize, rows: &[Row]) -> Engine
     Ok(format!("DECIMAL({precision},{scale})"))
 }
 
+/// The declared type, unless the values say otherwise: SQLite does not enforce
+/// it, and each server has its own names for the unsigned integers.
+fn column_type(column: &ColumnInfo, index: usize, rows: &[Row]) -> &'static str {
+    let declared = map_type_to_duckdb(&column.data_type);
+    let lower = column.data_type.to_lowercase();
+    let is_unsigned = lower.contains("unsigned");
+    let is_number = is_unsigned || matches!(declared, "SMALLINT" | "INTEGER" | "BIGINT" | "DOUBLE");
+    let has_known_type = declared != "VARCHAR" || is_text_type(&lower);
+    if has_known_type && !is_number && declared != "BOOLEAN" {
+        return declared;
+    }
+
+    let (mut booleans, mut integers, mut floats, mut others) = (false, false, false, false);
+    for row in rows {
+        match row.values.get(index) {
+            None | Some(Value::Null) => {}
+            Some(Value::Bool(_)) => booleans = true,
+            Some(Value::Int(_)) => integers = true,
+            Some(Value::Float(_)) => floats = true,
+            Some(_) => others = true,
+        }
+    }
+    match (booleans, integers, floats, others) {
+        (false, false, false, false) if is_unsigned => "UBIGINT",
+        (false, false, false, false) => declared,
+        (true, false, false, false) => "BOOLEAN",
+        (false, true, false, false) if matches!(declared, "BOOLEAN" | "DOUBLE") => declared,
+        (false, true, false, false) => "BIGINT",
+        (false, _, true, false) => "DOUBLE",
+        // Beyond the signed integers, a driver writes them as text.
+        (false, _, false, true) if is_unsigned => "UBIGINT",
+        _ => "VARCHAR",
+    }
+}
+
+fn is_text_type(lower: &str) -> bool {
+    ["char", "text", "string", "enum", "json", "uuid", "clob"]
+        .iter()
+        .any(|name| lower.contains(name))
+}
+
 /// Maps a source database type string to a DuckDB type.
 fn map_type_to_duckdb(data_type: &str) -> &'static str {
     let lower = data_type.to_lowercase();
@@ -267,15 +350,20 @@ fn map_type_to_duckdb(data_type: &str) -> &'static str {
         "bigint" | "int8" | "bigserial" | "serial8" => "BIGINT",
 
         // Float types
-        "real" | "float4" | "float" => "FLOAT",
-        "double precision" | "double" | "float8" => "DOUBLE",
+        // `float` holds 64 bits in SQL Server and SQLite, and a value of 32 bits
+        // is kept as it was shown.
+        "real" | "float4" | "float" | "double precision" | "double" | "float8" => "DOUBLE",
 
         // String types
         "text" | "character varying" | "varchar" | "char" | "character" | "bpchar" | "citext"
         | "name" | "longtext" | "mediumtext" | "tinytext" | "enum" | "set" => "VARCHAR",
 
         // Date/Time
-        "timestamp" | "timestamp without time zone" | "datetime" => "TIMESTAMP",
+        "timestamp"
+        | "timestamp without time zone"
+        | "datetime"
+        | "datetime2"
+        | "smalldatetime" => "TIMESTAMP",
         "timestamp with time zone" | "timestamptz" => "TIMESTAMPTZ",
         "date" => "DATE",
         "time" | "time without time zone" => "TIME",
@@ -360,13 +448,12 @@ mod tests {
             .unwrap()
         );
         assert_eq!(result.columns[1].data_type.as_str(), "DOUBLE");
-        let (_, rows) = engine
-            .execute_query_for_stream("SELECT '00123', 1.25::DOUBLE")
-            .unwrap();
-        assert_eq!(
-            serde_json::to_value(&rows[0].values).unwrap(),
-            serde_json::to_value(vec![Value::Text("00123".into()), Value::Float(1.25)]).unwrap()
-        );
+    }
+
+    #[test]
+    fn an_array_of_decimals_is_no_decimal() {
+        assert!(is_exact_decimal("NUMERIC") && is_exact_decimal("smallmoney"));
+        assert!(!is_exact_decimal("NUMERIC[]") && !is_exact_decimal("money[]"));
     }
 
     #[test]
@@ -470,6 +557,73 @@ mod tests {
         assert!(
             matches!(&engine.execute_query("SELECT * FROM masked").unwrap().rows[0].values[0], Value::Text(value) if value == "••••••")
         );
+    }
+
+    #[test]
+    fn numbers_stay_numbers_whatever_the_source_calls_them() {
+        let engine = DuckDbEngine::new().unwrap();
+        let largest = |data_type: &str, values: &[Value]| {
+            let columns = [ColumnInfo {
+                name: "n".into(),
+                data_type: data_type.into(),
+                nullable: true,
+                masked: false,
+            }];
+            let rows: Vec<Row> = values
+                .iter()
+                .map(|value| Row {
+                    values: vec![value.clone()],
+                })
+                .collect();
+            engine.create_temp_table("n", &columns, &rows).unwrap();
+            engine.insert_batch("n", &rows, &columns).unwrap();
+            let result = engine
+                .execute_query("SELECT max(n)::VARCHAR FROM n")
+                .unwrap();
+            engine.conn.execute_batch("DROP TABLE n").unwrap();
+            match &result.rows[0].values[0] {
+                Value::Text(text) => text.clone(),
+                other => format!("{other:?}"),
+            }
+        };
+        let (nine, hundred) = (Value::Int(9), Value::Int(100));
+        assert_eq!(
+            largest("int unsigned", &[nine.clone(), hundred.clone()]),
+            "100"
+        );
+        assert_eq!(largest("INT4 UNSIGNED", &[nine.clone(), hundred]), "100");
+        let beyond = Value::Text("18446744073709551615".into());
+        assert_eq!(
+            largest("bigint unsigned", &[nine.clone(), beyond]),
+            "18446744073709551615"
+        );
+        assert_eq!(largest("INTEGER", &[Value::Int(1 << 40)]), "1099511627776");
+        assert_eq!(largest("REAL", &[Value::Float(1234567.891)]), "1234567.891");
+        assert_eq!(
+            largest("decimal(10,2)", &[Value::Float(19.99), nine.clone()]),
+            "19.99"
+        );
+        assert_eq!(largest("bit", &[Value::Bool(true)]), "true");
+        assert_eq!(largest("INTEGER", &[nine, Value::Text("x".into())]), "x");
+    }
+
+    #[test]
+    fn a_stopped_engine_ends_its_query() {
+        let engine = DuckDbEngine::new().unwrap();
+        let signal = engine.stop_signal();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            signal.stop();
+        });
+        let start = Instant::now();
+        let endless = "SELECT count(*) FROM range(10000000) a, range(10000000) b WHERE a.range * b.range = -1";
+        assert!(engine.execute_query(endless).is_err());
+        assert!(start.elapsed().as_secs() < 20);
+        assert!(matches!(
+            engine.execute_query("SELECT 1"),
+            Err(EngineError::Cancelled)
+        ));
+        stopper.join().unwrap();
     }
 
     #[test]

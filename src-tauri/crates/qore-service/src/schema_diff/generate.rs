@@ -263,8 +263,19 @@ impl<'a> Changes<'a> {
                 ..Default::default()
             };
             script.add(written, false);
+            if !splits {
+                script.warn(deleted(&table.table_name));
+            }
         }
         for (table, ops, is_lossy) in changes {
+            for op in &ops {
+                match op {
+                    AlterOp::DropColumn { column } if !splits && column.generated.is_none() => {
+                        script.warn(deleted(&format!("{}.{}", table.table_name, column.name)));
+                    }
+                    _ => {}
+                }
+            }
             script.add(alter_table(table, &ops, dialect), is_lossy);
         }
         let (created, crossing) = create_tables(&self.created, dialect);
@@ -291,22 +302,21 @@ impl<'a> Changes<'a> {
     }
 }
 
-/// The columns that changes bring back empty.
+/// The columns that changes bring back empty, and those computed from them.
 struct LossyColumns<'a>(HashSet<&'a str>);
 
 impl<'a> LossyColumns<'a> {
     fn of(ops: &'a [AlterOp]) -> Self {
-        Self(
-            ops.iter()
-                .filter_map(|op| match op {
-                    // The server computes the values of the others again.
-                    AlterOp::AddColumn { column } if column.generated.is_none() => {
-                        Some(column.name.as_str())
-                    }
-                    _ => None,
-                })
-                .collect(),
-        )
+        let mut lossy = Self(HashSet::new());
+        // A computed column comes after those it reads.
+        for op in ops {
+            if let AlterOp::AddColumn { column } = op
+                && (column.generated.is_none() || lossy.reach(op))
+            {
+                lossy.0.insert(column.name.as_str());
+            }
+        }
+        lossy
     }
 
     /// Whether the change is one of them, or needs one of them.
@@ -337,6 +347,10 @@ impl<'a> LossyColumns<'a> {
 fn drops_any(ops: &[AlterOp], columns: &[String]) -> bool {
     ops.iter()
         .any(|op| matches!(op, AlterOp::DropColumn { column } if columns.contains(&column.name)))
+}
+
+fn deleted(name: &str) -> DdlWarning {
+    DdlWarning::new("data.deleted", &[("name", name)])
 }
 
 fn warn_of_gaps(script: &mut Script, table: &TableDefinition, gaps: &[SchemaGap]) {

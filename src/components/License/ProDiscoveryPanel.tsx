@@ -9,11 +9,11 @@ import {
   ExternalLink,
   EyeOff,
   FileSpreadsheet,
+  GitBranch,
   GitCompare,
   History,
   Layers,
   Library,
-  Link2,
   Network,
   Repeat2,
   ShieldCheck,
@@ -42,6 +42,7 @@ const PRO_FEATURES: FeatureEntry[] = [
   { id: 'visual_diff', icon: GitCompare },
   { id: 'ai', icon: Sparkles },
   { id: 'data_time_travel', icon: History },
+  { id: 'federation', icon: Network },
   { id: 'data_contracts', icon: Braces },
   { id: 'instant_api', icon: Layers },
   { id: 'audit_advanced', icon: ShieldCheck },
@@ -50,11 +51,10 @@ const PRO_FEATURES: FeatureEntry[] = [
   { id: 'export_parquet', icon: FileSpreadsheet },
   { id: 'custom_safety_rules', icon: ShieldCheck },
   { id: 'query_library_advanced', icon: Library },
-  { id: 'virtual_relations_auto_suggest', icon: Link2 },
   { id: 'bulk_edit_unlimited', icon: Table2 },
-  { id: 'er_diagram', icon: Network },
   { id: 'query_replay', icon: Repeat2 },
   { id: 'column_masking', icon: EyeOff },
+  { id: 'branches', icon: GitBranch },
 ];
 
 interface ProDiscoveryPanelProps {

@@ -7,6 +7,7 @@
 use serde_json::Value as JsonValue;
 
 use crate::mongo_pipeline::validate_pipeline;
+use crate::mongo_shell::{normalize_operation, to_command};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MongoQueryClass {
@@ -16,19 +17,18 @@ pub enum MongoQueryClass {
 }
 
 pub fn classify(query: &str) -> MongoQueryClass {
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return MongoQueryClass::Unknown;
-    }
+    // The driver refuses what this does not read.
+    to_command(query, None).map_or(MongoQueryClass::Unknown, |command| classify_json(&command))
+}
 
-    if trimmed.starts_with('{') {
-        match serde_json::from_str::<JsonValue>(trimmed) {
-            Ok(value) => return classify_json(&value),
-            Err(_) => return MongoQueryClass::Unknown,
-        }
-    }
-
-    classify_shell(trimmed)
+/// The name of the operation in lower case, such as `deletemany`. `None` when
+/// the query names none that is known.
+pub fn operation(query: &str) -> Option<String> {
+    let command = to_command(query, None).ok()?;
+    Some(match command.get("operation").and_then(JsonValue::as_str) {
+        Some(name) => normalize_operation(name),
+        None => "find".to_string(),
+    })
 }
 
 fn classify_json(value: &JsonValue) -> MongoQueryClass {
@@ -40,7 +40,7 @@ fn classify_json(value: &JsonValue) -> MongoQueryClass {
 }
 
 fn classify_operation(op_raw: &str, value: &JsonValue) -> MongoQueryClass {
-    let op = normalize_op(op_raw);
+    let op = normalize_operation(op_raw);
 
     if is_read_op(&op) {
         if op == "aggregate" {
@@ -67,13 +67,6 @@ fn classify_aggregate(value: &JsonValue) -> MongoQueryClass {
         Ok(result) => result.class,
         Err(_) => MongoQueryClass::Unknown,
     }
-}
-
-fn normalize_op(op: &str) -> String {
-    op.chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_ascii_lowercase()
 }
 
 fn is_read_op(op: &str) -> bool {
@@ -123,95 +116,6 @@ fn is_mutation_op(op: &str) -> bool {
             | "dropindex"
             | "dropindexes"
     )
-}
-
-fn classify_shell(query: &str) -> MongoQueryClass {
-    let lowered = query.to_ascii_lowercase();
-    let compact: String = lowered.split_whitespace().collect();
-
-    let mutation_patterns = [
-        ".findoneandupdate(",
-        ".findoneanddelete(",
-        ".findoneandreplace(",
-        ".insertone(",
-        ".insertmany(",
-        ".insert(",
-        ".updateone(",
-        ".updatemany(",
-        ".update(",
-        ".replaceone(",
-        ".deleteone(",
-        ".deletemany(",
-        ".delete(",
-        ".remove(",
-        ".createcollection(",
-        ".drop(",
-        ".dropdatabase(",
-        ".bulkwrite(",
-        ".renamecollection(",
-        ".findandmodify(",
-        ".mapreduce(",
-        ".createindex(",
-        ".createindexes(",
-        ".dropindex(",
-        ".dropindexes(",
-    ];
-
-    if mutation_patterns
-        .iter()
-        .any(|pattern| compact.contains(pattern))
-    {
-        return MongoQueryClass::Mutation;
-    }
-
-    let read_patterns = [
-        ".findone(",
-        ".find(",
-        ".aggregate(",
-        ".countdocuments(",
-        ".estimateddocumentcount(",
-        ".count(",
-        ".distinct(",
-        ".listcollections(",
-        ".collstats(",
-        ".dbstats(",
-        ".listindexes(",
-        ".getindexes(",
-        ".indexes(",
-    ];
-
-    if read_patterns
-        .iter()
-        .any(|pattern| compact.contains(pattern))
-    {
-        if compact.contains(".aggregate(")
-            && (compact.contains("$out") || compact.contains("$merge"))
-        {
-            return MongoQueryClass::Mutation;
-        }
-        return MongoQueryClass::Read;
-    }
-
-    if looks_like_collection_reference(&compact) {
-        return MongoQueryClass::Read;
-    }
-
-    MongoQueryClass::Unknown
-}
-
-fn looks_like_collection_reference(compact: &str) -> bool {
-    if compact.contains('(') {
-        return false;
-    }
-
-    let mut dots = 0;
-    for c in compact.chars() {
-        if c == '.' {
-            dots += 1;
-        }
-    }
-
-    dots == 1
 }
 
 #[cfg(test)]

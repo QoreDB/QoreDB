@@ -4,20 +4,27 @@
 //!
 //! Implements the DataEngine trait for MySQL/MariaDB databases using SQLx.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::ops::DerefMut;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use async_trait::async_trait;
 use rust_decimal::Decimal;
+use sqlx::mysql::types::MySqlTime;
 use sqlx::mysql::{
-    MySql, MySqlConnectOptions, MySqlPool, MySqlPoolOptions, MySqlRow, MySqlSslMode,
+    MySql, MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlRow,
+    MySqlSslMode, MySqlTypeInfo,
 };
 use sqlx::pool::PoolConnection;
-use sqlx::{Column, Executor, Row, TypeInfo};
-use tokio::sync::{Mutex, RwLock};
+use sqlx::{Column, ConnectOptions, Connection, Executor, Row, TypeInfo};
+use tokio::sync::{Mutex, OnceCell, RwLock};
 use uuid::Uuid;
 
+use crate::bytes::{self, BinaryColumns};
+use crate::pinned::{GuardedConnection, PinnedConnections, StatementConnection, is_open};
 use futures::StreamExt;
 use qore_core::cursor::KeysetPlan;
 use qore_core::error::{EngineError, EngineResult};
@@ -43,16 +50,69 @@ pub struct MySqlSession {
     pub pool: MySqlPool,
     pub transaction_conn: Mutex<Option<PoolConnection<MySql>>>,
     pub active_queries: Mutex<HashMap<QueryId, u64>>,
+    pinned: PinnedConnections<PoolConnection<MySql>>,
+    /// Asked once per script: in between, it would reset what `ROW_COUNT()` tells
+    /// of the previous statement.
+    pinned_ids: Mutex<HashMap<QueryId, u64>>,
+    read_only: AtomicBool,
+    read_only_transactions: OnceCell<bool>,
+    binary_columns: BinaryColumns,
 }
 
 impl MySqlSession {
-    pub fn new(pool: MySqlPool) -> Self {
+    pub fn new(pool: MySqlPool, read_only: bool) -> Self {
         Self {
             pool,
             transaction_conn: Mutex::new(None),
             active_queries: Mutex::new(HashMap::new()),
+            pinned: PinnedConnections::default(),
+            pinned_ids: Mutex::new(HashMap::new()),
+            read_only: AtomicBool::new(read_only),
+            read_only_transactions: OnceCell::new(),
+            binary_columns: BinaryColumns::default(),
         }
     }
+
+    /// Never waits for the statement to cancel to give its connection back.
+    async fn spare_connection(
+        &self,
+    ) -> EngineResult<Box<dyn DerefMut<Target = MySqlConnection> + Send>> {
+        if let Some(idle) = self.pool.try_acquire() {
+            return Ok(Box::new(idle));
+        }
+        let own = self.pool.connect_options().connect().await;
+        own.map(|conn| Box::new(Box::new(conn)) as Box<_>)
+            .map_err(|e| EngineError::connection_failed(e.to_string()))
+    }
+
+    async fn statement_connection(
+        &self,
+        query_id: QueryId,
+    ) -> EngineResult<StatementConnection<'_, PoolConnection<MySql>>> {
+        if let Some(pinned) = self.pinned.get(query_id).await? {
+            return Ok(StatementConnection::Pinned(pinned));
+        }
+        let transaction = self.transaction_conn.lock().await;
+        if transaction.is_some() {
+            return Ok(StatementConnection::Transaction(transaction));
+        }
+        drop(transaction);
+        let conn = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|e| EngineError::connection_failed(e.to_string()))?;
+        Ok(StatementConnection::Pooled(conn))
+    }
+}
+
+const START_READ_ONLY: &str = "START TRANSACTION READ ONLY";
+
+/// Syntax error, not supported yet, and the code Vitess gives to both.
+fn is_unknown_statement(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error
+        .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+        .is_some_and(|e| matches!(e.number(), 1064 | 1235 | 1105))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +250,48 @@ impl MySqlDriver {
             .ok_or_else(|| EngineError::session_not_found(session.0.to_string()))
     }
 
+    async fn binary_columns(
+        session: &MySqlSession,
+        database: &str,
+        table: &str,
+    ) -> Arc<HashSet<String>> {
+        if let Some(known) = session.binary_columns.get(database, table) {
+            return known;
+        }
+        let names: Result<Vec<String>, _> = sqlx::query_scalar(
+            "SELECT CAST(column_name AS CHAR) FROM information_schema.columns \
+             WHERE table_schema = ? AND table_name = ? AND data_type IN \
+             ('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob')",
+        )
+        .bind(database)
+        .bind(table)
+        .fetch_all(&session.pool)
+        .await;
+        match names {
+            Ok(names) => {
+                let names = names.into_iter().collect();
+                session.binary_columns.set(database, table, names)
+            }
+            Err(error) => {
+                tracing::debug!(%error, "Binary columns are unknown");
+                Arc::default()
+            }
+        }
+    }
+
+    async fn restore_bytes<'a>(
+        session: &MySqlSession,
+        namespace: &Namespace,
+        table: &str,
+        row: &'a RowData,
+    ) -> EngineResult<Cow<'a, RowData>> {
+        if !bytes::has_text(row) {
+            return Ok(Cow::Borrowed(row));
+        }
+        let binary = Self::binary_columns(session, &namespace.database, table).await;
+        bytes::restore(row, &binary)
+    }
+
     fn bind_param<'q>(
         query: sqlx::query::Query<'q, MySql, sqlx::mysql::MySqlArguments>,
         value: &'q Value,
@@ -204,6 +306,23 @@ impl MySqlDriver {
             Value::Json(j) => query.bind(j),
             // MySQL has no native array binding — drop to NULL rather than emit garbage.
             Value::Array(_) => query.bind(Option::<String>::None),
+        }
+    }
+
+    /// A number shown as text because it is past `i64` goes back as a number:
+    /// a `BIT` column would take the digits for its bytes.
+    fn bind_written<'q>(
+        query: sqlx::query::Query<'q, MySql, sqlx::mysql::MySqlArguments>,
+        value: &'q Value,
+    ) -> sqlx::query::Query<'q, MySql, sqlx::mysql::MySqlArguments> {
+        match value {
+            Value::Text(text) => match text.parse::<u64>() {
+                Ok(number) if number > i64::MAX as u64 && number.to_string() == *text => {
+                    query.bind(number)
+                }
+                _ => query.bind(text),
+            },
+            value => Self::bind_param(query, value),
         }
     }
 
@@ -292,6 +411,197 @@ impl MySqlDriver {
         format!("`{}`", name.replace('`', "``"))
     }
 
+    /// TiDB and the analytical engines do not know read-only transactions, and
+    /// neither does everything reached as MySQL: Vitess, servers before 5.6. The
+    /// classification of the statements is then the only protection.
+    async fn guards_reads(
+        &self,
+        session: &MySqlSession,
+        conn: &mut MySqlConnection,
+    ) -> EngineResult<bool> {
+        if self.flavor != MySqlFlavor::MySql || !session.read_only.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        session
+            .read_only_transactions
+            .get_or_try_init(|| async {
+                let started = match conn.begin_with(START_READ_ONLY).await {
+                    Ok(transaction) => transaction.rollback().await.map(|()| true),
+                    Err(sqlx::Error::BeginFailed) => Ok(false),
+                    Err(sqlx::Error::Database(e)) if is_unknown_statement(e.as_ref()) => Ok(false),
+                    Err(e) => Err(e),
+                };
+                started.map_err(|e| EngineError::execution_error(e.to_string()))
+            })
+            .await
+            .copied()
+    }
+
+    /// Closes the connection when it does not answer, which also ends its
+    /// transaction. The first attempt may only collect the error of a statement
+    /// that was cancelled.
+    async fn roll_back(conn: &mut PoolConnection<MySql>) {
+        for _ in 0..2 {
+            let rolled_back = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                conn.execute(sqlx::raw_sql("ROLLBACK")),
+            )
+            .await;
+            if matches!(rolled_back, Ok(Ok(_))) {
+                return;
+            }
+        }
+        tracing::warn!("ROLLBACK got no answer; closing the connection");
+        conn.close_on_drop();
+    }
+
+    /// Registers the statement, so that it can be cancelled, and prepares its
+    /// connection. The caller must call `untrack_query`, failure included: the
+    /// connection soon serves another query, which a late cancellation would hit.
+    async fn guard_statement<'a>(
+        &self,
+        session: &MySqlSession,
+        conn: &'a mut StatementConnection<'_, PoolConnection<MySql>>,
+        namespace: &Option<Namespace>,
+        query: &str,
+        query_id: QueryId,
+    ) -> EngineResult<GuardedConnection<'a, MySql>> {
+        let known = session.pinned_ids.lock().await.get(&query_id).copied();
+        let connection_id = match known {
+            Some(id) => id,
+            None => Self::fetch_connection_id(conn).await?,
+        };
+        session
+            .active_queries
+            .lock()
+            .await
+            .insert(query_id, connection_id);
+
+        // A script has its database from the start, and may have changed it since.
+        if !matches!(conn, StatementConnection::Pinned(_)) {
+            Self::apply_namespace_on_conn(conn, namespace, query).await?;
+        }
+        // The statements of a script share their transactions, and what they set:
+        // each cannot have a read-only transaction of its own.
+        if matches!(conn, StatementConnection::Pinned(_))
+            && session.read_only.load(Ordering::Acquire)
+            && session.read_only_transactions.get() == Some(&true)
+        {
+            conn.execute(sqlx::raw_sql("SET SESSION TRANSACTION READ ONLY"))
+                .await
+                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+        }
+        if matches!(conn, StatementConnection::Pooled(_))
+            && self.guards_reads(session, conn).await?
+        {
+            let transaction = (&mut ***conn)
+                .begin_with(START_READ_ONLY)
+                .await
+                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            return Ok(GuardedConnection::ReadOnly(transaction));
+        }
+        Ok(GuardedConnection::Plain(&mut ***conn))
+    }
+
+    async fn run_statement(
+        conn: &mut MySqlConnection,
+        query: &str,
+        returns_rows: bool,
+        start: Instant,
+    ) -> EngineResult<QueryResult> {
+        let query_error = |e: sqlx::Error| {
+            let msg = e.to_string();
+            if msg.contains("syntax") {
+                EngineError::syntax_error(msg)
+            } else {
+                EngineError::execution_error(msg)
+            }
+        };
+        if returns_rows {
+            let mysql_rows: Vec<MySqlRow> = sqlx::query(sqlx::AssertSqlSafe(query))
+                .fetch_all(conn)
+                .await
+                .map_err(query_error)?;
+            let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
+            let (columns, rows) = Self::columns_and_rows(&mysql_rows);
+            return Ok(QueryResult {
+                columns,
+                rows,
+                affected_rows: None,
+                execution_time_ms,
+            });
+        }
+        // Simple query protocol — some MySQL/MariaDB versions reject DDL over prepared statements.
+        let result = conn
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(query)))
+            .await
+            .map_err(query_error)?;
+        Ok(QueryResult::with_affected_rows(
+            result.rows_affected(),
+            start.elapsed().as_micros() as f64 / 1000.0,
+        ))
+    }
+
+    async fn stream_rows(
+        conn: &mut MySqlConnection,
+        query: &str,
+        sender: &StreamSender,
+    ) -> EngineResult<u64> {
+        let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(conn);
+        let mut decoders: Vec<MysqlDecoder> = Vec::new();
+        let mut columns_sent = false;
+        let mut row_count = 0;
+        let mut stream_error: Option<String> = None;
+        let mut batch = Vec::with_capacity(500);
+
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(mysql_row) => {
+                    if !columns_sent {
+                        let columns = Self::get_column_info(&mysql_row);
+                        decoders = Self::build_decoders(&mysql_row);
+                        if sender.send(StreamEvent::Columns(columns)).await.is_err() {
+                            break;
+                        }
+                        columns_sent = true;
+                    }
+
+                    let row = Self::convert_row_with_decoders(&mysql_row, &decoders);
+                    batch.push(row);
+                    row_count += 1;
+
+                    if batch.len() >= 500 {
+                        if sender
+                            .send(StreamEvent::RowBatch(std::mem::replace(
+                                &mut batch,
+                                Vec::with_capacity(500),
+                            )))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+                Err(e) => {
+                    let error_msg = e.to_string();
+                    let _ = sender.send(StreamEvent::Error(error_msg.clone())).await;
+                    stream_error = Some(error_msg);
+                    break;
+                }
+            }
+        }
+
+        if !batch.is_empty() {
+            let _ = sender.send(StreamEvent::RowBatch(batch)).await;
+        }
+
+        match stream_error {
+            Some(error) => Err(EngineError::execution_error(error)),
+            None => Ok(row_count),
+        }
+    }
+
     async fn apply_namespace_on_conn(
         conn: &mut PoolConnection<MySql>,
         namespace: &Option<Namespace>,
@@ -329,7 +639,7 @@ impl MySqlDriver {
     fn build_decoders(row: &MySqlRow) -> Vec<MysqlDecoder> {
         row.columns()
             .iter()
-            .map(|col| MysqlDecoder::for_type(col.type_info().name()))
+            .map(|col| MysqlDecoder::for_type(type_name(col.type_info())))
             .collect()
     }
 
@@ -353,11 +663,49 @@ impl MySqlDriver {
             .iter()
             .map(|col| ColumnInfo {
                 name: col.name().into(),
-                data_type: col.type_info().name().into(),
+                data_type: type_name(col.type_info()).into(),
                 nullable: true,
                 masked: false,
             })
             .collect()
+    }
+}
+
+/// The name that sqlx gives, except that it takes any text with a `_bin`
+/// collation for bytes: only the `binary` collation holds some.
+fn type_name(info: &MySqlTypeInfo) -> &str {
+    let name = info.name();
+    if !<String as sqlx::Type<MySql>>::compatible(info) {
+        return name;
+    }
+    match name {
+        "BINARY" => "CHAR",
+        "VARBINARY" => "VARCHAR",
+        "TINYBLOB" => "TINYTEXT",
+        "BLOB" => "TEXT",
+        "MEDIUMBLOB" => "MEDIUMTEXT",
+        "LONGBLOB" => "LONGTEXT",
+        name => name,
+    }
+}
+
+fn unsigned(number: u64) -> Value {
+    i64::try_from(number).map_or_else(|_| Value::Text(number.to_string()), Value::Int)
+}
+
+/// As the server writes it: up to 838 hours, before or after zero.
+fn time_text(time: &MySqlTime) -> String {
+    let sign = if time.is_negative() { "-" } else { "" };
+    let text = format!(
+        "{sign}{:02}:{:02}:{:02}",
+        time.hours(),
+        time.minutes(),
+        time.seconds()
+    );
+    match time.microseconds() {
+        0 => text,
+        micros if micros % 1000 == 0 => format!("{text}.{:03}", micros / 1000),
+        micros => format!("{text}.{micros:06}"),
     }
 }
 
@@ -419,11 +767,22 @@ impl MysqlDecoder {
 
     fn decode(self, row: &MySqlRow, idx: usize) -> Value {
         match self {
-            Self::Bool => match row.try_get::<Option<bool>, _>(idx) {
-                Ok(Some(v)) => Value::Bool(v),
-                Ok(None) => Value::Null,
-                Err(_) => Self::fallback_extract(row, idx),
-            },
+            // `TINYINT(1)` also holds other numbers than those of a boolean.
+            Self::Bool => {
+                let number = row
+                    .try_get::<Option<i8>, _>(idx)
+                    .map(|number| number.map(i64::from))
+                    .or_else(|_| {
+                        row.try_get::<Option<u8>, _>(idx)
+                            .map(|number| number.map(i64::from))
+                    });
+                match number {
+                    Ok(Some(number @ (0 | 1))) => Value::Bool(number == 1),
+                    Ok(Some(number)) => Value::Int(number),
+                    Ok(None) => Value::Null,
+                    Err(_) => Self::fallback_extract(row, idx),
+                }
+            }
             Self::TinyI => match row.try_get::<Option<i8>, _>(idx) {
                 Ok(Some(v)) => Value::Int(v as i64),
                 Ok(None) => Value::Null,
@@ -460,7 +819,7 @@ impl MysqlDecoder {
                 Err(_) => Self::fallback_extract(row, idx),
             },
             Self::BigU => match row.try_get::<Option<u64>, _>(idx) {
-                Ok(Some(v)) => Value::Int(v as i64),
+                Ok(Some(v)) => unsigned(v),
                 Ok(None) => Value::Null,
                 Err(_) => Self::fallback_extract(row, idx),
             },
@@ -474,8 +833,9 @@ impl MysqlDecoder {
                 Ok(None) => Value::Null,
                 Err(_) => Self::fallback_extract(row, idx),
             },
-            Self::Decimal => match row.try_get::<Option<Decimal>, _>(idx) {
-                Ok(Some(v)) => Value::from_decimal_text(v.to_string()),
+            // Sent as text, with up to 65 digits.
+            Self::Decimal => match row.try_get_unchecked::<Option<String>, _>(idx) {
+                Ok(Some(v)) => Value::from_decimal_text(v),
                 Ok(None) => Value::Null,
                 Err(_) => Self::fallback_extract(row, idx),
             },
@@ -499,8 +859,8 @@ impl MysqlDecoder {
                 Ok(None) => Value::Null,
                 Err(_) => Self::fallback_extract(row, idx),
             },
-            Self::Time => match row.try_get::<Option<chrono::NaiveTime>, _>(idx) {
-                Ok(Some(v)) => Value::Text(v.format("%H:%M:%S%.f").to_string()),
+            Self::Time => match row.try_get::<Option<MySqlTime>, _>(idx) {
+                Ok(Some(v)) => Value::Text(time_text(&v)),
                 Ok(None) => Value::Null,
                 Err(_) => Self::fallback_extract(row, idx),
             },
@@ -533,7 +893,7 @@ impl MysqlDecoder {
     /// MySQL type name.
     fn fallback_extract(row: &MySqlRow, idx: usize) -> Value {
         if let Ok(v) = row.try_get::<Option<u64>, _>(idx) {
-            return v.map(|u| Value::Int(u as i64)).unwrap_or(Value::Null);
+            return v.map(unsigned).unwrap_or(Value::Null);
         }
         if let Ok(v) = row.try_get::<Option<i64>, _>(idx) {
             return v.map(Value::Int).unwrap_or(Value::Null);
@@ -648,7 +1008,7 @@ impl DataEngine for MySqlDriver {
             .await?;
 
         let session_id = SessionId::new();
-        let session = Arc::new(MySqlSession::new(pool));
+        let session = Arc::new(MySqlSession::new(pool, config.read_only));
 
         let mut sessions = self.sessions.write().await;
         sessions.insert(session_id, session);
@@ -666,8 +1026,12 @@ impl DataEngine for MySqlDriver {
 
         {
             let mut tx = session.transaction_conn.lock().await;
-            tx.take();
+            if let Some(mut conn) = tx.take() {
+                Self::roll_back(&mut conn).await;
+            }
         }
+        session.pinned.cancel(None);
+        session.pinned.clear();
 
         session.pool.close().await;
         Ok(())
@@ -1594,14 +1958,6 @@ impl DataEngine for MySqlDriver {
     ) -> EngineResult<()> {
         let mysql_session = self.get_session(session).await?;
 
-        let mut conn = mysql_session
-            .pool
-            .acquire()
-            .await
-            .map_err(|e| EngineError::connection_failed(e.to_string()))?;
-
-        Self::apply_namespace_on_conn(&mut conn, &namespace, query).await?;
-
         let returns_rows = safety::returns_rows(self.driver_id(), query)
             .unwrap_or_else(|_| safety::is_select_prefix(query));
 
@@ -1615,74 +1971,21 @@ impl DataEngine for MySqlDriver {
             return Ok(());
         }
 
-        let connection_id = Self::fetch_connection_id(&mut conn).await?;
-        {
-            let mut active = mysql_session.active_queries.lock().await;
-            active.insert(query_id, connection_id);
+        let mut conn = mysql_session.statement_connection(query_id).await?;
+        let result = async {
+            let mut conn = self
+                .guard_statement(&mysql_session, &mut conn, &namespace, query, query_id)
+                .await?;
+            let row_count = Self::stream_rows(&mut conn, query, &sender).await?;
+            conn.finish()
+                .await
+                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            Ok::<_, EngineError>(row_count)
         }
+        .await;
+        Self::untrack_query(&mysql_session, Some(query_id)).await;
 
-        let mut stream = sqlx::query(sqlx::AssertSqlSafe(query)).fetch(&mut *conn);
-        let mut decoders: Vec<MysqlDecoder> = Vec::new();
-        let mut columns_sent = false;
-        let mut row_count = 0;
-        let mut stream_error: Option<String> = None;
-        let mut batch = Vec::with_capacity(500);
-
-        while let Some(item) = stream.next().await {
-            match item {
-                Ok(mysql_row) => {
-                    if !columns_sent {
-                        let columns = Self::get_column_info(&mysql_row);
-                        decoders = Self::build_decoders(&mysql_row);
-                        if sender.send(StreamEvent::Columns(columns)).await.is_err() {
-                            break;
-                        }
-                        columns_sent = true;
-                    }
-
-                    let row = Self::convert_row_with_decoders(&mysql_row, &decoders);
-                    batch.push(row);
-                    row_count += 1;
-
-                    if batch.len() >= 500 {
-                        if sender
-                            .send(StreamEvent::RowBatch(std::mem::replace(
-                                &mut batch,
-                                Vec::with_capacity(500),
-                            )))
-                            .await
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                }
-                Err(e) => {
-                    let error_msg = e.to_string();
-                    let _ = sender.send(StreamEvent::Error(error_msg.clone())).await;
-                    stream_error = Some(error_msg);
-                    break;
-                }
-            }
-        }
-
-        if !batch.is_empty() {
-            let _ = sender.send(StreamEvent::RowBatch(batch)).await;
-        }
-
-        {
-            let mut active = mysql_session.active_queries.lock().await;
-            active.remove(&query_id);
-        }
-
-        if stream_error.is_none() {
-            let _ = sender.send(StreamEvent::Done(row_count)).await;
-        }
-
-        if let Some(err) = stream_error {
-            return Err(EngineError::execution_error(err));
-        }
-
+        let _ = sender.send(StreamEvent::Done(result?)).await;
         Ok(())
     }
 
@@ -1709,125 +2012,22 @@ impl DataEngine for MySqlDriver {
         let returns_rows = safety::returns_rows(self.driver_id(), query)
             .unwrap_or_else(|_| safety::is_select_prefix(query));
 
-        let mut tx_guard = mysql_session.transaction_conn.lock().await;
-        let result = if let Some(ref mut conn) = *tx_guard {
-            let connection_id = Self::fetch_connection_id(conn).await?;
-            {
-                let mut active = mysql_session.active_queries.lock().await;
-                active.insert(query_id, connection_id);
+        let mut conn = mysql_session.statement_connection(query_id).await?;
+        let result = async {
+            let mut conn = self
+                .guard_statement(&mysql_session, &mut conn, &namespace, query, query_id)
+                .await?;
+            if !returns_rows {
+                mysql_session.binary_columns.forget();
             }
-
-            Self::apply_namespace_on_conn(conn, &namespace, query).await?;
-
-            let result = if returns_rows {
-                let mysql_rows: Vec<MySqlRow> = sqlx::query(sqlx::AssertSqlSafe(query))
-                    .fetch_all(&mut **conn)
-                    .await
-                    .map_err(|e| {
-                        let msg = e.to_string();
-                        if msg.contains("syntax") {
-                            EngineError::syntax_error(msg)
-                        } else {
-                            EngineError::execution_error(msg)
-                        }
-                    })?;
-
-                let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
-
-                let (columns, rows) = Self::columns_and_rows(&mysql_rows);
-                Ok(QueryResult {
-                    columns,
-                    rows,
-                    affected_rows: None,
-                    execution_time_ms,
-                })
-            } else {
-                // Simple query protocol — some MySQL/MariaDB versions reject DDL over prepared statements.
-                let result = conn
-                    .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(query)))
-                    .await
-                    .map_err(|e| {
-                        let msg = e.to_string();
-                        if msg.contains("syntax") {
-                            EngineError::syntax_error(msg)
-                        } else {
-                            EngineError::execution_error(msg)
-                        }
-                    })?;
-
-                let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
-
-                Ok(QueryResult::with_affected_rows(
-                    result.rows_affected(),
-                    execution_time_ms,
-                ))
-            };
-
-            let mut active = mysql_session.active_queries.lock().await;
-            active.remove(&query_id);
-            result
-        } else {
-            let mut conn = mysql_session
-                .pool
-                .acquire()
+            let result = Self::run_statement(&mut conn, query, returns_rows, start).await?;
+            conn.finish()
                 .await
-                .map_err(|e| EngineError::connection_failed(e.to_string()))?;
-            let connection_id = Self::fetch_connection_id(&mut conn).await?;
-            {
-                let mut active = mysql_session.active_queries.lock().await;
-                active.insert(query_id, connection_id);
-            }
-
-            Self::apply_namespace_on_conn(&mut conn, &namespace, query).await?;
-
-            let result = if returns_rows {
-                let mysql_rows: Vec<MySqlRow> = sqlx::query(sqlx::AssertSqlSafe(query))
-                    .fetch_all(&mut *conn)
-                    .await
-                    .map_err(|e| {
-                        let msg = e.to_string();
-                        if msg.contains("syntax") {
-                            EngineError::syntax_error(msg)
-                        } else {
-                            EngineError::execution_error(msg)
-                        }
-                    })?;
-
-                let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
-
-                let (columns, rows) = Self::columns_and_rows(&mysql_rows);
-                Ok(QueryResult {
-                    columns,
-                    rows,
-                    affected_rows: None,
-                    execution_time_ms,
-                })
-            } else {
-                // Simple query protocol — some MySQL/MariaDB versions reject DDL over prepared statements.
-                let result = conn
-                    .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(query)))
-                    .await
-                    .map_err(|e| {
-                        let msg = e.to_string();
-                        if msg.contains("syntax") {
-                            EngineError::syntax_error(msg)
-                        } else {
-                            EngineError::execution_error(msg)
-                        }
-                    })?;
-
-                let execution_time_ms = start.elapsed().as_micros() as f64 / 1000.0;
-
-                Ok(QueryResult::with_affected_rows(
-                    result.rows_affected(),
-                    execution_time_ms,
-                ))
-            };
-
-            let mut active = mysql_session.active_queries.lock().await;
-            active.remove(&query_id);
-            result
-        };
+                .map_err(|e| EngineError::execution_error(e.to_string()))?;
+            Ok(result)
+        }
+        .await;
+        Self::untrack_query(&mysql_session, Some(query_id)).await;
 
         result
     }
@@ -1868,6 +2068,11 @@ impl DataEngine for MySqlDriver {
         options: TableQueryOptions,
     ) -> EngineResult<PaginatedQueryResult> {
         let mysql_session = self.get_session(session).await?;
+        let mut options = options;
+        if bytes::may_filter(&options.filters) {
+            let binary = Self::binary_columns(&mysql_session, &namespace.database, table).await;
+            bytes::restore_filters(&mut options.filters, &binary);
+        }
         let start = Instant::now();
 
         let db_ident = Self::quote_ident(&namespace.database);
@@ -2049,23 +2254,23 @@ impl DataEngine for MySqlDriver {
         // Keyset when the caller supplies a unique key; the cursor binds stay
         // out of `bind_values` so the count keeps counting the filtered set and
         // not what is left after the boundary.
-        let keyset = options
-            .keyset_applies()
-            .then(|| {
-                KeysetPlan::new(
-                    options.sort_column.as_deref(),
-                    matches!(options.sort_direction, Some(SortDirection::Desc)),
-                    options.effective_keyset_columns(),
-                )
-            })
-            .flatten();
+        let keyset = KeysetPlan::new(
+            options.sort_column.as_deref(),
+            matches!(options.sort_direction, Some(SortDirection::Desc)),
+            options.effective_keyset_columns(),
+        );
         let mut cursor_values: Vec<Value> = Vec::new();
         let mut cursor_sql = String::new();
         if let (Some(plan), Some(encoded)) = (keyset.as_ref(), options.cursor.as_deref()) {
-            cursor_sql = plan.predicate(|col| Self::quote_ident(col), |_| "?".to_string());
-            // `?` consumes one bound value per occurrence, and the expanded
-            // predicate names each earlier key again in every later branch.
-            cursor_values = plan.positional_values(&plan.decode(encoded)?.values);
+            let boundary = plan.decode(encoded)?.values;
+            cursor_sql = plan.predicate(
+                &boundary,
+                |col| Self::quote_ident(col),
+                |index| {
+                    cursor_values.push(boundary[index].clone());
+                    "?".to_string()
+                },
+            );
         }
 
         let total_rows = if options.wants_exact_total() {
@@ -2116,11 +2321,12 @@ impl DataEngine for MySqlDriver {
                 (false, false) => format!("{} AND {}", where_sql, cursor_sql),
             };
             format!(
-                "SELECT * FROM {} {} ORDER BY {} LIMIT {}",
+                "SELECT * FROM {} {} ORDER BY {} LIMIT {} OFFSET {}",
                 table_ref,
                 data_where,
                 plan.order_by(|col| Self::quote_ident(col)),
-                fetch_size
+                fetch_size,
+                options.rows_to_skip()
             )
         } else {
             format!(
@@ -2204,13 +2410,26 @@ impl DataEngine for MySqlDriver {
         let mut paginated =
             PaginatedQueryResult::from_optional_total(result, total_rows, page, page_size);
 
-        if let Some(plan) = keyset.as_ref() {
+        if let Some(plan) = keyset.as_ref().filter(|_| options.keyset_applies()) {
             // From the last row after truncation: the over-fetched row would
             // otherwise become the boundary and skip a row on every page.
             let next_cursor = paginated
                 .has_more
                 .then(|| {
                     let last = paginated.result.rows.last()?;
+                    // Sorted by a number or a duration, compared as the text shown.
+                    let is_compared_otherwise = |(data_type, value): (&str, &Value)| match data_type
+                    {
+                        "ENUM" | "SET" | "BIT" | "GEOMETRY" | "TIME" => true,
+                        "BIGINT UNSIGNED" | "DECIMAL" => matches!(value, Value::Text(_)),
+                        _ => false,
+                    };
+                    if plan
+                        .boundary_types(&paginated.result)
+                        .any(is_compared_otherwise)
+                    {
+                        return None;
+                    }
                     let columns: Vec<String> = paginated
                         .result
                         .columns
@@ -2259,6 +2478,9 @@ impl DataEngine for MySqlDriver {
             table_ref, column_ref, limit
         );
 
+        let table = &foreign_key.referenced_table;
+        let binary = Self::binary_columns(&mysql_session, database, table).await;
+        let value = &bytes::restore_key(value, &foreign_key.referenced_column, &binary);
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         query = Self::bind_param(query, value);
 
@@ -2295,11 +2517,14 @@ impl DataEngine for MySqlDriver {
     async fn cancel(&self, session: SessionId, query_id: Option<QueryId>) -> EngineResult<()> {
         let mysql_session = self.get_session(session).await?;
 
+        let is_script = mysql_session.pinned.cancel(query_id);
         let connection_ids: Vec<u64> = {
             let active = mysql_session.active_queries.lock().await;
             if let Some(qid) = query_id {
                 match active.get(&qid) {
                     Some(id) => vec![*id],
+                    // Between two statements: the next one will not start.
+                    None if is_script => return Ok(()),
                     None => return Err(EngineError::execution_error("Query not found")),
                 }
             } else {
@@ -2307,20 +2532,19 @@ impl DataEngine for MySqlDriver {
             }
         };
 
+        if connection_ids.is_empty() && is_script {
+            return Ok(());
+        }
         if connection_ids.is_empty() {
             return Err(EngineError::execution_error("No active queries to cancel"));
         }
 
-        let mut conn = mysql_session
-            .pool
-            .acquire()
-            .await
-            .map_err(|e| EngineError::connection_failed(e.to_string()))?;
+        let mut conn = mysql_session.spare_connection().await?;
 
         for connection_id in connection_ids {
             let sql = format!("KILL QUERY {}", connection_id);
             let _ = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-                .execute(&mut *conn)
+                .execute(&mut **conn)
                 .await
                 .map_err(|e| EngineError::execution_error(e.to_string()))?;
         }
@@ -2343,6 +2567,15 @@ impl DataEngine for MySqlDriver {
     }
 
     async fn begin_transaction(&self, session: SessionId) -> EngineResult<()> {
+        self.begin_transaction_with(session, "START TRANSACTION")
+            .await
+    }
+
+    async fn begin_transaction_with(
+        &self,
+        session: SessionId,
+        statement: &str,
+    ) -> EngineResult<()> {
         let mysql_session = self.get_session(session).await?;
         let mut tx = mysql_session.transaction_conn.lock().await;
 
@@ -2359,14 +2592,80 @@ impl DataEngine for MySqlDriver {
             ))
         })?;
 
-        conn.execute(sqlx::raw_sql("START TRANSACTION"))
+        // Ends as soon as the next transaction does, so with this one.
+        if self.guards_reads(&mysql_session, &mut conn).await? {
+            conn.execute(sqlx::raw_sql("SET TRANSACTION READ ONLY"))
+                .await
+                .map_err(|e| {
+                    EngineError::execution_error(format!("Failed to begin transaction: {e}"))
+                })?;
+        }
+        if let Err(e) = conn
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(statement)))
             .await
-            .map_err(|e| {
-                EngineError::execution_error(format!("Failed to begin transaction: {}", e))
-            })?;
+        {
+            conn.close_on_drop();
+            return Err(EngineError::execution_error(format!(
+                "Failed to begin transaction: {e}"
+            )));
+        }
 
         *tx = Some(conn);
         Ok(())
+    }
+
+    async fn pin_connection(
+        &self,
+        session: SessionId,
+        namespace: Option<&Namespace>,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let mysql_session = self.get_session(session).await?;
+        if mysql_session.transaction_conn.lock().await.is_some() {
+            return Ok(false);
+        }
+        let mut conn = mysql_session
+            .pool
+            .acquire()
+            .await
+            .map_err(|e| EngineError::connection_failed(e.to_string()))?;
+        // What the script leaves behind must not reach the other queries.
+        conn.close_on_drop();
+        Self::apply_namespace_on_conn(&mut conn, &namespace.cloned(), "").await?;
+        // Asked now: it ends the transaction of the connection.
+        self.guards_reads(&mysql_session, &mut conn).await?;
+        let connection_id = Self::fetch_connection_id(&mut conn).await?;
+        mysql_session
+            .pinned_ids
+            .lock()
+            .await
+            .insert(query_id, connection_id);
+        mysql_session.pinned.insert(query_id, conn);
+        Ok(true)
+    }
+
+    async fn release_connection(
+        &self,
+        session: SessionId,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        let mysql_session = self.get_session(session).await?;
+        mysql_session.pinned_ids.lock().await.remove(&query_id);
+        if let Some(mut conn) = mysql_session.pinned.remove(query_id).await {
+            Self::roll_back(&mut conn).await;
+        }
+        Ok(false)
+    }
+
+    async fn set_read_only(&self, session: SessionId, read_only: bool) {
+        if let Ok(mysql_session) = self.get_session(session).await {
+            mysql_session.read_only.store(read_only, Ordering::Release);
+        }
+    }
+
+    async fn has_open_transaction(&self, session: SessionId) -> Option<bool> {
+        let mysql_session = self.get_session(session).await.ok()?;
+        Some(is_open(&mysql_session.transaction_conn).await)
     }
 
     async fn commit(&self, session: SessionId) -> EngineResult<()> {
@@ -2377,9 +2676,12 @@ impl DataEngine for MySqlDriver {
             .take()
             .ok_or_else(|| EngineError::transaction_error("No active transaction to commit"))?;
 
-        conn.execute(sqlx::raw_sql("COMMIT")).await.map_err(|e| {
-            EngineError::execution_error(format!("Failed to commit transaction: {}", e))
-        })?;
+        if let Err(e) = conn.execute(sqlx::raw_sql("COMMIT")).await {
+            conn.close_on_drop();
+            return Err(EngineError::execution_error(format!(
+                "Failed to commit transaction: {e}"
+            )));
+        }
 
         Ok(())
     }
@@ -2392,9 +2694,7 @@ impl DataEngine for MySqlDriver {
             .take()
             .ok_or_else(|| EngineError::transaction_error("No active transaction to rollback"))?;
 
-        conn.execute(sqlx::raw_sql("ROLLBACK")).await.map_err(|e| {
-            EngineError::execution_error(format!("Failed to rollback transaction: {}", e))
-        })?;
+        Self::roll_back(&mut conn).await;
 
         Ok(())
     }
@@ -2419,6 +2719,7 @@ impl DataEngine for MySqlDriver {
         data: &RowData,
     ) -> EngineResult<QueryResult> {
         let mysql_session = self.get_session(session).await?;
+        let data = &*Self::restore_bytes(&mysql_session, namespace, table, data).await?;
 
         let table_name = format!(
             "`{}`.`{}`",
@@ -2448,7 +2749,7 @@ impl DataEngine for MySqlDriver {
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for k in &keys {
             let val = data.columns.get(*k).unwrap();
-            query = Self::bind_param(query, val);
+            query = Self::bind_written(query, val);
         }
 
         let start = Instant::now();
@@ -2476,6 +2777,9 @@ impl DataEngine for MySqlDriver {
         data: &RowData,
     ) -> EngineResult<QueryResult> {
         let mysql_session = self.get_session(session).await?;
+        let primary_key =
+            &*Self::restore_bytes(&mysql_session, namespace, table, primary_key).await?;
+        let data = &*Self::restore_bytes(&mysql_session, namespace, table, data).await?;
 
         if primary_key.columns.is_empty() {
             return Err(EngineError::execution_error(
@@ -2520,7 +2824,7 @@ impl DataEngine for MySqlDriver {
 
         for k in &data_keys {
             let val = data.columns.get(*k).unwrap();
-            query = Self::bind_param(query, val);
+            query = Self::bind_written(query, val);
         }
 
         for k in &pk_keys {
@@ -2552,6 +2856,8 @@ impl DataEngine for MySqlDriver {
         primary_key: &RowData,
     ) -> EngineResult<QueryResult> {
         let mysql_session = self.get_session(session).await?;
+        let primary_key =
+            &*Self::restore_bytes(&mysql_session, namespace, table, primary_key).await?;
 
         if primary_key.columns.is_empty() {
             return Err(EngineError::execution_error(
@@ -2811,6 +3117,16 @@ impl DataEngine for MySqlDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_run_past_a_day_and_below_zero() {
+        use sqlx::mysql::types::MySqlTimeSign::{Negative, Positive};
+        let time =
+            |sign, hours, micros| time_text(&MySqlTime::new(sign, hours, 4, 5, micros).unwrap());
+        assert_eq!(time(Positive, 0, 0), "00:04:05");
+        assert_eq!(time(Negative, 837, 0), "-837:04:05");
+        assert_eq!(time(Negative, 7, 1_200), "-07:04:05.001200");
+    }
 
     #[test]
     fn wire_compatible_flavors_have_distinct_identities_and_safe_capabilities() {

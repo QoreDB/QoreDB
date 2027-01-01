@@ -9,3 +9,5 @@ pub mod ddl_impact;
 pub mod generator;
 pub mod migration_split;
 pub mod safety;
+pub mod script_split;
+pub mod search_console;

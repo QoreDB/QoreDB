@@ -7,6 +7,7 @@ import { Line, LineChart } from 'recharts';
 import { toast } from 'sonner';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Driver } from '@/lib/connection/drivers';
+import { errorText } from '@/lib/errorText';
 import { suggestIndexesFromSqlQuery, supportsIndexSuggestions } from '@/lib/query/indexSuggestions';
 import { useLicense } from '@/providers/LicenseProvider';
 import {
@@ -37,7 +38,7 @@ export function QueryTrendsPanel() {
     try {
       setTrends(await getQueryTrends({ days }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('interceptor.trends.loadError'));
+      setError(errorText(err, t('interceptor.trends.loadError')));
     } finally {
       setLoading(false);
     }

@@ -53,12 +53,15 @@ LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attn
 WHERE n.nspname::text = $1 AND c.relname::text = $2 AND a.attnum > 0 AND NOT a.attisdropped \
 ORDER BY a.attnum";
 
+// CockroachDB sets `connoinherit` on every check: only the definition tells.
 const CONSTRAINTS: &str = "\
 SELECT con.conname::text AS name, con.contype::text AS kind, \
        pg_catalog.pg_get_constraintdef(con.oid) AS definition, \
        con.confupdtype::text AS on_update, con.confdeltype::text AS on_delete, \
        coalesce(con.condeferrable, false) OR NOT coalesce(con.convalidated, true) \
-         OR coalesce(con.confmatchtype::text = 'f', false) AS has_options, \
+         OR coalesce(con.confmatchtype::text = 'f', false) \
+         OR (con.contype::text = 'c' \
+             AND pg_catalog.pg_get_constraintdef(con.oid) LIKE '% NO INHERIT') AS has_options, \
        rn.nspname::text AS ref_schema, rc.relname::text AS ref_table, \
        coalesce((SELECT array_agg(a.attname::text ORDER BY k.ord) \
         FROM unnest(con.conkey) WITH ORDINALITY AS k(num, ord) \
@@ -106,6 +109,47 @@ FROM pg_catalog.pg_class c \
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
 WHERE n.nspname::text = $1 AND c.relname::text = $2";
 
+// The enumerations and domains of the columns, arrays of them included.
+const TYPES: &str = "\
+SELECT DISTINCT \
+       CASE WHEN un.nspname::text NOT IN ('pg_catalog', 'public', 'information_schema') \
+             AND strpos(pg_catalog.format_type(u.oid, NULL), '.') = 0 \
+            THEN pg_catalog.quote_ident(un.nspname::text) || '.' ELSE '' END \
+         || pg_catalog.format_type(u.oid, NULL), \
+       CASE u.typtype::text \
+         WHEN 'e' THEN (SELECT string_agg(pg_catalog.quote_literal(e.enumlabel::text), ', ' \
+                               ORDER BY e.enumsortorder) \
+                        FROM pg_catalog.pg_enum e WHERE e.enumtypid = u.oid) \
+         ELSE pg_catalog.format_type(u.typbasetype, u.typtypmod) \
+              || CASE WHEN u.typnotnull THEN ' NOT NULL' ELSE '' END \
+              || coalesce(' DEFAULT ' || u.typdefault, '') \
+              || coalesce((SELECT string_agg(' ' || pg_catalog.pg_get_constraintdef(k.oid), '' \
+                                  ORDER BY k.conname) \
+                           FROM pg_catalog.pg_constraint k WHERE k.contypid = u.oid), '') END \
+FROM pg_catalog.pg_attribute a \
+JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
+JOIN pg_catalog.pg_type u \
+  ON u.oid = CASE WHEN t.typelem <> 0 AND t.typlen = -1 THEN t.typelem ELSE t.oid END \
+JOIN pg_catalog.pg_namespace un ON un.oid = u.typnamespace \
+WHERE n.nspname::text = $1 AND c.relname::text = $2 AND a.attnum > 0 AND NOT a.attisdropped \
+  AND u.typtype::text IN ('e', 'd') \
+ORDER BY 1";
+
+// Those of an identity that was asked for nothing are left out.
+const IDENTITIES: &str = "\
+SELECT column_name::text, \
+       'START ' || identity_start || ' INCREMENT ' || identity_increment \
+         || ' MINVALUE ' || identity_minimum || ' MAXVALUE ' || identity_maximum \
+         || CASE WHEN identity_cycle = 'YES' THEN ' CYCLE' ELSE '' END \
+FROM information_schema.columns \
+WHERE table_schema::text = $1 AND table_name::text = $2 AND is_identity = 'YES' \
+  AND (identity_start::text <> '1' OR identity_increment::text <> '1' \
+       OR identity_minimum::text <> '1' OR identity_cycle::text = 'YES' \
+       OR identity_maximum::text NOT IN ('32767', '2147483647', '9223372036854775807')) \
+ORDER BY ordinal_position";
+
 const TRIGGERS: &str = "\
 SELECT tg.tgname::text \
 FROM pg_catalog.pg_trigger tg \
@@ -151,6 +195,7 @@ async fn read_catalog(
         gaps.push(SchemaGap {
             kind,
             name: name.to_string(),
+            detail: None,
         })
     };
 
@@ -314,6 +359,21 @@ async fn read_catalog(
         .await?
     {
         gap(SchemaGapKind::Trigger, &name);
+    }
+    for (sql, kind) in [
+        (TYPES, SchemaGapKind::Type),
+        (IDENTITIES, SchemaGapKind::IdentityOption),
+    ] {
+        let found: Vec<(String, Option<String>)> = sqlx::query_as(sql)
+            .bind(schema)
+            .bind(table)
+            .fetch_all(&mut *tx)
+            .await?;
+        gaps.extend(
+            found
+                .into_iter()
+                .map(|(name, detail)| SchemaGap { kind, name, detail }),
+        );
     }
     tx.commit().await?;
     described.gaps = Some(gaps);

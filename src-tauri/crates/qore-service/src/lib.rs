@@ -5,6 +5,7 @@
 
 pub mod agent_access;
 pub mod agent_tools;
+pub mod branches;
 pub mod cache;
 pub mod ci_runner;
 pub mod connection;
@@ -16,6 +17,7 @@ pub mod federation;
 pub mod governance;
 pub mod interceptor;
 pub mod license;
+pub mod local_files;
 pub mod masking_guard;
 pub mod metrics;
 pub mod migrations;
@@ -27,6 +29,7 @@ pub mod ratelimit;
 pub mod replay;
 pub mod schema_diff;
 pub mod schema_search;
+pub mod script;
 pub mod sensitive;
 pub mod table_ddl;
 pub mod vault;

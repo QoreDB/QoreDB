@@ -6,7 +6,6 @@ use tauri::State;
 
 use crate::SharedState;
 
-#[cfg(not(feature = "pro"))]
 const PRO_REQUIRED: &str = "AI Assistant requires a Pro license.";
 
 #[cfg(not(feature = "pro"))]
@@ -46,6 +45,8 @@ use std::sync::Arc;
 use qore_service::agent_tools::AgentToolContext;
 
 #[cfg(feature = "pro")]
+use super::license::require_pro;
+#[cfg(feature = "pro")]
 use super::parse_session_id;
 #[cfg(feature = "pro")]
 use crate::ai::agent::orchestrator::{self, AgentChatRequest, PermissionDecision};
@@ -57,6 +58,7 @@ pub async fn agent_send_message(
     window: tauri::Window,
     request: AgentChatRequest,
 ) -> Result<(), String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     crate::ai::context::validate_user_prompt(&request.prompt)?;
 
     let (runtime, ai_manager, tool_ctx) = {

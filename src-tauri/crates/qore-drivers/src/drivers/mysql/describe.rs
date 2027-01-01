@@ -48,6 +48,7 @@ pub(super) async fn describe_table(
         gaps.push(SchemaGap {
             kind,
             name: name.to_string(),
+            detail: None,
         })
     };
 
@@ -58,20 +59,29 @@ pub(super) async fn describe_table(
 
     // CAST to CHAR — information_schema columns are BINARY by default.
     #[allow(clippy::type_complexity)]
-    let info: Option<(Option<u64>, Option<String>, Option<String>, Option<String>)> =
-        sqlx::query_as(
-            r#"
+    let info: Option<(
+        Option<u64>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        r#"
         SELECT TABLE_ROWS, CAST(TABLE_COMMENT AS CHAR), CAST(CREATE_OPTIONS AS CHAR),
-               CAST(TABLE_COLLATION AS CHAR)
+               CAST(TABLE_COLLATION AS CHAR), CAST(ENGINE AS CHAR),
+               CAST(DEFAULT_COLLATION_NAME AS CHAR)
         FROM information_schema.TABLES
+        LEFT JOIN information_schema.SCHEMATA ON SCHEMA_NAME = TABLE_SCHEMA
         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
         "#,
-        )
-        .bind(database)
-        .bind(table)
-        .fetch_optional(pool)
-        .await?;
-    let (row_count_estimate, comment, options, table_collation) = info.unwrap_or_default();
+    )
+    .bind(database)
+    .bind(table)
+    .fetch_optional(pool)
+    .await?;
+    let (row_count_estimate, comment, options, table_collation, engine, default_collation) =
+        info.unwrap_or_default();
     if let Some(options) = options.filter(|options| !options.trim().is_empty()) {
         let kind = if options.contains("partitioned") {
             SchemaGapKind::Partitioning
@@ -118,6 +128,9 @@ pub(super) async fn describe_table(
         .map(
             |(name, data_type, is_nullable, default, column_key, extra, comment, collation)| {
                 let extra = extra.to_ascii_lowercase();
+                if extra.contains("invisible") {
+                    gap(SchemaGapKind::StorageOption, &name);
+                }
                 let generated = match generated.remove(&name) {
                     Some(expression) => Some(GeneratedColumn {
                         expression: catalog_expression(&expression, is_mariadb),
@@ -250,6 +263,28 @@ pub(super) async fn describe_table(
     }
 
     let indexes = read_indexes(pool, database, table).await?;
+    for name in hidden_indexes(pool, database, table, is_mariadb).await {
+        gap(SchemaGapKind::StorageOption, &name);
+    }
+    // What a table created without a word about it would not get.
+    let own: Vec<String> = [
+        engine
+            .filter(|engine| !engine.eq_ignore_ascii_case("InnoDB"))
+            .map(|engine| format!("ENGINE={engine}")),
+        table_collation
+            .filter(|name| Some(name) != default_collation.as_ref())
+            .map(|name| format!("COLLATE={name}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !own.is_empty() {
+        gaps.push(SchemaGap {
+            kind: SchemaGapKind::StorageOption,
+            name: table.to_string(),
+            detail: Some(own.join(" ")),
+        });
+    }
     let primary_key = indexes
         .iter()
         .find(|index| index.is_primary)
@@ -323,6 +358,28 @@ async fn read_checks(
             })
             .collect(),
     )
+}
+
+/// The indexes that the optimizer was told to ignore, where the server can be.
+async fn hidden_indexes(
+    pool: &MySqlPool,
+    database: &str,
+    table: &str,
+    is_mariadb: bool,
+) -> Vec<String> {
+    let sql = if is_mariadb {
+        "SELECT DISTINCT CAST(INDEX_NAME AS CHAR) FROM information_schema.STATISTICS \
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND IGNORED = 'YES' ORDER BY 1"
+    } else {
+        "SELECT DISTINCT CAST(INDEX_NAME AS CHAR) FROM information_schema.STATISTICS \
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND IS_VISIBLE = 'NO' ORDER BY 1"
+    };
+    sqlx::query_scalar(sql)
+        .bind(database)
+        .bind(table)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default()
 }
 
 async fn read_indexes(
@@ -533,7 +590,7 @@ fn default_expression(
         value.to_string()
     } else if extra.contains("default_generated") {
         format!("({})", catalog_expression(value, false))
-    } else if is_numeric(data_type) {
+    } else if is_numeric(data_type) || is_binary(data_type) && value.starts_with("0x") {
         value.to_string()
     } else {
         format!("'{}'", value.replace('\'', "''"))
@@ -545,6 +602,12 @@ fn default_expression(
 fn on_update(extra: &str) -> Option<String> {
     let (_, update) = extra.split_once("on update ")?;
     Some(format!(" ON UPDATE {}", update.trim().to_ascii_uppercase()))
+}
+
+/// The default of these is reported in hexadecimal, whatever it was.
+fn is_binary(data_type: &str) -> bool {
+    let data_type = data_type.to_ascii_lowercase();
+    data_type.starts_with("binary") || data_type.starts_with("varbinary")
 }
 
 fn is_numeric(data_type: &str) -> bool {
@@ -570,6 +633,8 @@ mod tests {
         assert_eq!(mysql("1.50", "decimal(10,2)", ""), "1.50");
         assert_eq!(mysql("b'101'", "bit(3)", ""), "b'101'");
         assert_eq!(mysql("7", "bigint unsigned", ""), "7");
+        assert_eq!(mysql("0x616263", "varbinary(20)", ""), "0x616263");
+        assert_eq!(mysql("0x61", "varchar(20)", ""), "'0x61'");
         assert_eq!(mysql("2024-01-01", "date", ""), "'2024-01-01'");
         assert_eq!(
             mysql("CURRENT_TIMESTAMP(3)", "datetime(3)", "default_generated"),

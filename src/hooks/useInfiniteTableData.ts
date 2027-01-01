@@ -9,9 +9,11 @@ import {
   recordPaginationExactCount,
   recordPaginationPage,
 } from '@/lib/diagnostics/paginationMetrics';
+import { errorText } from '@/lib/errorText';
 import { estimatePayloadBytes, TAB_PAYLOAD_BUDGET_BYTES } from '@/lib/query/payloadSize';
 import {
   type RowAnchorReason,
+  readInsertedRow,
   reconcileTableRowInsert,
   type TableCellUpdateHandler,
 } from '@/lib/query/tableRowUpdate';
@@ -338,7 +340,7 @@ export function useInfiniteTableData({
     } catch (err) {
       if (generationRef.current !== generation) return;
       recordPaginationError(scope());
-      setError(err instanceof Error ? err.message : 'Failed to load data');
+      setError(errorText(err, 'Failed to load data'));
     } finally {
       if (generationRef.current === generation) {
         fetchingRef.current = false;
@@ -411,7 +413,7 @@ export function useInfiniteTableData({
       if (generationRef.current !== generation) return;
       if (!countCancelledRef.current) {
         toast.error(t('grid.infiniteScroll.countTotalError'), {
-          description: err instanceof Error ? err.message : undefined,
+          description: errorText(err, '') || undefined,
         });
       }
     } finally {
@@ -649,15 +651,27 @@ export function useInfiniteTableData({
   );
 
   const insertRowLocally = useCallback(
-    (insertedValues: Record<string, Value>) => {
-      const inserted = reconcileTableRowInsert(
-        allRowsRef.current,
+    async (insertedValues: Record<string, Value>) => {
+      const generation = generationRef.current;
+      const row = await readInsertedRow(
+        sessionId,
+        namespace,
+        tableName,
         columns,
-        insertedValues,
-        payloadBytesRef.current
+        primaryKey,
+        insertedValues
       );
+      if (
+        !mountedRef.current ||
+        generationRef.current !== generation ||
+        viewIdentityRef.current !== viewIdentity
+      ) {
+        return;
+      }
+      const inserted =
+        row && reconcileTableRowInsert(allRowsRef.current, row, payloadBytesRef.current);
       if (!inserted) {
-        reload();
+        refresh();
         return;
       }
       bypassCacheRef.current = true;
@@ -675,7 +689,7 @@ export function useInfiniteTableData({
       });
       setTotalRows(prev => (typeof prev === 'number' ? prev + 1 : prev));
     },
-    [columns, reload, setAllRows]
+    [columns, sessionId, namespace, tableName, primaryKey, viewIdentity, refresh, setAllRows]
   );
 
   const data = useMemo<QueryResult | null>(() => {

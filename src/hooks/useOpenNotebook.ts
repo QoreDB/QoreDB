@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { keepNotebook } from '../lib/notebook/openNotebooks';
 import { captureWorkspaceScope } from '../lib/stores/workspaceStore';
 import { createNotebookTab, type OpenTab } from '../lib/tabs';
 
@@ -25,14 +26,13 @@ export function useOpenNotebook(sessionId: string | null, openTab: (tab: OpenTab
     if (!context.sessionId || context.busy || !isCurrent()) return;
     context.busy = true;
     try {
-      const { openNotebookFromFile, setPendingNotebook } = await import(
-        '../lib/notebook/notebookIO'
-      );
+      const { openNotebookFromFile } = await import('../lib/notebook/notebookIO');
       if (!isCurrent()) return;
       const result = await openNotebookFromFile();
       if (!result || !isCurrent()) return;
-      setPendingNotebook(result.path, result.notebook);
-      openTab(createNotebookTab(result.notebook.metadata.title, result.path));
+      const tab = createNotebookTab(result.notebook.metadata.title, result.path);
+      keepNotebook(tab.id, { ...result, isDirty: false });
+      openTab(tab);
     } catch {
       if (isCurrent()) toast.error(t('notebook.openError'));
     } finally {

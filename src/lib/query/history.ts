@@ -52,7 +52,7 @@ export function addToHistory(entry: Omit<HistoryEntry, 'id'>): HistoryEntry {
   const newEntry: HistoryEntry = {
     ...entry,
     id: generateId(),
-    query: shouldStoreHistory() ? redactQuery(entry.query) : entry.query,
+    query: shouldStoreHistory() ? redactQuery(entry.query, entry.driver) : entry.query,
     error: entry.error ? redactText(entry.error) : undefined,
   };
 
@@ -63,7 +63,12 @@ export function addToHistory(entry: Omit<HistoryEntry, 'id'>): HistoryEntry {
       history.splice(MAX_ENTRIES);
     }
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+    } catch (error) {
+      // The query itself ran: a full storage must not report it as failed.
+      console.warn('The query was not added to the history', error);
+    }
   } else {
     if (history.length > MAX_IN_MEMORY) {
       history.splice(MAX_IN_MEMORY);
@@ -113,7 +118,7 @@ export function toggleFavorite(id: string): boolean {
     if (entry) {
       favorites.unshift({
         ...entry,
-        query: redactQuery(entry.query),
+        query: redactQuery(entry.query, entry.driver),
       });
       localStorage.setItem(getFavoritesStorageKey(), JSON.stringify(favorites));
     }

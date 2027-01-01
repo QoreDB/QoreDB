@@ -13,6 +13,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { errorText } from '@/lib/errorText';
+import { parseExactJson } from '@/lib/query/exactInt';
+import { knownMutationError } from '../../lib/query/mutationErrors';
 import { insertRow, type RowData, updateRow } from '../../lib/tauri';
 import { changedDocumentFields } from './documentEditorUtils';
 import { MongoEditor } from './MongoEditor';
@@ -84,7 +87,7 @@ export function DocumentEditorModal({
       // 1. Validate JSON
       let parsed: unknown;
       try {
-        parsed = JSON.parse(value);
+        parsed = parseExactJson(value);
       } catch {
         setError(t('document.invalidJson'));
         setLoading(false);
@@ -100,7 +103,10 @@ export function DocumentEditorModal({
       const rowData: RowData = { columns: {} };
       const fields =
         mode === 'edit'
-          ? changedDocumentFields(JSON.parse(initialData), parsed as Record<string, unknown>)
+          ? changedDocumentFields(
+              parseExactJson(initialData) as Record<string, unknown>,
+              parsed as Record<string, unknown>
+            )
           : (parsed as Record<string, unknown>);
       for (const [k, v] of Object.entries(fields)) {
         rowData.columns[k] = v as unknown as import('../../lib/tauri').Value;
@@ -120,7 +126,7 @@ export function DocumentEditorModal({
       await handleSaveConfirmed(rowData, false);
     } catch (err) {
       console.error(err);
-      setError(err instanceof Error ? err.message : t('common.unknownError'));
+      setError(errorText(err, t('common.unknownError')));
     }
   }
 
@@ -167,15 +173,13 @@ export function DocumentEditorModal({
           onClose();
         } else {
           setError(
-            result.error === 'MASKED_FIELD_UPDATE'
-              ? t('grid.masking.readOnly')
-              : result.error || t('rowModal.updateError')
+            knownMutationError(result.error, t) || result.error || t('rowModal.updateError')
           );
         }
       }
     } catch (err) {
       console.error(err);
-      setError(err instanceof Error ? err.message : t('common.unknownError'));
+      setError(errorText(err, t('common.unknownError')));
     } finally {
       setLoading(false);
     }

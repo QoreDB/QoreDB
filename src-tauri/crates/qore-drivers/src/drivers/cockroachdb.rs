@@ -10,6 +10,7 @@ use async_trait::async_trait;
 
 use crate::drivers::pg_compat::{self, SessionMap};
 use crate::drivers::postgres_utils::pg_error_message;
+use qore_core::cursor::NullOrder;
 use qore_core::error::{EngineError, EngineResult};
 use qore_core::traits::{DataEngine, StreamSender};
 use qore_core::types::{
@@ -283,7 +284,15 @@ impl DataEngine for CockroachDbDriver {
         table: &str,
         options: TableQueryOptions,
     ) -> EngineResult<PaginatedQueryResult> {
-        pg_compat::query_table(&self.sessions, session, namespace, table, options).await
+        pg_compat::query_table_with_nulls(
+            &self.sessions,
+            session,
+            namespace,
+            table,
+            options,
+            NullOrder::Smallest,
+        )
+        .await
     }
 
     async fn peek_foreign_key(
@@ -308,6 +317,10 @@ impl DataEngine for CockroachDbDriver {
     async fn cancel(&self, session: SessionId, query_id: Option<QueryId>) -> EngineResult<()> {
         let pg = pg_compat::get_session(&self.sessions, session).await?;
         let backend_pids = pg_compat::active_backend_pids(&pg, query_id).await?;
+        if backend_pids.is_empty() {
+            return Ok(());
+        }
+        let mut conn = pg.spare_connection().await?;
         // There is no `pg_cancel_backend`; statements are cancelled by their own id.
         for pid in backend_pids {
             let sql = format!(
@@ -317,7 +330,7 @@ impl DataEngine for CockroachDbDriver {
                  WHERE s.pg_backend_pid = {pid})"
             );
             sqlx::query(sqlx::AssertSqlSafe(sql))
-                .execute(&pg.pool)
+                .execute(&mut **conn)
                 .await
                 .map_err(|e| EngineError::execution_error(pg_error_message(&e)))?;
         }
@@ -340,6 +353,46 @@ impl DataEngine for CockroachDbDriver {
 
     async fn begin_transaction(&self, session: SessionId) -> EngineResult<()> {
         pg_compat::begin_transaction(&self.sessions, session).await
+    }
+
+    async fn begin_transaction_with(
+        &self,
+        session: SessionId,
+        statement: &str,
+    ) -> EngineResult<()> {
+        pg_compat::begin_transaction_with(&self.sessions, session, statement).await
+    }
+
+    async fn pin_connection(
+        &self,
+        session: SessionId,
+        namespace: Option<&Namespace>,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        pg_compat::pin_connection(
+            &self.sessions,
+            self.driver_id(),
+            session,
+            namespace,
+            query_id,
+        )
+        .await
+    }
+
+    async fn release_connection(
+        &self,
+        session: SessionId,
+        query_id: QueryId,
+    ) -> EngineResult<bool> {
+        pg_compat::release_connection(&self.sessions, session, query_id).await
+    }
+
+    async fn set_read_only(&self, session: SessionId, read_only: bool) {
+        pg_compat::set_read_only(&self.sessions, session, read_only).await;
+    }
+
+    async fn has_open_transaction(&self, session: SessionId) -> Option<bool> {
+        pg_compat::has_open_transaction(&self.sessions, session).await
     }
 
     async fn commit(&self, session: SessionId) -> EngineResult<()> {

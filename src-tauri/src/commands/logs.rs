@@ -101,6 +101,17 @@ fn admit_frontend_log() -> bool {
     }
 }
 
+fn truncated(message: String) -> String {
+    if message.len() <= FRONTEND_LOG_MAX_LEN {
+        return message;
+    }
+    let end = (0..=FRONTEND_LOG_MAX_LEN)
+        .rev()
+        .find(|at| message.is_char_boundary(*at))
+        .unwrap_or(0);
+    format!("{}…[truncated]", &message[..end])
+}
+
 #[tauri::command]
 pub async fn log_frontend_message(entry: FrontendLogEntry) -> Result<(), String> {
     if !admit_frontend_log() {
@@ -108,11 +119,7 @@ pub async fn log_frontend_message(entry: FrontendLogEntry) -> Result<(), String>
     }
     // Truncate ridiculously long messages — the frontend should not be
     // piping multi-MB payloads through the log channel.
-    let message = if entry.message.len() > FRONTEND_LOG_MAX_LEN {
-        format!("{}…[truncated]", &entry.message[..FRONTEND_LOG_MAX_LEN])
-    } else {
-        entry.message
-    };
+    let message = truncated(entry.message);
     match entry.level.as_str() {
         "error" => tracing::error!(target: "frontend", stack = ?entry.stack, "{}", message),
         "warn" => tracing::warn!(target: "frontend", stack = ?entry.stack, "{}", message),
@@ -131,6 +138,7 @@ pub enum LocalDataCategory {
     Snapshots,
     AuditLogs,
     AiModels,
+    Branches,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -215,6 +223,11 @@ pub fn collect_local_data_usage_at(data_dir: &Path) -> LocalDataUsageResponse {
     let ai_dir = data_dir.join("ai-local");
     let (ai_bytes, ai_files) = compute_dir_usage(&ai_dir);
 
+    let branches_dir = data_dir.join("branches");
+    let (branch_bytes, mut branch_files) = compute_dir_usage(&branches_dir);
+    // The empty lock of the store remains without any branch.
+    branch_files -= u64::from(branches_dir.join(".lock").is_file()).min(branch_files);
+
     let categories = vec![
         LocalDataCategoryUsage {
             category: LocalDataCategory::TimeTravel,
@@ -249,6 +262,13 @@ pub fn collect_local_data_usage_at(data_dir: &Path) -> LocalDataUsageResponse {
             path: ai_dir.to_string_lossy().to_string(),
             bytes: ai_bytes,
             file_count: ai_files,
+            encrypted_at_rest: false,
+        },
+        LocalDataCategoryUsage {
+            category: LocalDataCategory::Branches,
+            path: branches_dir.to_string_lossy().to_string(),
+            bytes: branch_bytes,
+            file_count: branch_files,
             encrypted_at_rest: false,
         },
     ];
@@ -308,6 +328,10 @@ pub fn purge_category_files_at(data_dir: &Path, category: LocalDataCategory) -> 
             Ok(())
         }
         LocalDataCategory::AiModels => clear_directory_contents(&data_dir.join("ai-local")),
+        // The sessions and the keys go with the files.
+        LocalDataCategory::Branches => {
+            Err("Branches are deleted one by one by their store".to_string())
+        }
     }
 }
 
@@ -361,6 +385,18 @@ pub async fn purge_local_data_category(
             interceptor.clear_slow_queries();
             purge_category_files_at(&data_dir, category)?;
         }
+        LocalDataCategory::Branches => {
+            let (store, sessions) = {
+                let guard = state.lock().await;
+                (
+                    std::sync::Arc::clone(&guard.branches),
+                    std::sync::Arc::clone(&guard.session_manager),
+                )
+            };
+            qore_service::branches::delete_all(&store, &sessions)
+                .await
+                .map_err(|error| error.sanitized())?;
+        }
         LocalDataCategory::AiModels => {
             #[cfg(feature = "pro")]
             {
@@ -381,6 +417,14 @@ pub async fn purge_local_data_category(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_message_is_cut_between_two_characters() {
+        let cut = truncated(format!("a{}", "é".repeat(FRONTEND_LOG_MAX_LEN)));
+        assert!(cut.starts_with("aé") && cut.ends_with("é…[truncated]"));
+        assert!(cut.len() < FRONTEND_LOG_MAX_LEN + 20);
+        assert_eq!(truncated("short".into()), "short");
+    }
 
     #[test]
     fn collects_and_purges_local_data_categories_safely() {
@@ -405,8 +449,15 @@ mod tests {
         std::fs::create_dir_all(root.join("ai-local/models")).unwrap();
         std::fs::write(root.join("ai-local/models/model.gguf"), b"gguf").unwrap();
 
+        std::fs::create_dir_all(root.join("branches/a/work")).unwrap();
+        std::fs::write(root.join("branches/.lock"), b"").unwrap();
+        std::fs::write(root.join("branches/a/work/shop.db"), b"").unwrap();
+
         let usage = collect_local_data_usage_at(root);
-        assert_eq!(usage.categories.len(), 5);
+        assert_eq!(usage.categories.len(), 6);
+        let branches = &usage.categories[5];
+        assert_eq!(branches.category, LocalDataCategory::Branches);
+        assert_eq!(branches.file_count, 1);
         assert_eq!(usage.total_bytes, 10 + 5 + 6 + (7 + 5) + 4);
 
         // Purging AuditLogs removes logs and audit.jsonl while preserving interceptor/config.json

@@ -6,11 +6,12 @@
 //! Credentials (passwords) are stored in the OS keyring, never on disk.
 //! One file per connection to minimize Git merge conflicts.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use qore_core::error::{EngineError, EngineResult};
@@ -28,6 +29,53 @@ struct CredsJson {
     ssh_key_passphrase: Option<String>,
     #[serde(default)]
     proxy_password: Option<String>,
+    /// Where these secrets may be sent. `None` for those saved before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    destination: Option<String>,
+}
+
+/// The connection file comes with the repository, so somebody else can edit it.
+const DESTINATION_CHANGED: &str = "The server of this connection, or the way to reach it, \
+     changed since its password was saved. Check it, then enter the password again.";
+
+/// Whether the secrets were withheld because the connection points elsewhere.
+pub fn destination_changed(error: &EngineError) -> bool {
+    matches!(error, EngineError::ValidationError { message } if message == DESTINATION_CHANGED)
+}
+
+/// Identifies what receives the secrets of a connection, and how they travel.
+fn destination(connection: &SavedConnection) -> String {
+    let ssh = connection.ssh_tunnel.as_ref().map(|ssh| {
+        (
+            &ssh.host,
+            ssh.port,
+            &ssh.username,
+            &ssh.auth_type,
+            &ssh.key_path,
+            &ssh.host_key_policy,
+            &ssh.proxy_jump,
+        )
+    });
+    let proxy = connection
+        .proxy
+        .as_ref()
+        .map(|proxy| (&proxy.proxy_type, &proxy.host, proxy.port, &proxy.username));
+    let options: BTreeMap<_, _> = connection.options.iter().collect();
+    let parts = serde_json::json!([
+        connection.driver,
+        connection.host,
+        connection.port,
+        connection.ssl,
+        connection.ssl_mode,
+        connection.ssl_ca_cert,
+        connection.mssql_auth,
+        connection.search_auth_mode,
+        ssh,
+        proxy,
+        options,
+    ]);
+    let digest = Sha256::digest(parts.to_string().as_bytes());
+    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
 /// Connection store that persists metadata in a workspace directory.
@@ -180,28 +228,47 @@ impl WorkspaceConnectionStore {
                 .proxy_password
                 .as_ref()
                 .map(|s| s.expose().clone()),
+            destination: Some(destination(connection)),
         })
         .map_err(|e| EngineError::internal(format!("Serialization error: {}", e)))?;
 
+        self.set_secret(&connection.id, &creds_json)
+    }
+
+    fn set_secret(&self, connection_id: &str, creds_json: &str) -> EngineResult<()> {
         self.provider
             .set_password(
                 &self.service_name,
-                &Self::credentials_key(&connection.id),
-                &creds_json,
+                &Self::credentials_key(connection_id),
+                creds_json,
             )
-            .map_err(|e| EngineError::internal(format!("Failed to save credentials: {}", e)))?;
-
-        Ok(())
+            .map_err(|e| EngineError::internal(format!("Failed to save credentials: {}", e)))
     }
 
-    /// Gets credentials for a connection from the keyring.
+    /// Gets credentials for a connection from the keyring. Refused when the
+    /// connection file now points elsewhere than where they were meant for.
     pub fn get_credentials(&self, connection_id: &str) -> EngineResult<StoredCredentials> {
         let creds_json = self
             .provider
             .get_password(&self.service_name, &Self::credentials_key(connection_id))?;
 
-        let creds: CredsJson = serde_json::from_str(&creds_json)
+        let mut creds: CredsJson = serde_json::from_str(&creds_json)
             .map_err(|e| EngineError::internal(format!("Deserialization error: {}", e)))?;
+        if let Ok(connection) = self.get_connection(connection_id) {
+            let current = destination(&connection);
+            match &creds.destination {
+                Some(saved) if *saved != current => {
+                    return Err(EngineError::validation(DESTINATION_CHANGED));
+                }
+                Some(_) => {}
+                None => {
+                    creds.destination = Some(current);
+                    if let Ok(json) = serde_json::to_string(&creds) {
+                        let _ = self.set_secret(connection_id, &json);
+                    }
+                }
+            }
+        }
 
         Ok(StoredCredentials {
             db_password: Sensitive::new(creds.db_password),
@@ -378,6 +445,77 @@ mod tests {
         store.delete_connection("conn_1").unwrap();
         let list = store.list_connections().unwrap();
         assert!(list.is_empty());
+    }
+
+    #[test]
+    fn a_password_is_only_given_for_the_server_it_was_saved_for() {
+        let tmp = TempDir::new().unwrap();
+        let store = WorkspaceConnectionStore::new(
+            tmp.path().to_owned(),
+            "qoredb_test".to_string(),
+            Box::new(MockProvider::new()),
+        );
+        let conn = make_connection("conn_1", "Shared");
+        store.save_connection(&conn, &make_creds()).unwrap();
+        let path = store.connection_file("conn_1").unwrap();
+        let pull = |change: fn(&mut SavedConnection)| {
+            let mut pulled = conn.clone();
+            change(&mut pulled);
+            fs::write(&path, serde_json::to_string(&pulled).unwrap()).unwrap();
+        };
+
+        pull(|c| {
+            c.name = "Renamed".to_string();
+            c.pool_max_connections = Some(3);
+        });
+        assert!(store.get_credentials("conn_1").is_ok());
+
+        let changes: [fn(&mut SavedConnection); 4] = [
+            |c| c.host = "elsewhere".to_string(),
+            |c| c.port = 1,
+            |c| c.ssl_mode = Some("disable".to_string()),
+            |c| {
+                c.options
+                    .insert("hostaddr".to_string(), "10.0.0.1".to_string());
+            },
+        ];
+        for change in changes {
+            pull(change);
+            let error = store.get_credentials("conn_1").unwrap_err();
+            assert!(destination_changed(&error));
+            assert!(store.duplicate_connection("conn_1").is_err());
+        }
+
+        let changed = store.get_connection("conn_1").unwrap();
+        store.save_connection(&changed, &make_creds()).unwrap();
+        assert!(store.get_credentials("conn_1").is_ok());
+    }
+
+    #[test]
+    fn a_password_saved_by_an_older_version_is_tied_when_first_read() {
+        let tmp = TempDir::new().unwrap();
+        let store = WorkspaceConnectionStore::new(
+            tmp.path().to_owned(),
+            "qoredb_test".to_string(),
+            Box::new(MockProvider::new()),
+        );
+        let mut conn = make_connection("conn_1", "Shared");
+        store.save_connection(&conn, &make_creds()).unwrap();
+        store
+            .set_secret("conn_1", r#"{"db_password":"old"}"#)
+            .unwrap();
+        assert_eq!(
+            store
+                .get_credentials("conn_1")
+                .unwrap()
+                .db_password
+                .expose(),
+            "old"
+        );
+        conn.host = "elsewhere".to_string();
+        let path = store.connection_file("conn_1").unwrap();
+        fs::write(&path, serde_json::to_string(&conn).unwrap()).unwrap();
+        assert!(store.get_credentials("conn_1").is_err());
     }
 
     #[test]

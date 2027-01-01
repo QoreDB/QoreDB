@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SQLEditor } from '@/components/Editor/SQLEditor';
 import { UpgradePrompt } from '@/components/License/UpgradePrompt';
-import { translateDdlWarning } from '@/components/Table/translateDdlWarning';
+import { prependWarnings } from '@/components/Table/translateDdlWarning';
 import { WarningsBanner } from '@/components/Table/WarningsBanner';
 import { Button } from '@/components/ui/button';
 import { DocumentationLink } from '@/components/ui/documentation-link';
@@ -80,12 +80,6 @@ import { useWorkspace } from '@/providers/WorkspaceProvider';
 import { BlastRadiusPanel } from './BlastRadiusPanel';
 import { SchemaDeltaView } from './SchemaDeltaView';
 
-function prependWarnings(up: string, warnings: DdlWarning[], t: TFunction): string {
-  if (warnings.length === 0) return up;
-  const lines = warnings.map(w => `-- WARNING: ${translateDdlWarning(t, w)}`);
-  return `${lines.join('\n')}\n${up}`;
-}
-
 function sortedUnique(names: (string | undefined)[]): string[] {
   return Array.from(new Set(names.filter((name): name is string => !!name))).sort((a, b) =>
     a.localeCompare(b)
@@ -122,6 +116,11 @@ interface MigrationsPanelProps {
   driver?: string;
   environment?: string;
   readOnly?: boolean;
+}
+
+function baselineError(err: unknown, t: (key: string) => string): string {
+  const isUnreadable = err instanceof Error && err.message === 'baseline_unreadable';
+  return t(isUnreadable ? 'migrations.baselineUnreadable' : 'common.unknownError');
 }
 
 export function MigrationsPanel({
@@ -431,7 +430,7 @@ export function MigrationsPanel({
       await saveBaseline(connectionId, targetDatabase || undefined, snapshot);
       notify.success(t('migrations.baselineCaptured'));
     } catch (err) {
-      notify.error(t('common.unknownError'), err);
+      notify.error(baselineError(err, t), err);
     } finally {
       setCapturing(false);
     }
@@ -488,7 +487,7 @@ export function MigrationsPanel({
         notify.success(t('migrations.generated'));
       }
     } catch (err) {
-      notify.error(t('common.unknownError'), err);
+      notify.error(baselineError(err, t), err);
     } finally {
       setGenerating(false);
     }

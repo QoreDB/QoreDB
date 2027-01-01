@@ -4,15 +4,22 @@
 
 use lru::LruCache;
 use sqlparser::{
-    ast::{Query, Select, SetExpr, Statement},
+    ast::{
+        OutputClause, Query, Select, SetExpr, Statement, TransactionAccessMode, TransactionMode,
+        UtilityOption,
+    },
     dialect::{
         BigQueryDialect, Dialect, DuckDbDialect, GenericDialect, MsSqlDialect, MySqlDialect,
         PostgreSqlDialect, SnowflakeDialect,
     },
+    keywords::Keyword,
     parser::Parser,
+    tokenizer::{Token, Tokenizer},
 };
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, OnceLock};
+
+use crate::script_split::{ScriptStatement, split_script};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SqlOperationKind {
@@ -64,9 +71,23 @@ pub struct SqlSafetyAnalysis {
     pub operation: SqlOperationKind,
 }
 
+impl SqlSafetyAnalysis {
+    pub const READ: Self = Self {
+        is_mutation: false,
+        is_dangerous: false,
+        operation: SqlOperationKind::Select,
+    };
+
+    /// Keeps the strictest of the two.
+    pub fn merge(&mut self, other: Self) {
+        self.is_mutation |= other.is_mutation;
+        self.is_dangerous |= other.is_dangerous;
+        self.operation = self.operation.merge(other.operation);
+    }
+}
+
 type AnalyzeCache = Mutex<LruCache<(String, String), Result<SqlSafetyAnalysis, String>>>;
 type ReturnsRowsCache = Mutex<LruCache<(String, String), Result<bool, String>>>;
-type SplitCache = Mutex<LruCache<(String, String), Result<Vec<String>, String>>>;
 
 /// Bounded cache of previously-analyzed (driver, trimmed SQL) pairs. sqlparser
 /// is the dominant cost in `analyze_sql` (several ms for large queries) and
@@ -95,18 +116,6 @@ fn returns_rows_cache() -> &'static ReturnsRowsCache {
     })
 }
 
-/// Cache for [`split_sql_statements`]. Used when an editor pastes a multi-
-/// statement script — the split result depends only on the dialect + SQL
-/// string. Splits up to a few KB are common and re-runs (F5) frequent.
-fn split_cache() -> &'static SplitCache {
-    static CACHE: OnceLock<SplitCache> = OnceLock::new();
-    CACHE.get_or_init(|| {
-        Mutex::new(LruCache::new(
-            NonZeroUsize::new(128).expect("non-zero capacity"),
-        ))
-    })
-}
-
 pub fn analyze_sql(driver_id: &str, sql: &str) -> Result<SqlSafetyAnalysis, String> {
     let trimmed = sql.trim();
     if trimmed.is_empty() {
@@ -130,69 +139,123 @@ pub fn analyze_sql(driver_id: &str, sql: &str) -> Result<SqlSafetyAnalysis, Stri
 }
 
 fn analyze_sql_uncached(driver_id: &str, trimmed: &str) -> Result<SqlSafetyAnalysis, String> {
-    // ClickHouse: sqlparser's GenericDialect fails to parse much of CH's
-    // dialect (ENGINE clauses, ARRAY JOIN, FINAL, SETTINGS, FORMAT, etc.),
-    // so we'd reject perfectly valid CH SQL as "parse error". Use our
-    // keyword-based classifier instead — coarser but never wrongly blocks.
-    if driver_id.eq_ignore_ascii_case("clickhouse") {
-        return Ok(analyze_clickhouse(trimmed));
-    }
+    let statements = split_script(driver_id, trimmed).map_err(|err| err.to_string())?;
+    analyze_statements(driver_id, &statements)
+}
 
-    let dialect = dialect_for_driver(driver_id);
-    let statements = Parser::parse_sql(&*dialect, trimmed).map_err(|err| err.to_string())?;
-
-    let mut analysis = SqlSafetyAnalysis {
-        is_mutation: false,
-        is_dangerous: false,
-        operation: SqlOperationKind::Select,
-    };
-
+/// The strictest of what the statements do, however the server reads them.
+pub fn analyze_statements(
+    driver_id: &str,
+    statements: &[ScriptStatement<'_>],
+) -> Result<SqlSafetyAnalysis, String> {
+    let mut analysis = SqlSafetyAnalysis::READ;
     for statement in statements {
-        if is_mutation_statement(&statement) {
-            analysis.is_mutation = true;
+        for sql in statement.readings().map_err(|err| err.to_string())? {
+            // sqlparser fails on much of ClickHouse's dialect (ENGINE clauses,
+            // ARRAY JOIN, FINAL, SETTINGS, FORMAT, etc.): valid SQL would be
+            // refused. A classifier by keyword is coarser but never does that.
+            if driver_id.eq_ignore_ascii_case("clickhouse") {
+                analysis.merge(analyze_clickhouse(&sql));
+                continue;
+            }
+            let dialect = dialect_for_driver(driver_id);
+            let parsed = Parser::parse_sql(&*dialect, &sql).map_err(|err| err.to_string())?;
+            if is_tsql(driver_id) {
+                if let Some(operation) = tsql_write_read_as_a_name(&sql, &parsed)? {
+                    analysis.merge(SqlSafetyAnalysis {
+                        is_mutation: true,
+                        is_dangerous: true,
+                        operation,
+                    });
+                }
+            }
+            for parsed in parsed {
+                analysis.merge(SqlSafetyAnalysis {
+                    is_mutation: is_mutation_statement(&parsed),
+                    is_dangerous: is_dangerous_statement(&parsed),
+                    operation: classify_statement_operation(&parsed),
+                });
+            }
         }
-        if is_dangerous_statement(&statement) {
-            analysis.is_dangerous = true;
-        }
-        let op = classify_statement_operation(&statement);
-        analysis.operation = analysis.operation.merge(op);
     }
-
     Ok(analysis)
 }
 
-fn analyze_clickhouse(trimmed: &str) -> SqlSafetyAnalysis {
-    use crate::clickhouse_safety::{ClickHouseQueryClass, classify};
-    // Multi-statement scripts on the HTTP wire are rare for CH; classify
-    // each segment split on `;` and OR the results so a `DROP TABLE; SELECT 1`
-    // still flags as dangerous.
-    let mut is_mutation = false;
-    let mut is_dangerous = false;
-    let mut operation = SqlOperationKind::Select;
-    for stmt in trimmed.split(';') {
-        if stmt.trim().is_empty() {
+fn is_tsql(driver_id: &str) -> bool {
+    matches!(
+        driver_id.to_ascii_lowercase().as_str(),
+        "sqlserver" | "mssql" | "azuresql" | "synapse"
+    )
+}
+
+/// T-SQL needs nothing between two statements: the server deletes the rows in
+/// `SELECT 1 DELETE FROM t`, where the parser sees a column named `DELETE`. The
+/// server never takes these words for a name.
+fn tsql_write_read_as_a_name(
+    sql: &str,
+    parsed: &[Statement],
+) -> Result<Option<SqlOperationKind>, String> {
+    // The others have these words in their own syntax, or refuse the alias.
+    let is_insert = match parsed {
+        [Statement::Query(query)] if !query_is_mutation(query) => false,
+        [Statement::Insert(_)] => true,
+        _ => return Ok(None),
+    };
+    tsql_write_word(sql, is_insert)
+}
+
+/// The first unquoted word of a T-SQL text that can only be there to write.
+fn tsql_write_word(sql: &str, is_insert: bool) -> Result<Option<SqlOperationKind>, String> {
+    let tokens = Tokenizer::new(&MsSqlDialect {}, sql)
+        .tokenize()
+        .map_err(|err| err.to_string())?;
+    let mut tokens = tokens
+        .iter()
+        .filter(|token| !matches!(token, Token::Whitespace(_)))
+        .peekable();
+    let mut previous = None;
+    while let Some(token) = tokens.next() {
+        let after_dot = previous == Some(&Token::Period);
+        previous = Some(token);
+        let Token::Word(word) = token else { continue };
+        if word.quote_style.is_some() || after_dot {
             continue;
         }
-        operation = operation.merge(classify_clickhouse_operation(stmt));
-        match classify(stmt) {
-            ClickHouseQueryClass::Read => {}
-            ClickHouseQueryClass::Mutation => is_mutation = true,
-            ClickHouseQueryClass::Dangerous => {
-                is_mutation = true;
-                is_dangerous = true;
+        let operation = match word.value.to_ascii_uppercase().as_str() {
+            "INSERT" if !is_insert => SqlOperationKind::Insert,
+            "UPDATE" => SqlOperationKind::Update,
+            "DELETE" => SqlOperationKind::Delete,
+            "CREATE" => SqlOperationKind::Create,
+            "ALTER" => SqlOperationKind::Alter,
+            "DROP" => SqlOperationKind::Drop,
+            "TRUNCATE" => SqlOperationKind::Truncate,
+            "GRANT" | "DENY" => SqlOperationKind::Grant,
+            "REVOKE" => SqlOperationKind::Revoke,
+            "EXEC" | "EXECUTE" if !is_insert => SqlOperationKind::Execute,
+            "BACKUP" | "RESTORE" | "KILL" | "SHUTDOWN" | "RECONFIGURE" | "CHECKPOINT" | "DBCC" => {
+                SqlOperationKind::Other
             }
-            ClickHouseQueryClass::Unknown => {
-                // Treat unknown statements as potential mutations so the
-                // read-only guard still trips; production confirmation
-                // (`prod_require_confirmation`) covers ambiguous cases.
-                is_mutation = true;
+            // A join hint otherwise.
+            "MERGE" if matches!(tokens.peek(), Some(Token::Word(next)) if next.keyword != Keyword::JOIN && next.keyword != Keyword::UNION) => {
+                SqlOperationKind::Update
             }
-        }
+            _ => continue,
+        };
+        return Ok(Some(operation));
     }
+    Ok(None)
+}
+
+fn analyze_clickhouse(statement: &str) -> SqlSafetyAnalysis {
+    use crate::clickhouse_safety::{ClickHouseQueryClass, classify};
+    let statement = statement.split_whitespace().collect::<Vec<_>>().join(" ");
+    let class = classify(&statement);
     SqlSafetyAnalysis {
-        is_mutation,
-        is_dangerous,
-        operation,
+        // An unknown statement counts as a write, so that the read-only guard
+        // still trips; `prod_require_confirmation` covers it in production.
+        is_mutation: class != ClickHouseQueryClass::Read,
+        is_dangerous: class == ClickHouseQueryClass::Dangerous,
+        operation: classify_clickhouse_operation(&statement),
     }
 }
 
@@ -220,6 +283,17 @@ fn classify_clickhouse_operation(stmt: &str) -> SqlOperationKind {
     }
 }
 
+/// Whether running `sql` a second time may write a second time. T-SQL that only
+/// declares variables before reading does not, and is no mutation to repeat.
+pub fn writes_again(driver_id: &str, sql: &str) -> bool {
+    analyze_sql(driver_id, sql).map_or(true, |found| {
+        let is_declaration = is_tsql(driver_id)
+            && found.operation == SqlOperationKind::Other
+            && tsql_write_word(sql, false) == Ok(None);
+        found.is_mutation && !is_declaration
+    })
+}
+
 pub fn returns_rows(driver_id: &str, sql: &str) -> Result<bool, String> {
     let trimmed = sql.trim();
     if trimmed.is_empty() {
@@ -243,14 +317,22 @@ pub fn returns_rows(driver_id: &str, sql: &str) -> Result<bool, String> {
 }
 
 fn returns_rows_uncached(driver_id: &str, trimmed: &str) -> Result<bool, String> {
+    let statements = split_script(driver_id, trimmed).map_err(|err| err.to_string())?;
+    let last = statements.last().ok_or_else(|| "Empty SQL".to_string())?;
+    let readings = last.readings().map_err(|err| err.to_string())?;
+    let sql = readings
+        .first()
+        .ok_or_else(|| "Empty SQL".to_string())?
+        .trim();
+
     if driver_id.eq_ignore_ascii_case("clickhouse") {
         use crate::clickhouse_safety::{ClickHouseQueryClass, classify};
-        return Ok(matches!(classify(trimmed), ClickHouseQueryClass::Read));
+        return Ok(matches!(classify(sql), ClickHouseQueryClass::Read));
     }
 
     // The parser rejects names in parentheses, as in `PRAGMA table_info(users)`.
     if driver_id.eq_ignore_ascii_case("sqlite")
-        && strip_leading_sql_noise(trimmed)
+        && sql
             .get(..6)
             .is_some_and(|keyword| keyword.eq_ignore_ascii_case("pragma"))
     {
@@ -258,7 +340,7 @@ fn returns_rows_uncached(driver_id: &str, trimmed: &str) -> Result<bool, String>
     }
 
     let dialect = dialect_for_driver(driver_id);
-    let statements = Parser::parse_sql(&*dialect, trimmed).map_err(|err| err.to_string())?;
+    let statements = Parser::parse_sql(&*dialect, sql).map_err(|err| err.to_string())?;
 
     let last = statements.last().ok_or_else(|| "Empty SQL".to_string())?;
     let is_duckdb_dialect =
@@ -267,47 +349,249 @@ fn returns_rows_uncached(driver_id: &str, trimmed: &str) -> Result<bool, String>
         || (is_duckdb_dialect && matches!(last, Statement::Call(_) | Statement::Pragma { .. })))
 }
 
+/// The statements of a script, each one as it was written.
 pub fn split_sql_statements(driver_id: &str, sql: &str) -> Result<Vec<String>, String> {
-    let trimmed = sql.trim();
-    if trimmed.is_empty() {
+    let statements = split_script(driver_id, sql).map_err(|err| err.to_string())?;
+    if statements.is_empty() {
         return Err("Empty SQL".to_string());
     }
-
-    let cache_key = (driver_id.to_string(), trimmed.to_string());
-    if let Ok(mut cache) = split_cache().lock() {
-        if let Some(cached) = cache.get(&cache_key) {
-            return cached.clone();
-        }
-    }
-
-    let result = split_sql_statements_uncached(driver_id, trimmed);
-
-    if let Ok(mut cache) = split_cache().lock() {
-        cache.put(cache_key, result.clone());
-    }
-
-    result
+    Ok(statements
+        .iter()
+        .map(|statement| statement.text.to_string())
+        .collect())
 }
 
-fn split_sql_statements_uncached(driver_id: &str, trimmed: &str) -> Result<Vec<String>, String> {
-    if driver_id.eq_ignore_ascii_case("clickhouse") {
-        // sqlparser cannot reliably round-trip CH-specific syntax, so split
-        // on top-level `;` outside string literals and trim each piece.
-        return Ok(split_ch_statements(trimmed));
+/// What a statement does to the transaction of its session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransactionControl {
+    Begin,
+    Commit,
+    Rollback,
+}
+
+/// `None` for what leaves the transaction open, such as `ROLLBACK TO` and
+/// `COMMIT AND CHAIN`, and for a `BEGIN` that opens a block.
+pub fn transaction_control(driver_id: &str, sql: &str) -> Option<TransactionControl> {
+    let statements = split_script(driver_id, sql).ok()?;
+    let [statement] = statements.as_slice() else {
+        return None;
+    };
+    let reading = statement.readings().ok()?.into_iter().next()?;
+    let words: Vec<String> = reading
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|word| !word.is_empty())
+        .take(16)
+        .map(str::to_ascii_uppercase)
+        .collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let (first, mut rest) = words.split_first()?;
+    let is_tsql = is_tsql(driver_id);
+    let is_named = matches!(rest.first(), Some(&("TRANSACTION" | "TRAN" | "WORK")));
+    if is_named {
+        rest = &rest[1..];
     }
-
-    let dialect = dialect_for_driver(driver_id);
-    let statements = Parser::parse_sql(&*dialect, trimmed).map_err(|err| err.to_string())?;
-
-    let mut rendered = Vec::with_capacity(statements.len());
-    for statement in statements {
-        let statement_sql = statement.to_string();
-        if !statement_sql.trim().is_empty() {
-            rendered.push(statement_sql);
+    match *first {
+        "START" if is_named => Some(TransactionControl::Begin),
+        "BEGIN" => {
+            // `BEGIN TRANSACTION name` in T-SQL.
+            let has_options = |word: &str| {
+                matches!(
+                    word,
+                    "ISOLATION"
+                        | "READ"
+                        | "NOT"
+                        | "DEFERRABLE"
+                        | "DEFERRED"
+                        | "IMMEDIATE"
+                        | "EXCLUSIVE"
+                        | "PRIORITY"
+                        | "AS"
+                )
+            };
+            let is_begin = if is_tsql {
+                rest.is_empty() || (is_named && names_a_tsql_transaction(rest))
+            } else {
+                rest.is_empty() || has_options(rest[0])
+            };
+            is_begin.then_some(TransactionControl::Begin)
         }
+        "COMMIT" | "END" => (rest.is_empty()
+            || rest == ["AND", "NO", "CHAIN"]
+            || (is_tsql && is_named && *first == "COMMIT" && names_a_tsql_transaction(rest)))
+        .then_some(TransactionControl::Commit),
+        "ROLLBACK" | "ABORT" => (rest.is_empty() || rest == ["AND", "NO", "CHAIN"])
+            .then_some(TransactionControl::Rollback),
+        _ => None,
     }
+}
 
-    Ok(rendered)
+/// Whether `sql`, a script included, opens or ends a transaction, or cannot be
+/// read well enough to tell.
+pub fn touches_transaction(driver_id: &str, sql: &str) -> bool {
+    let is_tsql = is_tsql(driver_id);
+    let touches = |reading: String| {
+        let reading = reading.to_ascii_uppercase();
+        let mut words = reading
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|word| !word.is_empty());
+        match words.next() {
+            Some("BEGIN" | "START" | "COMMIT" | "END" | "ROLLBACK" | "ABORT") => true,
+            Some("PREPARE") => words.next() == Some("TRANSACTION"),
+            // Nothing has to separate the statements of a batch.
+            Some(_) if is_tsql => {
+                words.any(|word| matches!(word, "TRAN" | "TRANSACTION" | "COMMIT" | "ROLLBACK"))
+            }
+            _ => false,
+        }
+    };
+    let Ok(statements) = split_script(driver_id, sql) else {
+        return true;
+    };
+    statements.iter().any(|statement| {
+        statement
+            .readings()
+            .map_or(true, |readings| readings.into_iter().any(touches))
+    })
+}
+
+/// The words of `sql` that are neither quoted nor in a comment.
+pub fn bare_words(driver_id: &str, sql: &str) -> Result<Vec<String>, String> {
+    use sqlparser::tokenizer::{Token, Tokenizer};
+    let dialect = dialect_for_driver(driver_id);
+    let tokens = Tokenizer::new(dialect.as_ref(), sql)
+        .tokenize()
+        .map_err(|error| error.to_string())?;
+    Ok(tokens
+        .into_iter()
+        .filter_map(|token| match token {
+            Token::Word(word) if word.quote_style.is_none() => Some(word.value),
+            _ => None,
+        })
+        .collect())
+}
+
+/// Whether the server ends the open transaction to run `sql`: MySQL does before
+/// a change of schema or of rights.
+pub fn commits_implicitly(driver_id: &str, sql: &str) -> bool {
+    if !matches!(
+        driver_id,
+        "mysql" | "mariadb" | "planetscale" | "tidb" | "singlestore"
+    ) {
+        return false;
+    }
+    let commits = |reading: String| {
+        let reading = reading.to_ascii_uppercase();
+        let mut words = reading
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|word| !word.is_empty());
+        match words.next() {
+            Some("CREATE" | "DROP") => words.next() != Some("TEMPORARY"),
+            Some(
+                "ALTER" | "ANALYZE" | "CACHE" | "CHECK" | "FLUSH" | "GRANT" | "INSTALL" | "LOCK"
+                | "OPTIMIZE" | "RENAME" | "REPAIR" | "RESET" | "REVOKE" | "TRUNCATE" | "UNINSTALL"
+                | "UNLOCK",
+            ) => true,
+            Some("SET") => words.any(|word| matches!(word, "AUTOCOMMIT" | "PASSWORD")),
+            _ => false,
+        }
+    };
+    split_script(driver_id, sql).map_or(true, |statements| {
+        statements.iter().any(|statement| {
+            statement
+                .readings()
+                .map_or(true, |readings| readings.into_iter().any(commits))
+        })
+    })
+}
+
+/// The first of `statements` to end a transaction opened before them all.
+///
+/// T-SQL counts the transactions opened inside another one, and `ROLLBACK` ends
+/// them all. The body of a routine is not run by what creates it.
+pub fn ends_outer_transaction(driver_id: &str, statements: &[&str]) -> Option<usize> {
+    if !is_tsql(driver_id) {
+        return statements
+            .iter()
+            .position(|statement| touches_transaction(driver_id, statement));
+    }
+    let dialect = crate::migration_split::dialect_for(driver_id);
+    let mut open = 0;
+    let mut opened_at = 0;
+    let ends = statements.iter().enumerate().position(|(at, statement)| {
+        if crate::migration_split::is_procedural(statement, dialect) {
+            return false;
+        }
+        // A column named `[commit]` or the text of a `PRINT` ends nothing.
+        let Ok(words) = bare_words(driver_id, statement) else {
+            return true;
+        };
+        let words: Vec<String> = words.iter().map(|w| w.to_ascii_uppercase()).collect();
+        words.iter().enumerate().any(|(i, word)| {
+            let next = words.get(i + 1).map(String::as_str);
+            match word.as_str() {
+                "ROLLBACK" => true,
+                "BEGIN" if matches!(next, Some("TRAN" | "TRANSACTION")) => {
+                    open += 1;
+                    opened_at = at;
+                    false
+                }
+                "COMMIT" if open == 0 => true,
+                "COMMIT" => {
+                    open -= 1;
+                    false
+                }
+                _ => false,
+            }
+        })
+    });
+    // Left open, it would keep the transaction around it from being saved.
+    ends.or((open > 0).then_some(opened_at))
+}
+
+/// What `PRAGMA foreign_keys = …` sets, for a statement that is one.
+pub fn sqlite_foreign_keys_setting(sql: &str) -> Option<bool> {
+    let text = strip_leading_sql_noise(sql).to_ascii_uppercase();
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .collect();
+    let value = match words.as_slice() {
+        ["PRAGMA", "FOREIGN_KEYS", value] | ["PRAGMA", "MAIN", "FOREIGN_KEYS", value] => *value,
+        _ => return None,
+    };
+    Some(matches!(value, "ON" | "TRUE" | "YES" | "1"))
+}
+
+/// Whether the foreign keys of SQLite can make `sql` change other tables.
+pub fn sqlite_may_cascade(sql: &str) -> bool {
+    let text = strip_leading_sql_noise(sql).to_ascii_uppercase();
+    let mut words = text.split(|c: char| !c.is_ascii_alphabetic());
+    match words.next() {
+        Some("CREATE" | "ALTER" | "PRAGMA" | "SELECT") => false,
+        Some("INSERT") => words.find(|word| !word.is_empty()) == Some("OR"),
+        _ => true,
+    }
+}
+
+/// What follows `BEGIN TRAN` is its name and its options, unless it is the next
+/// statement of the batch: nothing has to separate them.
+fn names_a_tsql_transaction(rest: &[&str]) -> bool {
+    const STATEMENTS: [&str; 6] = [
+        "BEGIN",
+        "COMMIT",
+        "ROLLBACK",
+        "RETURN",
+        "CHECKPOINT",
+        "SHUTDOWN",
+    ];
+    match rest {
+        [] => true,
+        ["WITH", option, ..] | [_, "WITH", option, ..] => {
+            *option == "MARK" || option.starts_with('(')
+        }
+        [name] => !STATEMENTS.contains(name),
+        _ => false,
+    }
 }
 
 pub fn is_select_prefix(sql: &str) -> bool {
@@ -319,86 +603,11 @@ pub fn is_select_prefix(sql: &str) -> bool {
         || trimmed.starts_with("DESCRIBE")
 }
 
-/// Split a ClickHouse multi-statement script on top-level `;` while respecting
-/// string literals (`'…'`, `"…"`) and bracketed comments (`-- …`, `/* … */`).
-/// Cheaper and safer than running sqlparser on dialect-heavy CH SQL.
-fn split_ch_statements(input: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut buf = String::new();
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    let len = bytes.len();
-    let mut in_single = false;
-    let mut in_double = false;
-    while i < len {
-        let c = bytes[i] as char;
-        if !in_single && !in_double && i + 1 < len {
-            if bytes[i] == b'-' && bytes[i + 1] == b'-' {
-                while i < len && bytes[i] != b'\n' {
-                    buf.push(bytes[i] as char);
-                    i += 1;
-                }
-                continue;
-            }
-            if bytes[i] == b'/' && bytes[i + 1] == b'*' {
-                buf.push_str("/*");
-                i += 2;
-                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    buf.push(bytes[i] as char);
-                    i += 1;
-                }
-                if i + 1 < len {
-                    buf.push_str("*/");
-                    i += 2;
-                }
-                continue;
-            }
-        }
-        match c {
-            '\'' if !in_double => {
-                // Treat `\'` as an escaped quote, not a string boundary.
-                buf.push(c);
-                if i > 0 && bytes[i - 1] == b'\\' {
-                    i += 1;
-                    continue;
-                }
-                in_single = !in_single;
-                i += 1;
-                continue;
-            }
-            '"' if !in_single => {
-                buf.push(c);
-                in_double = !in_double;
-                i += 1;
-                continue;
-            }
-            ';' if !in_single && !in_double => {
-                let s = buf.trim().to_string();
-                if !s.is_empty() {
-                    out.push(s);
-                }
-                buf.clear();
-                i += 1;
-                continue;
-            }
-            _ => {
-                buf.push(c);
-                i += 1;
-            }
-        }
-    }
-    let s = buf.trim().to_string();
-    if !s.is_empty() {
-        out.push(s);
-    }
-    out
-}
-
 /// Wire-compatible drivers must resolve to their family's parser, not to
 /// `GenericDialect`: this dialect decides how the statement is tokenized before
 /// `analyze_sql` classifies it as a mutation, so a driver that falls through to
 /// the generic parser is classified on a best-effort tokenization.
-pub(crate) fn dialect_for_driver(driver_id: &str) -> Box<dyn Dialect> {
+pub fn dialect_for_driver(driver_id: &str) -> Box<dyn Dialect> {
     match driver_id.to_ascii_lowercase().as_str() {
         "postgres" | "postgresql" | "cockroachdb" | "cockroach" | "supabase" | "neon"
         | "timescaledb" | "yugabytedb" => Box::new(PostgreSqlDialect {}),
@@ -417,14 +626,21 @@ fn is_mutation_statement(statement: &Statement) -> bool {
     match statement {
         Statement::Query(query) => query_is_mutation(query),
         Statement::Explain {
-            analyze, statement, ..
+            analyze,
+            options,
+            statement,
+            ..
         } => {
-            if *analyze {
-                is_mutation_statement(statement)
-            } else {
-                false
-            }
+            runs_what_it_explains(*analyze, options.as_deref()) && is_mutation_statement(statement)
         }
+        Statement::StartTransaction { modes, .. } => {
+            modes.contains(&TransactionMode::AccessMode(
+                TransactionAccessMode::ReadWrite,
+            )) || inner_statements(statement)
+                .into_iter()
+                .any(is_mutation_statement)
+        }
+        Statement::Set(_) => set_changes_more_than_the_session(statement),
         Statement::ExplainTable { .. }
         | Statement::ShowFunctions { .. }
         | Statement::ShowVariable { .. }
@@ -439,15 +655,39 @@ fn is_mutation_statement(statement: &Statement) -> bool {
         | Statement::ShowTables { .. }
         | Statement::ShowViews { .. }
         | Statement::ShowCollation { .. }
-        | Statement::Set(_)
         | Statement::Use(_)
-        | Statement::StartTransaction { .. }
         | Statement::Commit { .. }
         | Statement::Rollback { .. }
         | Statement::Savepoint { .. }
         | Statement::ReleaseSavepoint { .. } => false,
         _ => true,
     }
+}
+
+/// `EXPLAIN ANALYZE`, also written `EXPLAIN (ANALYZE, BUFFERS)`.
+fn runs_what_it_explains(analyze: bool, options: Option<&[UtilityOption]>) -> bool {
+    analyze
+        || options.unwrap_or_default().iter().any(|option| {
+            let is_off = option.arg.as_ref().is_some_and(|value| {
+                let value = value.to_string().to_ascii_lowercase();
+                matches!(value.trim_matches('\''), "false" | "off" | "0")
+            });
+            option.name.value.eq_ignore_ascii_case("analyze") && !is_off
+        })
+}
+
+/// `SET GLOBAL` reaches every client, and a read-only session must stay so.
+fn set_changes_more_than_the_session(statement: &Statement) -> bool {
+    let sql = statement.to_string().to_ascii_uppercase();
+    // Each assignment has its own: `SET @a = 1, GLOBAL b = 2`.
+    let has_wide_scope = sql
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|word| matches!(word, "GLOBAL" | "PERSIST" | "PERSIST_ONLY"));
+    has_wide_scope
+        || sql.split_whitespace().nth(1) == Some("PASSWORD")
+        || ["@@GLOBAL.", "@@PERSIST", "READ_ONLY", "READ WRITE"]
+            .iter()
+            .any(|text| sql.contains(text))
 }
 
 fn statement_returns_rows(statement: &Statement) -> bool {
@@ -464,8 +704,24 @@ fn statement_returns_rows(statement: &Statement) -> bool {
             .returning
             .as_ref()
             .is_some_and(|items| !items.is_empty()),
-        Statement::Query(_)
-        | Statement::Explain { .. }
+        // What follows a `WITH` may write.
+        Statement::Query(query) => match query.body.as_ref() {
+            SetExpr::Insert(write)
+            | SetExpr::Update(write)
+            | SetExpr::Delete(write)
+            | SetExpr::Merge(write) => statement_returns_rows(write),
+            _ => true,
+        },
+        Statement::Merge { output, .. } => output.as_ref().is_some_and(|output| {
+            !matches!(
+                output,
+                OutputClause::Output {
+                    into_table: Some(_),
+                    ..
+                }
+            )
+        }),
+        Statement::Explain { .. }
         | Statement::ExplainTable { .. }
         | Statement::ShowFunctions { .. }
         | Statement::ShowVariable { .. }
@@ -481,6 +737,33 @@ fn statement_returns_rows(statement: &Statement) -> bool {
         | Statement::ShowViews { .. }
         | Statement::ShowCollation { .. } => true,
         _ => false,
+    }
+}
+
+/// The statements a block runs, some of them under a condition.
+fn inner_statements(statement: &Statement) -> Vec<&Statement> {
+    match statement {
+        Statement::If(statement) => std::iter::once(&statement.if_block)
+            .chain(&statement.elseif_blocks)
+            .chain(&statement.else_block)
+            .flat_map(|block| block.statements())
+            .collect(),
+        Statement::While(statement) => statement.while_block.statements().iter().collect(),
+        Statement::Case(statement) => statement
+            .when_blocks
+            .iter()
+            .chain(&statement.else_block)
+            .flat_map(|block| block.statements())
+            .collect(),
+        Statement::StartTransaction {
+            statements,
+            exception,
+            ..
+        } => statements
+            .iter()
+            .chain(exception.iter().flatten().flat_map(|when| &when.statements))
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -505,9 +788,16 @@ fn is_dangerous_statement(statement: &Statement) -> bool {
         Statement::Update(update) => update.selection.is_none(),
         Statement::Delete(delete) => delete.selection.is_none(),
         Statement::Explain {
-            analyze, statement, ..
-        } if *analyze => is_dangerous_statement(statement),
-        _ => false,
+            analyze,
+            options,
+            statement,
+            ..
+        } => {
+            runs_what_it_explains(*analyze, options.as_deref()) && is_dangerous_statement(statement)
+        }
+        _ => inner_statements(statement)
+            .into_iter()
+            .any(is_dangerous_statement),
     }
 }
 
@@ -589,9 +879,12 @@ fn classify_statement_operation(statement: &Statement) -> SqlOperationKind {
         Statement::Revoke { .. } => SqlOperationKind::Revoke,
         Statement::Execute { .. } | Statement::Call(_) => SqlOperationKind::Execute,
         Statement::Explain {
-            analyze, statement, ..
+            analyze,
+            options,
+            statement,
+            ..
         } => {
-            if *analyze {
+            if runs_what_it_explains(*analyze, options.as_deref()) {
                 classify_statement_operation(statement)
             } else {
                 SqlOperationKind::Select
@@ -611,7 +904,10 @@ fn classify_statement_operation(statement: &Statement) -> SqlOperationKind {
         | Statement::ShowTables { .. }
         | Statement::ShowViews { .. }
         | Statement::ShowCollation { .. } => SqlOperationKind::Select,
-        _ => SqlOperationKind::Other,
+        _ => inner_statements(statement)
+            .into_iter()
+            .map(classify_statement_operation)
+            .fold(SqlOperationKind::Other, SqlOperationKind::merge),
     }
 }
 
@@ -746,12 +1042,15 @@ pub fn classify_duckdb_dangerous(sql: &str) -> Option<DuckDbDanger> {
 /// only the leading statement would allow `SELECT 1; INSTALL ...` to bypass
 /// the single-statement guard.
 pub fn classify_duckdb_script_dangerous(sql: &str) -> Option<DuckDbDanger> {
-    split_ch_statements(sql)
-        .iter()
-        .find_map(|statement| classify_duckdb_dangerous(statement))
+    match split_script("duckdb", sql) {
+        Ok(statements) => statements
+            .iter()
+            .find_map(|statement| classify_duckdb_dangerous(statement.text)),
+        Err(_) => sql.split(';').find_map(classify_duckdb_dangerous),
+    }
 }
 
-fn strip_leading_sql_noise(sql: &str) -> &str {
+pub fn strip_leading_sql_noise(sql: &str) -> &str {
     let mut s = sql.trim_start();
     loop {
         if let Some(rest) = s.strip_prefix("--") {
@@ -914,6 +1213,25 @@ fn has_copy_to_clause(upper: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mysql_commits_before_a_change_of_schema() {
+        for sql in [
+            "CREATE INDEX i ON t (a)",
+            "SELECT 1; truncate t",
+            "/*!50000 DROP TABLE t */",
+            "SET @a = 1, autocommit = 1",
+        ] {
+            assert!(super::commits_implicitly("mysql", sql), "{sql}");
+            assert!(!super::commits_implicitly("postgres", sql), "{sql}");
+        }
+        for sql in [
+            "CREATE TEMPORARY TABLE t (a int)",
+            "UPDATE t SET a = 'DROP'",
+        ] {
+            assert!(!super::commits_implicitly("mysql", sql), "{sql}");
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -1194,6 +1512,22 @@ mod tests {
             Ok(true)
         );
         assert_eq!(returns_rows("mysql", "CALL refresh()"), Ok(false));
+        for (write, expected) in [
+            ("UPDATE t SET a = 1", false),
+            ("INSERT INTO t SELECT * FROM c", false),
+            ("DELETE FROM t RETURNING a", true),
+            ("SELECT * FROM c", true),
+        ] {
+            let sql = format!("WITH c AS (SELECT 1 AS a) {write}");
+            assert_eq!(returns_rows("postgres", &sql), Ok(expected), "{sql}");
+        }
+        for (output, expected) in [("", false), (" OUTPUT $action, inserted.a", true)] {
+            let sql = format!(
+                "WITH c AS (SELECT 1 AS a) MERGE INTO t USING c ON t.a = c.a \
+                 WHEN NOT MATCHED THEN INSERT (a) VALUES (c.a){output}"
+            );
+            assert_eq!(returns_rows("sqlserver", &sql), Ok(expected), "{sql}");
+        }
         assert_eq!(
             returns_rows("motherduck", "INSERT INTO t VALUES (1); SELECT * FROM t"),
             Ok(true)
@@ -1366,5 +1700,199 @@ mod tests {
         );
         assert_eq!(classify_sqlite_dangerous("PRAGMA index_list(users)"), None);
         assert_eq!(classify_sqlite_dangerous("SELECT 1"), None);
+    }
+
+    #[test]
+    fn transaction_statements_are_recognised() {
+        use TransactionControl::*;
+        for (driver, sql, expected) in [
+            ("sqlite", "BEGIN", Some(Begin)),
+            (
+                "sqlite",
+                "-- note\nbegin immediate transaction",
+                Some(Begin),
+            ),
+            ("postgres", "START TRANSACTION", Some(Begin)),
+            ("mysql", "BEGIN", Some(Begin)),
+            ("sqlserver", "BEGIN TRANSACTION", Some(Begin)),
+            ("sqlite", "END", Some(Commit)),
+            ("postgres", "COMMIT", Some(Commit)),
+            ("mysql", "ROLLBACK", Some(Rollback)),
+            ("postgres", "ROLLBACK TO SAVEPOINT a", None),
+            (
+                "postgres",
+                "BEGIN ISOLATION LEVEL SERIALIZABLE",
+                Some(Begin),
+            ),
+            ("mysql", "START TRANSACTION READ ONLY", Some(Begin)),
+            ("sqlserver", "BEGIN TRAN refund WITH MARK", Some(Begin)),
+            ("sqlserver", "COMMIT TRAN refund", Some(Commit)),
+            (
+                "sqlserver",
+                "BEGIN TRAN\nUPDATE t SET a = 1 WHERE id = 1\nCOMMIT",
+                None,
+            ),
+            ("sqlserver", "COMMIT TRAN\nDELETE FROM t WHERE id = 1", None),
+            ("sqlserver", "BEGIN TRAN COMMIT", None),
+            ("postgres", "COMMIT PREPARED 'a'", None),
+            ("postgres", "COMMIT AND CHAIN", None),
+            ("sqlserver", "ROLLBACK TRAN step", None),
+            ("sqlserver", "BEGIN TRY SELECT 1 END TRY", None),
+            ("snowflake", "BEGIN DELETE FROM t; END", None),
+            ("postgres", "SELECT 'BEGIN'", None),
+            ("sqlserver", "BEGIN SELECT 1; END", None),
+        ] {
+            assert_eq!(
+                transaction_control(driver, sql),
+                expected,
+                "{driver}: {sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_write_is_seen_however_it_is_wrapped() {
+        for (driver, sql) in [
+            ("postgres", "EXPLAIN (ANALYZE, COSTS OFF) DELETE FROM users"),
+            ("postgres", "EXPLAIN (ANALYZE true) DELETE FROM users"),
+            ("mysql", "/*!50000 DELETE FROM users */"),
+            ("mysql", "SELECT 1; /*!DELETE FROM users*/"),
+            ("mariadb", "/*M!100100 DROP TABLE users */"),
+            ("mysql", "/*!99999 SELECT 1 */ DELETE FROM users"),
+            // The sessions QoreDB opens read a backslash as itself.
+            ("mysql", r"SET @a = '\'; DELETE FROM users; -- '"),
+            // SQLite has no nested comments.
+            ("sqlite", "SELECT 1 /* /* */ ; DELETE FROM users; -- */"),
+            ("clickhouse", "DROP/**/TABLE users"),
+            ("snowflake", "BEGIN DELETE FROM users; END"),
+        ] {
+            let analysis = analyze_sql(driver, sql);
+            assert!(
+                analysis
+                    .as_ref()
+                    .map_or(true, |a| a.is_mutation && a.is_dangerous),
+                "{driver}: {sql} -> {analysis:?}"
+            );
+        }
+        for (driver, sql) in [
+            ("mysql", "SET GLOBAL max_connections = 5"),
+            ("mysql", "SET SESSION TRANSACTION READ WRITE"),
+            ("postgres", "SET default_transaction_read_only = off"),
+            ("mysql", "START TRANSACTION READ WRITE"),
+            ("sqlite", "PRAGMA query_only = OFF"),
+        ] {
+            assert!(
+                analyze_sql(driver, sql).map_or(true, |a| a.is_mutation),
+                "{driver}: {sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_read_stays_one() {
+        for (driver, sql) in [
+            ("postgres", "EXPLAIN (COSTS OFF) DELETE FROM users"),
+            ("postgres", "EXPLAIN (ANALYZE false) DELETE FROM users"),
+            ("postgres", "EXPLAIN (ANALYZE) SELECT 1"),
+            ("postgres", "SET search_path = app"),
+            ("mysql", r"SELECT 'C:\'"),
+            ("mysql", "SELECT 1 /*! + 1 */"),
+            ("mysql", "--\nSELECT 1"),
+            ("sqlite", "SELECT '; DELETE FROM users' -- DELETE"),
+            ("sqlserver", "SELECT 1 /* a /* b */ c */"),
+            ("postgres", "BEGIN READ ONLY"),
+        ] {
+            let analysis = analyze_sql(driver, sql);
+            assert!(
+                analysis.as_ref().is_ok_and(|a| !a.is_mutation),
+                "{driver}: {sql} -> {analysis:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_transaction_is_seen_wherever_it_is_touched() {
+        for (driver, sql) in [
+            ("postgres", "SELECT 1; COMMIT"),
+            ("postgres", "COMMIT AND CHAIN"),
+            ("postgres", "/* a */ rollback to savepoint a"),
+            ("postgres", "PREPARE TRANSACTION 'a'"),
+            ("mysql", "SELECT 1; /*!50000 COMMIT */"),
+            ("mysql", "START TRANSACTION; SELECT 1"),
+            ("sqlserver", "SELECT 1 COMMIT"),
+            ("sqlserver", "IF 1 = 1 ROLLBACK TRAN"),
+        ] {
+            assert!(touches_transaction(driver, sql), "{driver}: {sql}");
+        }
+        for (driver, sql) in [
+            ("postgres", "SELECT 'COMMIT'; SELECT 1"),
+            ("postgres", "PREPARE p AS SELECT 1"),
+            ("mysql", "UPDATE t SET a = 1"),
+            ("sqlserver", "SELECT a FROM committed"),
+        ] {
+            assert!(!touches_transaction(driver, sql), "{driver}: {sql}");
+        }
+    }
+
+    #[test]
+    fn what_hides_a_write_is_seen() {
+        for (driver, sql) in [
+            ("clickhouse", "/* /* */ SELECT 1 */ DROP TABLE t"),
+            ("clickhouse", "SELECT 1; /* /* */ SELECT 1 */ DROP TABLE t"),
+            ("sqlserver", "SELECT 1 DELETE FROM t"),
+            ("sqlserver", "SELECT a FROM t DROP TABLE t"),
+            ("sqlserver", "SELECT 1 a\nEXEC p"),
+            ("mysql", "SET @a = 1, GLOBAL max_connections = 151"),
+            ("mysql", "SET GLOBAL max_connections = 151"),
+            ("tidb", "EXPLAIN /*T! ANALYZE */ DELETE FROM t"),
+            ("tidb", "/*T![ttl] DELETE FROM t */"),
+        ] {
+            // What cannot be read is refused on a read-only connection.
+            assert!(
+                analyze_sql(driver, sql).map_or(true, |analysis| analysis.is_mutation),
+                "{sql}"
+            );
+        }
+        for (sql, operation) in [
+            ("IF 1 = 1 DELETE FROM t", SqlOperationKind::Delete),
+            (
+                "IF 1 = 1 SELECT 1 ELSE DROP TABLE t",
+                SqlOperationKind::Drop,
+            ),
+            (
+                "WHILE 1 = 1 BEGIN DELETE FROM t; END",
+                SqlOperationKind::Delete,
+            ),
+            (
+                "INSERT INTO t SELECT 1 DELETE FROM u",
+                SqlOperationKind::Delete,
+            ),
+        ] {
+            let analysis = analyze_sql("sqlserver", sql).unwrap();
+            assert!(analysis.is_dangerous, "{sql}");
+            assert_eq!(analysis.operation, operation, "{sql}");
+        }
+    }
+
+    #[test]
+    fn reads_and_plain_writes_are_not_suspected() {
+        for sql in [
+            "SELECT [delete], t.[update], 'DROP' FROM t",
+            "SELECT a FROM t LEFT JOIN u ON t.id = u.id",
+            "SELECT a FROM t -- DELETE",
+        ] {
+            assert!(!analyze_sql("sqlserver", sql).unwrap().is_mutation, "{sql}");
+        }
+        for sql in [
+            "INSERT INTO t (a) VALUES (1)",
+            "WITH x AS (SELECT 1 a) DELETE FROM t WHERE a IN (SELECT a FROM x)",
+            "IF 1 = 1 DELETE FROM t WHERE id = 1",
+        ] {
+            assert!(
+                !analyze_sql("sqlserver", sql).unwrap().is_dangerous,
+                "{sql}"
+            );
+        }
+        assert!(!analyze_sql("mysql", "SET @a = 1").unwrap().is_mutation);
     }
 }

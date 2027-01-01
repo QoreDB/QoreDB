@@ -4,7 +4,7 @@
  * Tauri command bindings for Data Contracts (Pro).
  *
  * Mirrors the Rust commands in `src-tauri/src/commands/contracts.rs`.
- * The streaming `contract.run` event is consumed by `useContractRunEvents`.
+ * The streaming `contract:run` event is consumed by `useContractRunEvents`.
  */
 
 import { invoke, listen, type UnlistenFn } from '@/lib/transport';
@@ -39,7 +39,15 @@ export type ContractRunEvent =
   | { type: 'completed'; run_id: string; run: ContractRun }
   | { type: 'failed'; run_id: string; contract_id: string; error: string };
 
-export const CONTRACT_RUN_EVENT = 'contract.run';
+export const CONTRACT_RUN_EVENT = 'contract:run';
+/** Sent after a change made in the grid, when a contract of its table fails. */
+export const CONTRACT_ALERT_EVENT = 'contract:alert';
+
+export interface ContractAlert {
+  contract_name: string;
+  /** Rules that passed the last time; empty when they already failed. */
+  regressed_rules: string[];
+}
 
 export async function listContracts(): Promise<ContractMeta[]> {
   return invoke('list_contracts');
@@ -74,7 +82,7 @@ export async function getContractHistory(name: string, limit?: number): Promise<
 }
 
 /**
- * Subscribe to streaming `contract.run` events. Returns the Tauri unlisten
+ * Subscribe to streaming `contract:run` events. Returns the Tauri unlisten
  * function — call it on cleanup to stop receiving events.
  */
 export async function onContractRun(

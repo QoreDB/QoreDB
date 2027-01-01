@@ -136,7 +136,7 @@ pub mod pro {
     use uuid::Uuid;
 
     use crate::commands::workspace::SharedWorkspaceManager;
-    use crate::engine::types::Namespace;
+    use crate::engine::types::{Namespace, TableSchema};
     use crate::time_travel::rollback::generate_rollback_statements;
     use crate::time_travel::types::{
         ChangelogEntry, ChangelogFilter, ChangelogScope, TemporalDiff, TimeTravelConfig,
@@ -204,6 +204,19 @@ pub mod pro {
             workspace_id,
             driver_id: driver.driver_id().to_string(),
         })
+    }
+
+    /// The table as it is now; `None` when it cannot be read.
+    async fn describe(
+        state: &State<'_, crate::SharedState>,
+        session_id: &str,
+        namespace: &Namespace,
+        table: &str,
+    ) -> Option<TableSchema> {
+        let session = crate::commands::parse_session_id(session_id).ok()?;
+        let session_manager = Arc::clone(&state.lock().await.session_manager);
+        let driver = session_manager.get_driver(session).await.ok()?;
+        driver.describe_table(session, namespace, table).await.ok()
     }
 
     #[derive(Serialize)]
@@ -472,6 +485,7 @@ pub mod pro {
             .map_err(|e| format!("Invalid target_timestamp: {}", e))?
             .with_timezone(&chrono::Utc);
 
+        let table = describe(&state, &session_id, &namespace, &table_name).await;
         run_history_io(move || {
             let entries =
                 changelog_store.get_rollback_entries(&scope, &namespace, &table_name, target)?;
@@ -486,7 +500,7 @@ pub mod pro {
                 });
             }
 
-            let result = generate_rollback_statements(&entries, &scope.driver_id);
+            let result = generate_rollback_statements(&entries, &scope.driver_id, table.as_ref());
 
             Ok(RollbackSqlResponse {
                 success: true,
@@ -516,22 +530,22 @@ pub mod pro {
 
         let uuid = Uuid::parse_str(&entry_id).map_err(|e| format!("Invalid entry_id: {}", e))?;
 
-        run_history_io(move || {
+        let (entry, scope) = run_history_io(move || {
             let entry = changelog_store
                 .get_entry(&scope, &uuid)?
                 .ok_or_else(|| "Entry not found".to_string())?;
-
-            let result = generate_rollback_statements(&[entry], &scope.driver_id);
-
-            Ok(RollbackSqlResponse {
-                success: true,
-                sql: Some(result.sql),
-                statements_count: result.statements_count,
-                warnings: result.warnings,
-                error: None,
-            })
+            Ok((entry, scope))
         })
-        .await
+        .await?;
+        let table = describe(&state, &session_id, &entry.namespace, &entry.table_name).await;
+        let result = generate_rollback_statements(&[entry], &scope.driver_id, table.as_ref());
+        Ok(RollbackSqlResponse {
+            success: true,
+            sql: Some(result.sql),
+            statements_count: result.statements_count,
+            warnings: result.warnings,
+            error: None,
+        })
     }
 
     #[tauri::command]

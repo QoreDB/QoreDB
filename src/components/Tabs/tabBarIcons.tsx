@@ -5,6 +5,7 @@ import {
   Camera,
   Database,
   FileCode,
+  GitBranch,
   GitCompare,
   History,
   ListRestart,
@@ -45,6 +46,8 @@ export function getTabIcon(type: TabKind) {
       return <QoreAiMonoMark size={14} />;
     case 'replay':
       return <Repeat2 size={14} />;
+    case 'branch-changes':
+      return <GitBranch size={14} />;
   }
 }
 

@@ -18,7 +18,7 @@ import {
 import { defaultKeymap } from '@codemirror/commands';
 import { json } from '@codemirror/lang-json';
 import { type Diagnostic, linter } from '@codemirror/lint';
-import { EditorState, RangeSetBuilder } from '@codemirror/state';
+import { Compartment, EditorState, RangeSetBuilder } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import {
   Decoration,
@@ -30,7 +30,7 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from '@codemirror/view';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSchemaCache } from '../../hooks/useSchemaCache';
 import { useTheme } from '../../hooks/useTheme';
@@ -138,7 +138,11 @@ export function SearchEditor({
 }: SearchEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const initialValueRef = useRef(value);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+  const [editable] = useState(() => new Compartment());
   const onChangeRef = useRef(onChange);
   const onExecuteRef = useRef(onExecute);
   const sessionIdRef = useRef(sessionId);
@@ -231,7 +235,7 @@ export function SearchEditor({
           onChangeRef.current(update.state.doc.toString());
         }
       }),
-      EditorView.editable.of(!readOnly),
+      editable.of(EditorView.editable.of(!readOnlyRef.current)),
     ];
 
     if (isDark) {
@@ -267,7 +271,7 @@ export function SearchEditor({
     );
 
     const state = EditorState.create({
-      doc: initialValueRef.current,
+      doc: valueRef.current,
       extensions,
     });
 
@@ -281,7 +285,14 @@ export function SearchEditor({
     return () => {
       view.destroy();
     };
-  }, [isDark, readOnly, t]);
+  }, [isDark, editable, t]);
+
+  // Made again on each run, the editor would lose its cursor and its history.
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: editable.reconfigure(EditorView.editable.of(!readOnly)),
+    });
+  }, [readOnly, editable]);
 
   useEffect(() => {
     const view = viewRef.current;

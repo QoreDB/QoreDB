@@ -8,7 +8,9 @@
  * Use {@link listenBackupProgress} to consume them.
  */
 
+import type { TFunction } from 'i18next';
 import { invoke, listen, type UnlistenFn } from '@/lib/transport';
+import { dangerousConfirmationToken } from './confirmation';
 
 export type BackupTool =
   | 'pg_dump'
@@ -76,24 +78,19 @@ export interface BackupToolInfo {
   overridden: boolean;
 }
 
+/** Where to connect is resolved by the backend from the saved connection. */
 export interface BackupOptions {
-  driver: string;
   mode: BackupMode;
   format: BackupFormat;
-  host: string;
-  port: number;
-  username?: string | null;
+  /** Overrides the saved password. */
   password?: string | null;
+  /** Overrides the database of the connection. */
   database?: string | null;
   tables: string[];
   output_path: string;
 }
 
 export interface RestoreOptions {
-  driver: string;
-  host: string;
-  port: number;
-  username?: string | null;
   password?: string | null;
   database?: string | null;
   input_path: string;
@@ -104,6 +101,8 @@ export interface BackupJobOutcome {
   job_id: string;
   success: boolean;
   exit_code: number | null;
+  /** What the backup does not hold, for want of a privilege. */
+  left_out: ('routines' | 'events')[];
 }
 
 export type BackupEvent =
@@ -127,18 +126,54 @@ export async function setBackupToolPath(tool: BackupTool, path: string): Promise
 
 export async function startBackup(
   options: BackupOptions,
-  connectionId?: string,
-  projectId?: string
+  connectionId: string,
+  projectId: string
 ): Promise<BackupJobOutcome> {
   return invoke<BackupJobOutcome>('start_backup', { options, connectionId, projectId });
 }
 
+/** Call it only once the user has confirmed: it acknowledges the restore as dangerous. */
 export async function startRestore(
   options: RestoreOptions,
-  connectionId?: string,
-  projectId?: string
+  connectionId: string,
+  projectId: string
 ): Promise<BackupJobOutcome> {
-  return invoke<BackupJobOutcome>('start_restore', { options, connectionId, projectId });
+  // A restore has no session: the backend binds this token to the connection.
+  const confirmationToken = await dangerousConfirmationToken(connectionId, true);
+  return invoke<BackupJobOutcome>('start_restore', {
+    options,
+    connectionId,
+    projectId,
+    acknowledgedDangerous: true,
+    confirmationToken,
+  });
+}
+
+/** Refusals of `src-tauri/src/backup/mod.rs`, translated under `backup.errors`. */
+export const BACKUP_ERRORS = [
+  'backup_blocked_by_policy',
+  'backup_confirmation_required',
+  'backup_database_required',
+  'backup_file_unreadable',
+  'backup_in_memory',
+  'backup_incomplete',
+  'backup_other_databases',
+  'backup_read_only',
+  'backup_secret_option',
+  'backup_tls_not_offered',
+  'backup_tls_unsupported',
+  'backup_tool_missing',
+  'backup_truncated',
+] as const;
+
+/** Any other message is returned as it is. */
+export function describeBackupError(t: TFunction, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const code = BACKUP_ERRORS.find(code => message === code || message.startsWith(`${code}:`));
+  if (!code) return message;
+  const detail = message.slice(code.length + 1).trim();
+  const label = t(`backup.errors.${code}`);
+  return detail ? `${label} (${detail})` : label;
 }
 
 /**

@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 qore-service = { path = "../qore-service", default-features = false }
 qore-core = { path = "../qore-core" }
+qore-sql = { path = "../qore-sql" }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

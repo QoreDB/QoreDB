@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { estimateByteSizeFromBase64, formatFileSize, isBinaryType } from '@/lib/binaryUtils';
-import { exactIntText, isExactInt } from '@/lib/query/exactInt';
-import type { QueryResult, Value } from '@/lib/tauri';
+import { exactIntText, exactJsonText, isExactInt } from '@/lib/query/exactInt';
+import { compareExactNumbers, isExactNumericType } from '@/lib/query/numericPrecision';
+import type { ColumnInfo, QueryResult, Value } from '@/lib/tauri';
 
 export type RowData = Record<string, Value>;
 
@@ -21,11 +22,45 @@ export function formatValue(value: Value, dataType?: string): string {
   if (typeof value === 'number') return String(value);
   if (typeof value === 'string') return value;
   if (isExactInt(value)) return exactIntText(value);
-  if (typeof value === 'object') {
-    if (Array.isArray(value)) return JSON.stringify(value);
-    return JSON.stringify(value);
-  }
+  if (typeof value === 'object') return exactJsonText(value);
   return String(value);
+}
+
+/** The order of two cells of a column, those without a value last. */
+export function compareCells(a: Value, b: Value, dataType?: string): number {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  const isNumber = (value: Value) =>
+    typeof value === 'number' ||
+    isExactInt(value) ||
+    // A decimal arrives as a text, where `9` comes after `10`.
+    (typeof value === 'string' && isExactNumericType(dataType));
+  if (isNumber(a) && isNumber(b)) {
+    const order = compareExactNumbers(formatValue(a), formatValue(b));
+    if (!Number.isNaN(order)) return order;
+  }
+  return formatValue(a).localeCompare(formatValue(b));
+}
+
+/**
+ * Rows are read by column name: the second `id` of a join becomes `id (2)`.
+ * Same names as in the exports (`distinct_names` in qore-core).
+ */
+export function distinctColumns(columns: ColumnInfo[]): ColumnInfo[] {
+  const taken = new Set(columns.map(column => column.name));
+  if (taken.size === columns.length) return columns;
+  const seen = new Set<string>();
+  return columns.map(column => {
+    if (!seen.has(column.name)) {
+      seen.add(column.name);
+      return column;
+    }
+    let rank = 2;
+    while (taken.has(`${column.name} (${rank})`)) rank++;
+    const name = `${column.name} (${rank})`;
+    taken.add(name);
+    return { ...column, name };
+  });
 }
 
 /**

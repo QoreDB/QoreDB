@@ -11,6 +11,7 @@ use qore_drivers::query_manager::QueryManager;
 use qore_drivers::session_manager::SessionManager;
 use qore_drivers::{mongo_safety, redis_safety};
 use qore_sql::safety as sql_safety;
+use qore_sql::script_split::script_statements;
 
 use crate::cache::QueryCache;
 use crate::error::ServiceError;
@@ -21,6 +22,7 @@ use crate::interceptor::{
 };
 use crate::policy::SafetyPolicy;
 use crate::ratelimit::QueryRateLimiter;
+use crate::script::{Script, control_session_transaction};
 use crate::virtual_relations::VirtualRelationStore;
 
 const READ_ONLY_BLOCKED: &str = "Operation blocked: read-only mode";
@@ -56,35 +58,53 @@ fn is_redis_dangerous(query: &str) -> bool {
 
 /// Read endpoints reachable via `POST` on Elasticsearch / OpenSearch. ES uses
 /// `POST` for searches, so the HTTP method alone cannot decide read vs write.
-const SEARCH_READ_ENDPOINTS: [&str; 13] = [
+const SEARCH_READ_ENDPOINTS: [&str; 12] = [
     "_search",
+    "_async_search",
     "_count",
     "_msearch",
     "_mget",
     "_analyze",
     "_explain",
     "_field_caps",
-    "_cat",
-    "_cluster",
     "_validate",
     "_render",
     "_terms_enum",
     "_sql",
 ];
 
-/// Classifies an Elasticsearch / OpenSearch console command as a mutation.
-/// `GET`/`HEAD` are always reads; `POST` is a read only for known search
-/// endpoints; `PUT`/`DELETE` (and anything unexpected) are writes.
+/// Whether an Elasticsearch / OpenSearch console has a write among its
+/// requests. `GET`/`HEAD` are always reads; `POST` is a read only for known
+/// search endpoints; `PUT`/`DELETE` (and anything unexpected) are writes.
 fn is_search_mutation(query: &str) -> bool {
-    let first = query.trim_start().lines().next().unwrap_or("").trim();
-    let mut parts = first.split_whitespace();
-    let method = parts.next().unwrap_or("").to_ascii_uppercase();
-    let path = parts.next().unwrap_or("");
-    match method.as_str() {
-        "GET" | "HEAD" => false,
-        "POST" => !SEARCH_READ_ENDPOINTS.iter().any(|e| path.contains(e)),
-        _ => true,
+    let requests = qore_sql::search_console::split_requests(query);
+    requests.is_empty()
+        || requests.iter().any(|request| {
+            let mut parts = request.split_whitespace();
+            let method = parts.next().unwrap_or("").to_ascii_uppercase();
+            let path = parts.next().unwrap_or("");
+            match method.as_str() {
+                "GET" | "HEAD" => false,
+                "POST" => !is_search_read_path(path),
+                _ => true,
+            }
+        })
+}
+
+/// The endpoint comes first or after the name of an index. Further on it is
+/// something else: `POST /logs/_doc/_search` writes a document. So does
+/// `/_search/../logs/_doc`, once the client has resolved it.
+fn is_search_read_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    if ["..", "%2e", "\\"].iter().any(|text| lower.contains(text)) {
+        return false;
     }
+    let path = path.split('?').next().unwrap_or("").trim_matches('/');
+    path == "_cluster/allocation/explain"
+        || path
+            .split('/')
+            .take(2)
+            .any(|part| SEARCH_READ_ENDPOINTS.contains(&part))
 }
 
 /// Best-effort mutation classification without a session. `Some(false)` is a
@@ -524,7 +544,15 @@ pub struct ExecuteOutcome {
     pub error: Option<String>,
     pub truncated: Option<bool>,
     pub truncated_total: Option<u64>,
+    /// Whether the session has a transaction open, when its driver follows it.
+    pub transaction_active: Option<bool>,
 }
+
+/// Statements that an agent sends share the transaction of the user, if any.
+const TRANSACTION_OF_USER: &str =
+    "The user has a transaction open on this connection: only they can end it";
+const TRANSACTION_ALONE: &str =
+    "A transaction has to be sent whole, from BEGIN to COMMIT, in the same query";
 
 #[allow(clippy::too_many_arguments)]
 pub async fn execute(
@@ -550,6 +578,34 @@ pub async fn execute(
 ) -> ExecuteOutcome {
     use tokio::time::{Duration, timeout};
 
+    // Sent as it is, a `BEGIN` would open its transaction on one connection of
+    // the session, and what follows could run on another.
+    let control = match sql_statements {
+        None => sql_safety::transaction_control(driver.driver_id(), query),
+        Some(_) => None,
+    };
+    let control = match control {
+        Some(_) if !driver.supports_transactions_for_session(session).await => None,
+        control => control,
+    };
+    let run_control =
+        async |control| control_session_transaction(driver.as_ref(), session, control, query).await;
+    let touches_transaction = sql_statements.is_none()
+        && driver.supports_transactions()
+        && !matches!(driver.driver_id(), "mongodb" | "documentdb")
+        && sql_safety::touches_transaction(driver.driver_id(), query);
+    let ends_transaction = touches_transaction
+        || context.source.is_agent() && sql_safety::commits_implicitly(driver.driver_id(), query);
+    let refusal = async || {
+        if !ends_transaction || !context.source.is_agent() {
+            None
+        } else if driver.has_open_transaction(session).await == Some(true) {
+            Some(EngineError::not_supported(TRANSACTION_OF_USER))
+        } else {
+            control.map(|_| EngineError::not_supported(TRANSACTION_ALONE))
+        }
+    };
+
     if let Some(sender) = stream_sender {
         let sender = match &masking {
             Some(masking) => mask_stream(Arc::clone(masking), None, sender),
@@ -557,8 +613,25 @@ pub async fn execute(
         };
         let error_sender = sender.clone();
         let start_time = std::time::Instant::now();
-        let execution =
-            driver.execute_stream_in_namespace(session, namespace.clone(), query, query_id, sender);
+        let execution = async {
+            if let Some(error) = refusal().await {
+                return Err(error);
+            }
+            let Some(control) = control else {
+                return driver
+                    .execute_stream_in_namespace(
+                        session,
+                        namespace.clone(),
+                        query,
+                        query_id,
+                        sender,
+                    )
+                    .await;
+            };
+            run_control(control).await?;
+            let _ = sender.send(StreamEvent::Done(0)).await;
+            Ok(())
+        };
 
         let result = if let Some(timeout_value) = effective_timeout {
             match timeout(Duration::from_millis(timeout_value), execution).await {
@@ -587,6 +660,7 @@ pub async fn execute(
                         error: Some(format!("Operation timed out after {}ms", timeout_value)),
                         truncated: None,
                         truncated_total: None,
+                        transaction_active: driver.has_open_transaction(session).await,
                     };
                 }
             }
@@ -595,6 +669,7 @@ pub async fn execute(
         };
 
         let duration_ms = start_time.elapsed().as_micros() as f64 / 1000.0;
+        let transaction_active = driver.has_open_transaction(session).await;
         query_manager.finish(query_id).await;
 
         return match result {
@@ -621,6 +696,7 @@ pub async fn execute(
                     error: None,
                     truncated: None,
                     truncated_total: None,
+                    transaction_active,
                 }
             }
             Err(e) => {
@@ -640,35 +716,62 @@ pub async fn execute(
                     error: Some(e.sanitized_message()),
                     truncated: None,
                     truncated_total: None,
+                    transaction_active,
                 }
             }
         };
     }
 
     let start_time = std::time::Instant::now();
+    // Sent as it is, a transaction that fails midway would stay open on a
+    // connection that other queries use.
+    let sql_statements = match touches_transaction && control.is_none() {
+        true => script_statements(driver.driver_id(), query),
+        false => sql_statements,
+    };
+    let script = match &sql_statements {
+        Some(_) => {
+            Some(Script::start(Arc::clone(&driver), session, namespace.as_ref(), query_id).await)
+        }
+        None => None,
+    };
+    let (script, not_started) = match script {
+        Some(Ok(script)) => (Some(script), None),
+        Some(Err(error)) => (None, Some(error)),
+        None => (None, None),
+    };
     let execution = async {
-        if let Some(statements) = sql_statements {
+        if let Some(error) = not_started {
+            return Err(error);
+        }
+        if let Some(error) = refusal().await {
+            return Err(error);
+        }
+        if let (Some(statements), Some(script)) = (sql_statements, &script) {
             let mut results = Vec::with_capacity(statements.len());
             for (idx, statement) in statements.iter().enumerate() {
-                match driver
-                    .execute_in_namespace(session, namespace.clone(), statement, query_id)
-                    .await
-                {
+                match script.run(namespace.clone(), statement).await {
                     Ok(result) => results.push(result),
                     Err(e) => {
+                        let outcome = match script.abandon().await {
+                            true => "and the transaction was rolled back".to_string(),
+                            false => format!("after {} succeeded", results.len()),
+                        };
                         return Err(EngineError::execution_error(format!(
-                            "Statement {} failed after {} succeeded: {}",
+                            "Statement {} failed {outcome}: {e}",
                             idx + 1,
-                            results.len(),
-                            e
                         )));
                     }
                 }
             }
+            script.finish().await?;
             if results.is_empty() {
                 return Err(EngineError::syntax_error("Empty SQL".to_string()));
             }
             Ok(results)
+        } else if let Some(control) = control {
+            run_control(control).await?;
+            Ok(vec![QueryResult::with_affected_rows(0, 0.0)])
         } else {
             driver
                 .execute_in_namespace(session, namespace.clone(), query, query_id)
@@ -682,6 +785,9 @@ pub async fn execute(
             Ok(res) => res,
             Err(_) => {
                 let _ = driver.cancel(session, Some(query_id)).await;
+                if let Some(script) = &script {
+                    script.abandon().await;
+                }
                 query_manager.finish(query_id).await;
                 crate::metrics::record_timeout();
 
@@ -701,6 +807,7 @@ pub async fn execute(
                     error: Some(format!("Operation timed out after {}ms", timeout_value)),
                     truncated: None,
                     truncated_total: None,
+                    transaction_active: driver.has_open_transaction(session).await,
                 };
             }
         }
@@ -709,6 +816,7 @@ pub async fn execute(
     };
 
     let duration_ms = start_time.elapsed().as_micros() as f64 / 1000.0;
+    let transaction_active = driver.has_open_transaction(session).await;
     let truncate_result = |r: &mut QueryResult| -> (Option<bool>, Option<u64>) {
         if bypass_limits {
             return (None, None);
@@ -765,10 +873,18 @@ pub async fn execute(
                 error: None,
                 truncated,
                 truncated_total,
+                transaction_active,
             }
         }
         Err(e) => {
             crate::metrics::record_query(duration_ms, false);
+
+            // A script may have written before it failed.
+            if is_mutation {
+                if let Some(key) = connection_key {
+                    query_cache.invalidate_connection(key);
+                }
+            }
 
             let exec_result = QueryExecutionResult {
                 success: false,
@@ -786,10 +902,40 @@ pub async fn execute(
                 error: Some(e.sanitized_message()),
                 truncated: None,
                 truncated_total: None,
+                transaction_active,
             }
         }
     };
 
     query_manager.finish(query_id).await;
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_search_mutation;
+
+    #[test]
+    fn a_search_console_script_is_read_as_a_whole() {
+        for read in [
+            "GET /logs/_search",
+            "POST /logs/_search?size=5\n{ \"query\": { \"match_all\": {} } }",
+            "POST /_msearch\n{}\n{ \"size\": 1 }",
+            "GET /a/_search\nHEAD /b",
+            "POST /logs/_async_search?size=0\n{}",
+        ] {
+            assert!(!is_search_mutation(read), "{read}");
+        }
+        for write in [
+            "",
+            "GET /logs/_search\nDELETE /logs",
+            "POST /logs/_doc/_search\n{ \"a\": 1 }",
+            "POST /logs/_delete_by_query?q=_search",
+            "PUT /logs",
+            "POST /_search/../logs/_doc\n{ \"a\": 1 }",
+            "POST /_search/%2E%2e/logs/_doc\n{ \"a\": 1 }",
+        ] {
+            assert!(is_search_mutation(write), "{write}");
+        }
+    }
 }

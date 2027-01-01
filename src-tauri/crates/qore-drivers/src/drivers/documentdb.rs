@@ -125,6 +125,31 @@ impl DataEngine for DocumentDbDriver {
             .await
     }
 
+    async fn execute_in_namespace(
+        &self,
+        session: SessionId,
+        namespace: Option<Namespace>,
+        query: &str,
+        query_id: QueryId,
+    ) -> EngineResult<QueryResult> {
+        self.inner
+            .execute_in_namespace(session, namespace, query, query_id)
+            .await
+    }
+
+    async fn execute_stream_in_namespace(
+        &self,
+        session: SessionId,
+        namespace: Option<Namespace>,
+        query: &str,
+        query_id: QueryId,
+        sender: StreamSender,
+    ) -> EngineResult<()> {
+        self.inner
+            .execute_stream_in_namespace(session, namespace, query, query_id, sender)
+            .await
+    }
+
     async fn execute_stream(
         &self,
         session: SessionId,

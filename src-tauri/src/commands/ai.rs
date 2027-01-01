@@ -7,7 +7,6 @@ use tauri::State;
 
 use crate::SharedState;
 
-#[cfg(not(feature = "pro"))]
 const PRO_REQUIRED: &str = "AI Assistant requires a Pro license.";
 
 #[cfg(not(feature = "pro"))]
@@ -191,6 +190,8 @@ use tauri::{Emitter, Manager};
 use uuid::Uuid;
 
 #[cfg(feature = "pro")]
+use super::license::require_pro;
+#[cfg(feature = "pro")]
 use super::parse_session_id;
 #[cfg(feature = "pro")]
 use crate::ai::context;
@@ -200,7 +201,7 @@ use crate::ai::provider::extract_query_from_response;
 use crate::ai::safety::validate_generated_query;
 #[cfg(feature = "pro")]
 use crate::ai::semantic_memory::{
-    load_semantic_context, save_semantic_context, SemanticContextFile,
+    SemanticContextFile, load_semantic_context, save_semantic_context,
 };
 #[cfg(feature = "pro")]
 use crate::ai::types::{
@@ -211,7 +212,7 @@ use crate::commands::workspace::SharedWorkspaceManager;
 #[cfg(feature = "pro")]
 use crate::engine::types::{ColumnFilter, Namespace};
 #[cfg(feature = "pro")]
-use crate::interceptor::{InterceptorPipeline, TrendFilter};
+use crate::interceptor::{InterceptorPipeline, TrendFilter, normalize_query};
 
 #[cfg(feature = "pro")]
 async fn load_semantic_and_frequent_queries(
@@ -228,21 +229,22 @@ async fn load_semantic_and_frequent_queries(
         None => SemanticContextFile::default(),
     };
 
+    // The history does not tell the connection: without a database to go by,
+    // these could be the queries of another one.
+    if database.is_empty() || database == "default" {
+        return (semantic, Vec::new());
+    }
     let filter = TrendFilter {
         days: 14,
         driver_id: Some(driver_id.to_string()),
-        database: if database.is_empty() || database == "default" {
-            None
-        } else {
-            Some(database.to_string())
-        },
+        database: Some(database.to_string()),
     };
     let frequent_queries = interceptor
         .get_query_trends(&filter, false)
         .unwrap_or_default()
         .into_iter()
         .take(5)
-        .map(|t| t.query_preview)
+        .map(|t| normalize_query(&t.query_preview, driver_id))
         .collect();
 
     (semantic, frequent_queries)
@@ -274,6 +276,7 @@ pub async fn ai_generate_query(
     window: tauri::Window,
     request: AiRequest,
 ) -> Result<(), String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     stream_ai_request(state, window, request).await
 }
 
@@ -284,6 +287,7 @@ pub async fn ai_fix_error(
     window: tauri::Window,
     request: AiRequest,
 ) -> Result<(), String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     stream_ai_request(state, window, request).await
 }
 
@@ -298,6 +302,7 @@ pub async fn ai_explain_result(
     config: AiConfig,
     namespace: Option<Namespace>,
 ) -> Result<AiResponse, String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     let (session_manager, ai_manager, virtual_relations, interceptor) = {
         let s = state.lock().await;
         (
@@ -373,6 +378,7 @@ pub async fn ai_summarize_schema(
     // When set, the summary narrows to that table instead of the namespace.
     table: Option<String>,
 ) -> Result<AiResponse, String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     let (session_manager, ai_manager, virtual_relations, interceptor) = {
         let s = state.lock().await;
         (
@@ -392,7 +398,9 @@ pub async fn ai_summarize_schema(
 
     let ns = namespace.unwrap_or_else(|| Namespace::new("default"));
 
-    let table = table.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    let table = table
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
 
     // The hint drives table prioritisation inside the context builder, so a
     // named table survives the MAX_TABLES cut on a wide schema.
@@ -428,9 +436,13 @@ pub async fn ai_summarize_schema(
         None => "Summarize this database schema in a clear and concise way. Describe the main tables, their purposes, and the relationships between them.".to_string(),
     };
 
-    let (content, tokens_used) =
-        collect_streamed_response(&ai_manager, &config, &schema_ctx.system_prompt, &user_prompt)
-            .await?;
+    let (content, tokens_used) = collect_streamed_response(
+        &ai_manager,
+        &config,
+        &schema_ctx.system_prompt,
+        &user_prompt,
+    )
+    .await?;
 
     Ok(AiResponse {
         request_id: Uuid::new_v4().to_string(),
@@ -458,6 +470,7 @@ pub async fn ai_generate_filters(
     config: AiConfig,
     namespace: Option<Namespace>,
 ) -> Result<Vec<ColumnFilter>, String> {
+    require_pro(&state, PRO_REQUIRED).await?;
     let (session_manager, ai_manager, virtual_relations, interceptor) = {
         let s = state.lock().await;
         (

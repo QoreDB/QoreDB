@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { AppLockCard } from '@/components/AppLock/AppLockCard';
 import { InterceptorSettingsPanel } from '@/components/Interceptor';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DocumentationLink } from '@/components/ui/documentation-link';
@@ -16,6 +17,7 @@ import {
 import type { SecretPolicy } from '@/lib/replay';
 import { getSecretPolicy, setSecretPolicy } from '@/lib/replayPreferences';
 import { getSafetyPolicy, type SafetyPolicy, setSafetyPolicy } from '@/lib/tauri';
+import { isWeb } from '@/lib/transport';
 import { useLicense } from '@/providers/LicenseProvider';
 import { SettingsCard } from '../SettingsCard';
 import { LocalDataCenterCard } from './LocalDataCenterCard';
@@ -88,6 +90,8 @@ export function SecuritySection({ searchQuery }: SecuritySectionProps) {
 
   return (
     <>
+      {!isWeb && <AppLockCard searchQuery={searchQuery} />}
+
       <SettingsCard
         id="safety-policy"
         title={t('settings.safetyPolicy')}

@@ -209,7 +209,9 @@ impl DdlHazard {
             } => {
                 let col = dialect.quote_ident(column);
                 let len_expr = match dialect {
-                    SqlDialect::MySql => format!("CHAR_LENGTH({col})"),
+                    SqlDialect::MySql | SqlDialect::MySqlCompatible => {
+                        format!("CHAR_LENGTH({col})")
+                    }
                     SqlDialect::SqlServer => format!("LEN(CAST({col} AS NVARCHAR(MAX)))"),
                     SqlDialect::Postgres
                     | SqlDialect::Sqlite
@@ -240,7 +242,7 @@ fn qualified_from_name(dialect: &SqlDialect, namespace: &Namespace, raw_table: &
     // An unqualified name resolves like the migration itself does: against the
     // session's search_path / current database, unless a namespace is explicit.
     let explicit = match dialect {
-        SqlDialect::MySql => !namespace.database.is_empty(),
+        SqlDialect::MySql | SqlDialect::MySqlCompatible => !namespace.database.is_empty(),
         SqlDialect::Postgres | SqlDialect::SqlServer => namespace.schema.is_some(),
         SqlDialect::Sqlite | SqlDialect::Snowflake | SqlDialect::BigQuery => false,
     };
@@ -799,7 +801,9 @@ mod tests {
             column: "email".to_string(),
         };
         assert_eq!(
-            hazard.preflight_probe_sql(&SqlDialect::Postgres, &ns).unwrap(),
+            hazard
+                .preflight_probe_sql(&SqlDialect::Postgres, &ns)
+                .unwrap(),
             "SELECT COUNT(*) AS violations FROM \"users\" WHERE \"email\" IS NULL"
         );
         assert_eq!(

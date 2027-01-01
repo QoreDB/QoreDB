@@ -15,13 +15,14 @@ import {
   type QueryFolder,
   type QueryLibraryItem,
 } from '../../lib/query/queryLibrary';
-import type { SavedConnection } from '../../lib/tauri';
+import type { Branch, SavedConnection } from '../../lib/tauri';
 import { commandMatchesQuery } from './commandSearch';
 
 interface GlobalSearchProps {
   isOpen: boolean;
   onClose: () => void;
   onSelect?: (result: SearchResult) => void;
+  branches?: Branch[];
   commands?: CommandItem[];
   features?: CommandItem[];
 }
@@ -56,6 +57,7 @@ export function GlobalSearch({
   isOpen,
   onClose,
   onSelect,
+  branches,
   commands = [],
   features = [],
 }: GlobalSearchProps) {
@@ -64,7 +66,11 @@ export function GlobalSearch({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const { connections } = useSavedConnections(0, isOpen);
+  const { connections: savedConnections } = useSavedConnections(0, isOpen);
+  const connections = useMemo(
+    () => [...savedConnections, ...(branches ?? []).map(branch => branch.connection)],
+    [savedConnections, branches]
+  );
   const [libraryItems, setLibraryItems] = useState<QueryLibraryItem[]>([]);
   const [libraryFolders, setLibraryFolders] = useState<QueryFolder[]>([]);
   const [tipIndex, setTipIndex] = useState(0);

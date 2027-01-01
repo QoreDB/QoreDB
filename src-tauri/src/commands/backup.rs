@@ -6,7 +6,7 @@
 //! ```ts
 //! const tools = await invoke('detect_backup_tools');
 //! await invoke('set_backup_tool_path', { tool: 'pg_dump', path: '/usr/local/bin/pg_dump' });
-//! const outcome = await invoke('start_backup', { options });
+//! const outcome = await invoke('start_backup', { options, connectionId, projectId });
 //! // Listen for live progress: window.listen('backup-progress', cb);
 //! ```
 
@@ -14,15 +14,20 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Deserialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::backup::runner::{ActiveBackups, EventSink};
 use crate::backup::{
-    BackupEvent, BackupFormat, BackupJobOutcome, BackupOptions, BackupTool, BackupToolInfo,
-    RestoreOptions, detect_tool, run_backup, run_duckdb_backup, run_duckdb_restore, run_restore,
+    BLOCKED_BY_POLICY, BackupEvent, BackupFormat, BackupJobOutcome, BackupMode, BackupOptions,
+    BackupTool, BackupToolInfo, BackupToolPaths, CONFIRMATION_REQUIRED, READ_ONLY, RestoreOptions,
+    TOOL_MISSING, detect_tool, run_backup, run_duckdb_backup, run_duckdb_restore, run_restore,
 };
-use crate::vault::VaultStorage;
-use crate::vault::backend::KeyringProvider;
+use crate::commands::connection::resolve_saved_connection;
+use crate::commands::workspace::SharedWorkspaceManager;
+use crate::engine::session_manager::open_network_path;
+use crate::engine::types::ConnectionConfig;
+use crate::interceptor::{Environment, QueryExecutionResult, SafetyAction, map_environment};
+use crate::policy::SafetyPolicy;
 
 /// Event topic emitted on every line of stdout/stderr and on completion.
 const BACKUP_EVENT: &str = "backup-progress";
@@ -121,113 +126,258 @@ fn validate_backup_tool_path(tool: BackupTool, path: &str) -> Result<PathBuf, St
     Ok(canonical)
 }
 
-#[derive(Debug, Deserialize)]
-pub struct StartBackupArgs {
-    pub options: BackupOptions,
+/// Where to connect is not part of the request: host, user, TLS, tunnel and
+/// protections come from the saved connection, never from the caller.
+#[derive(Deserialize)]
+pub struct BackupRequest {
+    pub mode: BackupMode,
+    pub format: BackupFormat,
+    /// Overrides the saved password when set.
+    pub password: Option<String>,
+    /// A sibling of the connection's own database, for servers that list several.
+    pub database: Option<String>,
+    pub tables: Vec<String>,
+    pub output_path: PathBuf,
 }
 
-/// Resolves the stored database password from the vault for a saved connection,
-/// mirroring how `connect_saved_connection` obtains credentials. The plaintext
-/// stays in the backend and is handed straight to the CLI subprocess. Best-effort:
-/// returns `None` when the vault is locked or the credential can't be read, so a
-/// manually-entered password can still take over.
-fn resolve_saved_password(
+/// See [`BackupRequest`].
+#[derive(Deserialize)]
+pub struct RestoreRequest {
+    pub password: Option<String>,
+    pub database: Option<String>,
+    pub input_path: PathBuf,
+    pub format: BackupFormat,
+}
+
+async fn resolve_target(
     app: &AppHandle,
+    state: &State<'_, crate::SharedState>,
+    ws_manager: &State<'_, SharedWorkspaceManager>,
     project_id: &str,
     connection_id: &str,
-) -> Option<String> {
-    let storage_dir = app.path().app_config_dir().ok()?;
-    let storage = VaultStorage::new(project_id, storage_dir, Box::new(KeyringProvider::new()));
-    let creds = storage.get_credentials(connection_id).ok()?;
-    Some(creds.db_password.expose().clone())
+    password: Option<String>,
+    database: Option<String>,
+) -> Result<ConnectionConfig, String> {
+    if state.lock().await.vault_lock.is_locked() {
+        return Err("Vault is locked".to_string());
+    }
+    let (mut config, ..) =
+        resolve_saved_connection(app, ws_manager, project_id, connection_id).await?;
+    if let Some(password) = password.filter(|value| !value.is_empty()) {
+        config.password = password;
+    }
+    if let Some(database) = database.filter(|value| !value.is_empty()) {
+        config.database = Some(database);
+    }
+    Ok(config)
 }
 
-/// Fills `options.password` from the vault when the caller left it empty and
-/// supplied the saved-connection coordinates.
-fn fill_password_from_vault(
-    app: &AppHandle,
-    password: &mut Option<String>,
-    connection_id: Option<String>,
-    project_id: Option<String>,
-) {
-    if password.as_deref().unwrap_or("").is_empty() {
-        if let (Some(cid), Some(pid)) = (connection_id, project_id) {
-            *password = resolve_saved_password(app, &pid, &cid);
-        }
-    }
+fn tool_path(tool: BackupTool, overrides: &BackupToolPaths) -> Result<PathBuf, String> {
+    detect_tool(tool, overrides)
+        .path
+        .ok_or_else(|| format!("{TOOL_MISSING}: {}", tool.binary_name()))
+}
+
+fn is_file_database(config: &ConnectionConfig) -> bool {
+    matches!(config.driver.as_str(), "sqlite" | "duckdb")
 }
 
 /// Spawn the right binary for the given driver, stream events, return the
-/// final outcome. DuckDB short-circuits to the in-process runner since it
-/// ships `EXPORT DATABASE` natively and needs no external binary.
+/// final outcome. DuckDB short-circuits to the driver since it ships
+/// `EXPORT DATABASE` natively and needs no external binary.
 #[tauri::command]
 pub async fn start_backup(
     app: AppHandle,
     state: State<'_, crate::SharedState>,
-    mut options: BackupOptions,
-    connection_id: Option<String>,
-    project_id: Option<String>,
+    ws_manager: State<'_, SharedWorkspaceManager>,
+    options: BackupRequest,
+    connection_id: String,
+    project_id: String,
 ) -> Result<BackupJobOutcome, String> {
-    fill_password_from_vault(&app, &mut options.password, connection_id, project_id);
+    let config = resolve_target(
+        &app,
+        &state,
+        &ws_manager,
+        &project_id,
+        &connection_id,
+        options.password,
+        options.database,
+    )
+    .await?;
+    let options = BackupOptions {
+        config,
+        mode: options.mode,
+        format: options.format,
+        tables: options.tables,
+        stored_code: Vec::new(),
+        output_path: options.output_path,
+    };
 
-    let (overrides, active) = {
+    let (overrides, active, sessions) = {
         let state = state.lock().await;
         (
             Arc::clone(&state.backup_tool_paths),
             Arc::clone(&state.active_backups),
+            Arc::clone(&state.session_manager),
         )
     };
+    let sink: Arc<dyn EventSink> = Arc::new(AppHandleSink { app });
 
-    if options.driver.eq_ignore_ascii_case("duckdb") {
-        let sink: Arc<dyn EventSink> = Arc::new(AppHandleSink { app });
-        return run_duckdb_backup(options, sink, active).await;
+    if options.config.driver == "duckdb" {
+        return run_duckdb_backup(options, sessions, sink, active).await;
     }
 
-    let tool = backup_tool_for_driver(&options.driver, options.format)?;
-    let info = detect_tool(tool, &overrides);
-    let binary = info
-        .path
-        .ok_or_else(|| format!("Binary {} not found in PATH", tool.binary_name()))?;
+    let tool = backup_tool_for_driver(&options.config.driver, options.format)?;
+    let binary = tool_path(tool, &overrides)?;
+    if is_file_database(&options.config) {
+        return run_backup(binary, tool, options, sink, active).await;
+    }
 
-    let redirect = match tool {
-        BackupTool::Sqlite3 => Some(options.output_path.clone()),
-        _ => None,
-    };
+    // Held until the tool has finished: dropping it closes the tunnel.
+    let (config, _network) = open_network_path(&options.config)
+        .await
+        .map_err(|e| e.sanitized_message())?;
+    let options = BackupOptions { config, ..options };
+    run_backup(binary, tool, options, sink, active).await
+}
 
-    let sink: Arc<dyn EventSink> = Arc::new(AppHandleSink { app });
-    run_backup(binary, tool, options, redirect, sink, active).await
+/// A restore runs statements nobody has read: whatever the file holds, it is
+/// treated as a dangerous query.
+fn authorize_restore(
+    config: &ConnectionConfig,
+    policy: &SafetyPolicy,
+    acknowledged: bool,
+) -> Result<(), String> {
+    if config.read_only {
+        return Err(READ_ONLY.to_string());
+    }
+    if map_environment(&config.environment) == Environment::Production {
+        if policy.prod_block_dangerous_sql {
+            return Err(BLOCKED_BY_POLICY.to_string());
+        }
+        if policy.prod_require_confirmation && !acknowledged {
+            return Err(CONFIRMATION_REQUIRED.to_string());
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn start_restore(
     app: AppHandle,
     state: State<'_, crate::SharedState>,
-    mut options: RestoreOptions,
-    connection_id: Option<String>,
-    project_id: Option<String>,
+    ws_manager: State<'_, SharedWorkspaceManager>,
+    options: RestoreRequest,
+    connection_id: String,
+    project_id: String,
+    acknowledged_dangerous: Option<bool>,
+    confirmation_token: Option<String>,
 ) -> Result<BackupJobOutcome, String> {
-    fill_password_from_vault(&app, &mut options.password, connection_id, project_id);
+    // A restore needs no session: its token is bound to the connection instead.
+    let acknowledged = crate::commands::confirmation::acknowledge_dangerous(
+        &state,
+        &connection_id,
+        acknowledged_dangerous,
+        confirmation_token.as_deref(),
+    )
+    .await?;
+    let config = resolve_target(
+        &app,
+        &state,
+        &ws_manager,
+        &project_id,
+        &connection_id,
+        options.password,
+        options.database,
+    )
+    .await?;
 
-    let (overrides, active) = {
+    let (overrides, active, sessions, interceptor, policy, query_cache) = {
         let state = state.lock().await;
         (
             Arc::clone(&state.backup_tool_paths),
             Arc::clone(&state.active_backups),
+            Arc::clone(&state.session_manager),
+            Arc::clone(&state.interceptor),
+            state.policy.clone(),
+            Arc::clone(&state.query_cache),
         )
     };
+    authorize_restore(&config, &policy, acknowledged)?;
 
-    if options.driver.eq_ignore_ascii_case("duckdb") {
+    // The user's own safety rules, and a trace in the audit log.
+    let context = interceptor.build_context(
+        &connection_id,
+        &format!("RESTORE DATABASE FROM '{}'", options.input_path.display()),
+        &config.driver,
+        map_environment(&config.environment),
+        config.read_only,
+        acknowledged,
+        config.database.as_deref(),
+        None,
+        true,
+    );
+    let safety = interceptor.pre_execute(&context);
+    let started = std::time::Instant::now();
+    let result = if safety.allowed {
+        let options = RestoreOptions {
+            config,
+            input_path: options.input_path,
+            format: options.format,
+        };
         let sink: Arc<dyn EventSink> = Arc::new(AppHandleSink { app });
-        return run_duckdb_restore(options, sink, active).await;
+        let result = restore(options, &overrides, Arc::clone(&sessions), sink, active).await;
+        // A restore that failed may have written too.
+        for session in sessions.sessions_of_connection(&connection_id).await {
+            if let Some(key) = sessions.connection_key(session).await {
+                query_cache.invalidate_connection(&key);
+            }
+        }
+        result
+    } else {
+        let code = match safety.action {
+            SafetyAction::RequireConfirmation => CONFIRMATION_REQUIRED,
+            _ => BLOCKED_BY_POLICY,
+        };
+        Err(format!("{code}: {}", safety.message.unwrap_or_default()))
+    };
+    interceptor.post_execute(
+        &context,
+        &QueryExecutionResult {
+            success: result.as_ref().is_ok_and(|outcome| outcome.success),
+            error: result.as_ref().err().cloned(),
+            execution_time_ms: started.elapsed().as_secs_f64() * 1000.0,
+            row_count: None,
+        },
+        !safety.allowed,
+        safety.triggered_rule.as_deref(),
+    );
+    result
+}
+
+async fn restore(
+    options: RestoreOptions,
+    overrides: &BackupToolPaths,
+    sessions: Arc<crate::engine::session_manager::SessionManager>,
+    sink: Arc<dyn EventSink>,
+    active: Arc<ActiveBackups>,
+) -> Result<BackupJobOutcome, String> {
+    if options.config.driver == "duckdb" {
+        return run_duckdb_restore(options, sessions, sink, active).await;
     }
 
-    let tool = restore_tool_for_driver(&options.driver, options.format)?;
-    let info = detect_tool(tool, &overrides);
-    let binary = info
-        .path
-        .ok_or_else(|| format!("Binary {} not found in PATH", tool.binary_name()))?;
+    let tool = restore_tool_for_driver(&options.config.driver, options.format)?;
+    let binary = tool_path(tool, overrides)?;
+    if is_file_database(&options.config) {
+        return run_restore(binary, tool, options, sink, active).await;
+    }
 
-    let sink: Arc<dyn EventSink> = Arc::new(AppHandleSink { app });
+    // Held until the tool has finished: dropping it closes the tunnel.
+    let (config, _network) = open_network_path(&options.config)
+        .await
+        .map_err(|e| e.sanitized_message())?;
+    let options = RestoreOptions { config, ..options };
     run_restore(binary, tool, options, sink, active).await
 }
 
@@ -306,6 +456,45 @@ impl EventSink for AppHandleSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_obeys_the_protections_of_the_connection() {
+        let policy = |block| SafetyPolicy {
+            prod_require_confirmation: true,
+            prod_block_dangerous_sql: block,
+            max_query_duration_ms: None,
+            max_result_rows: None,
+            max_concurrent_queries: None,
+            query_rate_limit_enabled: true,
+        };
+        let connection = |environment: &str, read_only| ConnectionConfig {
+            environment: environment.into(),
+            read_only,
+            ..Default::default()
+        };
+        let restore = |environment, read_only, block, acknowledged| {
+            authorize_restore(
+                &connection(environment, read_only),
+                &policy(block),
+                acknowledged,
+            )
+        };
+
+        assert_eq!(
+            restore("development", true, false, true),
+            Err(READ_ONLY.to_string())
+        );
+        assert_eq!(restore("development", false, false, false), Ok(()));
+        assert_eq!(
+            restore("production", false, false, false),
+            Err(CONFIRMATION_REQUIRED.to_string())
+        );
+        assert_eq!(restore("production", false, false, true), Ok(()));
+        assert_eq!(
+            restore("production", false, true, true),
+            Err(BLOCKED_BY_POLICY.to_string())
+        );
+    }
 
     #[test]
     fn wire_compatible_drivers_select_their_protocol_tools() {

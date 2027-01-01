@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use qore_core::SessionId;
+use qore_core::{QueryId, SessionId};
 use qore_service::vault::VaultStorage;
 use qore_service::vault::backend::default_provider;
 
@@ -17,6 +17,30 @@ pub fn parse_session(session_id: &str) -> Result<SessionId, String> {
     Uuid::parse_str(session_id)
         .map(SessionId)
         .map_err(|_| "invalid session id".to_string())
+}
+
+/// A `SELECT` in DuckDB reads the files of this server, and the URLs it reaches:
+/// more than the right to read a database gives.
+async fn close_local_files(state: &AppState, session: SessionId) -> Result<(), String> {
+    let driver = state
+        .ctx
+        .session_manager
+        .get_driver(session)
+        .await
+        .map_err(|e| e.sanitized_message())?;
+    if driver.driver_id() != "duckdb" {
+        return Ok(());
+    }
+    for sql in [
+        "SET enable_external_access = false",
+        "SET lock_configuration = true",
+    ] {
+        driver
+            .execute(session, sql, QueryId::new())
+            .await
+            .map_err(|e| e.sanitized_message())?;
+    }
+    Ok(())
 }
 
 pub async fn connect_saved(
@@ -45,5 +69,9 @@ pub async fn connect_saved(
         .set_saved_connection_identity(session, saved.id.clone(), saved.name.clone())
         .await;
     session_manager.set_masking(session, &saved.masking).await;
+    if force_read_only && let Err(e) = close_local_files(state, session).await {
+        let _ = session_manager.disconnect(session).await;
+        return Err(e);
+    }
     Ok(session)
 }

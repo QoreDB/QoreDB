@@ -183,7 +183,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       {
         title: 'Masked columns stay masked for AI agents',
         description:
-          'A query written by an AI agent could show a masked value under another name, for instance by turning a whole row into text. Such queries are now refused. In the assistant, text is withheld when a query renames or combines a sensitive column. An agent can no longer read files or URLs through DuckDB, nor end your open transaction with a schema change on MySQL.',
+          'A query written by an AI agent could show a masked value under another name. Such queries are now refused. In the assistant, text is withheld when a query renames or combines a sensitive column. An agent can no longer read files or URLs through DuckDB, nor end your open transaction with a schema change on MySQL.',
         type: 'fix',
       },
       {
@@ -440,6 +440,35 @@ export const CHANGELOG: ChangelogEntry[] = [
         title: 'Smaller fixes',
         description:
           'Unreadable settings no longer stop the application at startup, a full local storage no longer reports a finished query as failed, “Save and connect” saves one connection however many attempts it takes, a federation query can be cancelled from the editor, a cancellation that fails says so, errors of the native side keep their message instead of a bare “Error”, the Ctrl+Shift shortcuts of notebooks work, and missing plurals and translations were added.',
+        type: 'fix',
+      },
+      {
+        title: 'Disconnecting asks first',
+        description:
+          'Closing the last tab of a connection, going to a tab of another connection or disconnecting now asks first when a transaction is open or when a query, an import or an export is running.',
+        type: 'fix',
+      },
+      {
+        title: 'Table changes in production',
+        description:
+          'The table designer asks you to confirm on a production connection instead of being refused.',
+        type: 'fix',
+      },
+      {
+        title: 'Scripts on PostgreSQL and MySQL',
+        description:
+          'After an error in a PostgreSQL transaction, ROLLBACK works again. In a transaction, a query that fails shows its own error, not the one of the interrupted transaction. In a MySQL script, ROW_COUNT() describes your last statement.',
+        type: 'fix',
+      },
+      {
+        title: 'Expiry of Redis strings',
+        description: 'Editing the value of a string keeps its time to live.',
+        type: 'fix',
+      },
+      {
+        title: 'Schema migrations say what they delete',
+        description:
+          'A migration warns before it deletes a table or a column with its data, which is also how a renaming appears.',
         type: 'fix',
       },
       {

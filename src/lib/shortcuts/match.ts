@@ -15,7 +15,9 @@ export function chordMatches(event: KeyboardEvent, chord: KeyChord): boolean {
   if (!wantsMod && !wantsCtrl && hasModKey) return false;
   if (wantsCtrl && !event.ctrlKey) return false;
 
-  if (wantsShift !== event.shiftKey) return false;
+  // `?` takes Shift on one keyboard and not on another: it says it already.
+  const isSymbol = chord.key.length === 1 && !/[\p{L}\p{N} ]/u.test(chord.key);
+  if (wantsShift !== event.shiftKey && !(isSymbol && event.shiftKey)) return false;
   if (wantsAlt !== event.altKey) return false;
 
   return normalizeKey(event.key) === normalizeKey(chord.key);

@@ -18,3 +18,12 @@ export function beginSessionWork(sessionId: string): () => void {
 export function isSessionWorking(sessionId: string): boolean {
   return running.has(sessionId);
 }
+
+export async function whileWorking<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+  const endWork = beginSessionWork(sessionId);
+  try {
+    return await work();
+  } finally {
+    endWork();
+  }
+}

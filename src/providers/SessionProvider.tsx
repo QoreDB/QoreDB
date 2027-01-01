@@ -28,6 +28,7 @@ import { UI_EVENT_CONNECTIONS_CHANGED, UI_EVENT_WORKSPACE_CHANGED } from '@/lib/
 import { notify } from '@/lib/notify';
 import { isOnboardingCompleted } from '@/lib/onboardingState';
 import { isSessionWorking } from '@/lib/sessionActivity';
+import { confirmSessionEnd } from '@/lib/sessionEnd';
 import {
   handleCloseConnectionModal as closeConnectionModal,
   setSettingsOpen,
@@ -469,6 +470,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (targetTabId) setActiveTabIdAction(targetTabId);
         return true;
       }
+      if (!(await confirmSessionEnd(sessionId, t))) return false;
       try {
         const connection =
           savedConnections.find(c => c.id === connectionId) ??

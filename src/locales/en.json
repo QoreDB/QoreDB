@@ -1809,7 +1809,11 @@
     "session": "Session",
     "noSession": "No active session",
     "transactionActive": "Transaction active",
-    "transactionStatements": "{{count}} statement(s) pending"
+    "transactionStatements": "{{count}} statement(s) pending",
+    "disconnectTitle": "Disconnect?",
+    "disconnectConfirm": "Disconnect",
+    "disconnectTransaction": "A transaction is open on this connection. Its changes will be lost.",
+    "disconnectWorking": "A query, an import or an export is still running on this connection. It will be interrupted."
   },
   "help": {
     "keepResults": "When enabled, previous query results are preserved in separate tabs below the editor. Useful for comparing results across multiple queries.",
@@ -2872,7 +2876,7 @@
         "audit_advanced": {
           "title": "Advanced audit log",
           "description": "Every query and change run from QoreDB, kept searchable.",
-          "bullet1": "Unlimited history (Core caps at 50 entries)",
+          "bullet1": "Find every run of the same query",
           "bullet2": "Filter by environment, status and text",
           "bullet3": "Export to CSV or JSON"
         },
@@ -3518,7 +3522,8 @@
         "keyChanged": "its key changed, and its masked values would be lost",
         "referenced": "other rows of the original still reference it",
         "referenceExcluded": "references a row that was left out"
-      }
+      },
+      "maskedLost": "A masked column or table was renamed or replaced. The migration would delete its real values in the original, so it is not offered: make this change directly in the original."
     },
     "errors": {
       "branch_busy": "The branch is in use. Close its tabs or wait for the running query, then try again.",
@@ -3930,7 +3935,7 @@
       "enabledDescription": "Record before/after state for every row you edit, insert or delete.",
       "dataWarning": "When enabled, QoreDB records the before/after values of every row you modify. This data is stored locally on your machine. Adjust retention to match your data policy.",
       "disabled": "Time-Travel is disabled",
-      "disabledDescription": "Enable it in Settings > Data > Time-Travel to start tracking changes.",
+      "disabledDescription": "Enable it in Settings > Privacy > Time-Travel to start tracking changes.",
       "retentionDays": "Retention period (days)",
       "retentionDaysDescription": "How long to keep change history. Set 0 for unlimited.",
       "maxEntries": "Maximum entries",
@@ -4104,6 +4109,9 @@
     },
     "schema": {
       "notWritten": "\"{{table}}\" also has this, which the script does not contain: {{objects}}"
+    },
+    "data": {
+      "deleted": "Deletes \"{{name}}\" and its data. If you renamed it, rename it on the target instead."
     }
   },
   "backup": {

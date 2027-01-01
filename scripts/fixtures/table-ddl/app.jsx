@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '/src/i18n';
 import '/src/index.css';
+import { ConfirmHost } from '/src/components/Guard/ConfirmHost';
 import { AlterTableModal } from '/src/components/Table/AlterTableModal';
 import { CreateTableModal } from '/src/components/Table/CreateTableModal';
 
@@ -27,4 +28,9 @@ function Fixture() {
     <AlterTableModal {...common} tableName={params.get('table') ?? 'orders'} />
   );
 }
-createRoot(document.getElementById('root')).render(<Fixture />);
+createRoot(document.getElementById('root')).render(
+  <>
+    <Fixture />
+    <ConfirmHost />
+  </>
+);

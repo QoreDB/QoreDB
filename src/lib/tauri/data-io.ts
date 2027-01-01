@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { whileWorking } from '@/lib/sessionActivity';
 import { invoke } from '@/lib/transport';
 import { dangerousConfirmationToken } from './confirmation';
 
@@ -50,16 +51,18 @@ export async function importCsv(
   config: CsvImportConfig,
   acknowledgedDangerous?: boolean
 ): Promise<ImportResponse> {
-  return invoke('import_csv', {
-    sessionId,
-    database,
-    schema,
-    table,
-    filePath,
-    config,
-    acknowledgedDangerous,
-    confirmationToken: await dangerousConfirmationToken(sessionId, acknowledgedDangerous),
-  });
+  return whileWorking(sessionId, async () =>
+    invoke('import_csv', {
+      sessionId,
+      database,
+      schema,
+      table,
+      filePath,
+      config,
+      acknowledgedDangerous,
+      confirmationToken: await dangerousConfirmationToken(sessionId, acknowledgedDangerous),
+    })
+  );
 }
 
 export interface ImportSqlError {
@@ -85,15 +88,17 @@ export async function importSql(
   stopOnError: boolean,
   acknowledgedDangerous?: boolean
 ): Promise<ImportSqlResponse> {
-  return invoke('import_sql', {
-    sessionId,
-    database,
-    schema,
-    filePath,
-    stopOnError,
-    acknowledgedDangerous,
-    confirmationToken: await dangerousConfirmationToken(sessionId, acknowledgedDangerous),
-  });
+  return whileWorking(sessionId, async () =>
+    invoke('import_sql', {
+      sessionId,
+      database,
+      schema,
+      filePath,
+      stopOnError,
+      acknowledgedDangerous,
+      confirmationToken: await dangerousConfirmationToken(sessionId, acknowledgedDangerous),
+    })
+  );
 }
 
 export interface SchemaExportOptions {

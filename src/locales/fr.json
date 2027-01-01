@@ -1810,7 +1810,11 @@
     "session": "Session",
     "noSession": "Aucune session active",
     "transactionActive": "Transaction active",
-    "transactionStatements": "{{count}} instruction(s) en attente"
+    "transactionStatements": "{{count}} instruction(s) en attente",
+    "disconnectTitle": "Fermer la connexion ?",
+    "disconnectConfirm": "Fermer",
+    "disconnectTransaction": "Une transaction est ouverte sur cette connexion. Ses modifications seront perdues.",
+    "disconnectWorking": "Une requête, un import ou un export est en cours sur cette connexion. Il sera interrompu."
   },
   "help": {
     "keepResults": "Quand activé, les résultats précédents sont conservés dans des onglets séparés sous l'éditeur. Utile pour comparer les résultats de plusieurs requêtes.",
@@ -2873,7 +2877,7 @@
         "audit_advanced": {
           "title": "Journal d'audit avancé",
           "description": "Toutes les requêtes et modifications lancées depuis QoreDB, faciles à retrouver.",
-          "bullet1": "Historique illimité (Core plafonne à 50 entrées)",
+          "bullet1": "Toutes les exécutions d’une même requête",
           "bullet2": "Filtres par environnement, statut et texte",
           "bullet3": "Export CSV ou JSON"
         },
@@ -3520,7 +3524,8 @@
         "keyChanged": "sa clé a changé, ses valeurs masquées seraient perdues",
         "referenced": "d’autres lignes de l’originale y font encore référence",
         "referenceExcluded": "fait référence à une ligne laissée de côté"
-      }
+      },
+      "maskedLost": "Une colonne ou une table masquée a été renommée ou remplacée. La migration supprimerait ses vraies valeurs dans la base d’origine : elle n’est donc pas proposée. Faites ce changement directement dans la base d’origine."
     },
     "errors": {
       "branch_busy": "La branche est en cours d’utilisation. Fermez ses onglets ou attendez la fin de la requête, puis réessayez.",
@@ -3933,7 +3938,7 @@
       "enabledDescription": "Enregistrer l'état avant/après pour chaque ligne modifiée, insérée ou supprimée.",
       "dataWarning": "Lorsqu'activé, QoreDB enregistre les valeurs avant/après de chaque ligne que vous modifiez. Ces données sont stockées localement. Ajustez la rétention selon votre politique de données.",
       "disabled": "Time-Travel est désactivé",
-      "disabledDescription": "Activez-le dans Paramètres > Données > Time-Travel pour commencer le suivi.",
+      "disabledDescription": "Activez-le dans Paramètres > Confidentialité > Time-Travel pour commencer le suivi.",
       "retentionDays": "Durée de rétention (jours)",
       "retentionDaysDescription": "Durée de conservation de l'historique. 0 = illimité.",
       "maxEntries": "Nombre maximum d'entrées",
@@ -4107,6 +4112,9 @@
     },
     "schema": {
       "notWritten": "« {{table}} » possède aussi ceci, absent du script : {{objects}}"
+    },
+    "data": {
+      "deleted": "Supprime « {{name}} » et ses données. Si vous l’avez renommé, renommez-le plutôt sur la cible."
     }
   },
   "backup": {

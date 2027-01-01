@@ -23,7 +23,7 @@ import {
   toggleSidebar,
   useModalStore,
 } from '@/lib/stores/modalStore';
-import { createNotebookTab, createQueryTab } from '@/lib/tabs';
+import { belongsToAnotherConnection, createNotebookTab, createQueryTab } from '@/lib/tabs';
 import { useSessionContext } from './SessionProvider';
 import { useTabContext } from './TabProvider';
 
@@ -36,7 +36,10 @@ function isTextInputTarget(target: EventTarget | null): boolean {
 
 export function ShortcutProvider({ children }: { children: ReactNode }) {
   const { activeTabId, activeTab, closeTab, openTab, queryDrafts } = useTabContext();
-  const { sessionId } = useSessionContext();
+  const { sessionId, activeConnection } = useSessionContext();
+  // That of another connection means nothing to the session.
+  const isForeignTab =
+    activeTab !== undefined && belongsToAnotherConnection(activeTab, activeConnection?.id);
   const cheatsheetOpen = useModalStore(s => s.cheatsheetOpen);
   const bindings = useShortcutBindings();
 
@@ -88,7 +91,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
         break;
       case 'newQuery':
         if (sessionId) {
-          openTab(createQueryTab(undefined, activeTab?.namespace));
+          openTab(createQueryTab(undefined, isForeignTab ? undefined : activeTab?.namespace));
         }
         break;
       case 'closeTab':
@@ -98,7 +101,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
         setConnectionModalOpen(true);
         break;
       case 'convertToNotebook':
-        if (sessionId && activeTab?.type === 'query') {
+        if (sessionId && activeTab?.type === 'query' && !isForeignTab) {
           const draft = queryDrafts[activeTab.id] ?? '';
           const tab = createNotebookTab(undefined, undefined, draft);
           tab.namespace = activeTab.namespace;

@@ -19,4 +19,14 @@ describe('findShortcut', () => {
       expect(findShortcut(press('b'), SHORTCUT_DEFINITIONS, chosen)?.id).toBe(id);
     }
   });
+
+  it('finds a symbol with or without the Shift that types it', () => {
+    for (const shiftKey of [true, false]) {
+      const event = { key: '?', ctrlKey: false, metaKey: false, altKey: false, shiftKey };
+      const found = findShortcut(event as KeyboardEvent, SHORTCUT_DEFINITIONS, defaults);
+      expect(found?.id).toBe('cheatsheet');
+    }
+    const shifted = { ...press('b'), shiftKey: true };
+    expect(findShortcut(shifted, SHORTCUT_DEFINITIONS, defaults)?.id).not.toBe('toggleSidebar');
+  });
 });

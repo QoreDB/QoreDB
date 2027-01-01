@@ -111,6 +111,7 @@ import { notify } from './lib/notify';
 import { splitContributionId } from './lib/plugins';
 import type { HistoryEntry } from './lib/query/history';
 import type { QueryLibraryItem } from './lib/query/queryLibrary';
+import { confirmSessionEnd } from './lib/sessionEnd';
 import { lockApp, useAppLock } from './lib/stores/appLockStore';
 import { confirmDialog } from './lib/stores/confirmStore';
 import {
@@ -325,13 +326,15 @@ export function AppLayout() {
   const handleCloseTab = useCallback(
     async (tabId: string) => {
       const tab = tabs.find(candidate => candidate.id === tabId);
+      const isLastOfSession =
+        tab?.connectionId !== undefined &&
+        tab.connectionId === activeConnection?.id &&
+        !tabs.some(
+          candidate => candidate.id !== tabId && candidate.connectionId === tab.connectionId
+        );
+      if (isLastOfSession && !(await confirmSessionEnd(sessionId, t))) return;
       const closed = await closeTab(tabId);
-      if (!closed || !tab?.connectionId || tab.connectionId !== activeConnection?.id) return;
-
-      const hasOtherTabForSession = tabs.some(
-        candidate => candidate.id !== tabId && candidate.connectionId === tab.connectionId
-      );
-      if (hasOtherTabForSession) return;
+      if (!closed || !isLastOfSession) return;
 
       const remainingTabs = tabs.filter(candidate => candidate.id !== tabId);
       const closedIndex = tabs.findIndex(candidate => candidate.id === tabId);
@@ -340,14 +343,13 @@ export function AppLayout() {
 
       await disconnectActiveConnection();
     },
-    [activeConnection?.id, closeTab, disconnectActiveConnection, tabs]
+    [activeConnection?.id, closeTab, disconnectActiveConnection, sessionId, t, tabs]
   );
 
-  const handleDisconnect = useCallback(() => {
-    void disconnectActiveConnection().then(disconnected => {
-      if (disconnected) notify.info(t('status.disconnected'));
-    });
-  }, [disconnectActiveConnection, t]);
+  const handleDisconnect = useCallback(async () => {
+    if (!(await confirmSessionEnd(sessionId, t))) return;
+    if (await disconnectActiveConnection()) notify.info(t('status.disconnected'));
+  }, [disconnectActiveConnection, sessionId, t]);
 
   const handleTableSelect = useCallback(
     (
@@ -919,7 +921,7 @@ export function AppLayout() {
             await handleOpenNotebook();
             return;
           case 'cmd_convert_to_notebook':
-            if (sessionId && activeTab?.type === 'query') {
+            if (sessionId && activeTab?.type === 'query' && !isForeignTab) {
               const draft = queryDrafts[activeTab.id] ?? '';
               const nbTab = createNotebookTab(undefined, undefined, draft);
               nbTab.namespace = activeNamespace;

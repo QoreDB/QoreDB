@@ -53,13 +53,15 @@ LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attn
 WHERE n.nspname::text = $1 AND c.relname::text = $2 AND a.attnum > 0 AND NOT a.attisdropped \
 ORDER BY a.attnum";
 
+// CockroachDB sets `connoinherit` on every check: only the definition tells.
 const CONSTRAINTS: &str = "\
 SELECT con.conname::text AS name, con.contype::text AS kind, \
        pg_catalog.pg_get_constraintdef(con.oid) AS definition, \
        con.confupdtype::text AS on_update, con.confdeltype::text AS on_delete, \
        coalesce(con.condeferrable, false) OR NOT coalesce(con.convalidated, true) \
          OR coalesce(con.confmatchtype::text = 'f', false) \
-         OR (con.contype::text = 'c' AND con.connoinherit) AS has_options, \
+         OR (con.contype::text = 'c' \
+             AND pg_catalog.pg_get_constraintdef(con.oid) LIKE '% NO INHERIT') AS has_options, \
        rn.nspname::text AS ref_schema, rc.relname::text AS ref_table, \
        coalesce((SELECT array_agg(a.attname::text ORDER BY k.ord) \
         FROM unnest(con.conkey) WITH ORDINALITY AS k(num, ord) \
@@ -109,7 +111,11 @@ WHERE n.nspname::text = $1 AND c.relname::text = $2";
 
 // The enumerations and domains of the columns, arrays of them included.
 const TYPES: &str = "\
-SELECT DISTINCT pg_catalog.format_type(u.oid, NULL), \
+SELECT DISTINCT \
+       CASE WHEN un.nspname::text NOT IN ('pg_catalog', 'public', 'information_schema') \
+             AND strpos(pg_catalog.format_type(u.oid, NULL), '.') = 0 \
+            THEN pg_catalog.quote_ident(un.nspname::text) || '.' ELSE '' END \
+         || pg_catalog.format_type(u.oid, NULL), \
        CASE u.typtype::text \
          WHEN 'e' THEN (SELECT string_agg(pg_catalog.quote_literal(e.enumlabel::text), ', ' \
                                ORDER BY e.enumsortorder) \
@@ -126,6 +132,7 @@ JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
 JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
 JOIN pg_catalog.pg_type u \
   ON u.oid = CASE WHEN t.typelem <> 0 AND t.typlen = -1 THEN t.typelem ELSE t.oid END \
+JOIN pg_catalog.pg_namespace un ON un.oid = u.typnamespace \
 WHERE n.nspname::text = $1 AND c.relname::text = $2 AND a.attnum > 0 AND NOT a.attisdropped \
   AND u.typtype::text IN ('e', 'd') \
 ORDER BY 1";

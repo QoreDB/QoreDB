@@ -119,13 +119,6 @@ async fn mysql_values(
     ];
     values_survive(driver, session, &namespace, &cases).await;
 
-    let shown = driver
-        .execute(session, "SHOW TABLES", QueryId::new())
-        .await?;
-    assert!(matches!(
-        shown.rows.first().unwrap().values[0],
-        Value::Text(_)
-    ));
     let table = unique_name("exact");
     run(
         driver,
@@ -142,6 +135,13 @@ async fn mysql_values(
     let read = format!("SELECT v FROM {table}");
     let read = driver.execute(session, &read, QueryId::new()).await?;
     assert_eq!(read.columns[0].data_type, "TEXT");
+    let shown = driver
+        .execute(session, "SHOW TABLES", QueryId::new())
+        .await?;
+    assert!(matches!(
+        shown.rows.first().unwrap().values[0],
+        Value::Text(_)
+    ));
     run(driver, session, &format!("DROP TABLE {table}")).await;
     driver.disconnect(session).await
 }

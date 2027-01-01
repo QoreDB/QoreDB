@@ -142,6 +142,7 @@ async fn postgres_describes_what_a_table_declares() -> EngineResult<()> {
         "ALTER TABLE {s}.t ENABLE ROW LEVEL SECURITY",
         "ALTER TABLE {s}.t ADD COLUMN c text COLLATE \"C\"",
         "ALTER TABLE {s}.t ADD EXCLUDE USING btree (pa WITH =)",
+        "ALTER TABLE {s}.t ADD CONSTRAINT alone CHECK (pa < 9) NO INHERIT",
     ];
     assert_eq!(
         describe_postgres(driver.as_ref(), session, &config, &extra).await?,
@@ -159,6 +160,7 @@ async fn postgres_describes_what_a_table_declares() -> EngineResult<()> {
             r#"primary Some(["id"])"#,
             r#"key fk#0 pb -> parent.b delete Some("CASCADE") update Some("SET NULL")"#,
             r#"key fk#1 pa -> parent.a delete Some("CASCADE") update Some("SET NULL")"#,
+            r#"check Some("alone") pa < 9"#,
             r#"check Some("odd name") (pa <> 3) OR (pb IS NULL)"#,
             r#"check Some("t_price_check") price > (0)::numeric"#,
             r#"index expr ["lower(pb::text)", "price"] Some("btree") where None"#,
@@ -170,6 +172,7 @@ async fn postgres_describes_what_a_table_declares() -> EngineResult<()> {
             r#"index t_pkey ["id"] Some("btree") unique primary where None"#,
             r#"comment Some("things")"#,
             "gap RowSecurity t",
+            "gap ConstraintOption alone",
             "gap Constraint t_pa_excl",
             "gap Type NAME.mood",
         ]
@@ -211,6 +214,7 @@ async fn cockroachdb_describes_what_a_table_declares() -> EngineResult<()> {
             r#"index t_code_key ["code"] Some("btree") unique constraint where None"#,
             r#"index t_pkey ["id"] Some("btree") unique primary where None"#,
             r#"comment Some("things")"#,
+            "gap Type NAME.mood",
         ]
     );
     Ok(())

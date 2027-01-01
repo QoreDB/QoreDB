@@ -263,8 +263,19 @@ impl<'a> Changes<'a> {
                 ..Default::default()
             };
             script.add(written, false);
+            if !splits {
+                script.warn(deleted(&table.table_name));
+            }
         }
         for (table, ops, is_lossy) in changes {
+            for op in &ops {
+                match op {
+                    AlterOp::DropColumn { column } if !splits && column.generated.is_none() => {
+                        script.warn(deleted(&format!("{}.{}", table.table_name, column.name)));
+                    }
+                    _ => {}
+                }
+            }
             script.add(alter_table(table, &ops, dialect), is_lossy);
         }
         let (created, crossing) = create_tables(&self.created, dialect);
@@ -336,6 +347,10 @@ impl<'a> LossyColumns<'a> {
 fn drops_any(ops: &[AlterOp], columns: &[String]) -> bool {
     ops.iter()
         .any(|op| matches!(op, AlterOp::DropColumn { column } if columns.contains(&column.name)))
+}
+
+fn deleted(name: &str) -> DdlWarning {
+    DdlWarning::new("data.deleted", &[("name", name)])
 }
 
 fn warn_of_gaps(script: &mut Script, table: &TableDefinition, gaps: &[SchemaGap]) {

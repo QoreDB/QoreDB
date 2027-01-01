@@ -101,8 +101,12 @@ function ReturnScripts({ branchId, name }: BranchReturnPanelProps) {
     }
   }
 
+  const losesMaskedValues = result?.excludedTables.some(({ reason }) => reason === 'maskRenamed');
   const canKeepMigration =
-    result && !result.migration.isEmpty && result.migration.unexpressed.length === 0;
+    result &&
+    !result.migration.isEmpty &&
+    !losesMaskedValues &&
+    result.migration.unexpressed.length === 0;
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
@@ -138,11 +142,13 @@ function ReturnScripts({ branchId, name }: BranchReturnPanelProps) {
             title={t('branches.return.migration')}
             content={result.migration.up}
             emptyMessage={
-              result.migration.unexpressed.length > 0
-                ? t('migrations.generateUnexpressed', {
-                    count: result.migration.unexpressed.length,
-                  })
-                : t('branches.noSchemaChange')
+              losesMaskedValues
+                ? t('branches.return.maskedLost')
+                : result.migration.unexpressed.length > 0
+                  ? t('migrations.generateUnexpressed', {
+                      count: result.migration.unexpressed.length,
+                    })
+                  : t('branches.noSchemaChange')
             }
             isEmpty={!canKeepMigration}
             action={

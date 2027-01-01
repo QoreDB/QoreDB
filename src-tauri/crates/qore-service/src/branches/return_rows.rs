@@ -114,6 +114,8 @@ impl TableChanges {
             .indexes
             .iter()
             .filter(|index| index.is_unique && !index.columns.is_empty())
+            // A partial index does not bind every row.
+            .filter(|index| index.predicate.is_none())
             .filter_map(|index| ranks(index.columns.iter().collect()))
             .collect();
         Self {
@@ -190,6 +192,15 @@ struct Dependents {
 pub(super) struct SettledChanges {
     /// Each table after those that it references.
     pub tables: Vec<TableChanges>,
+}
+
+/// What the source says of the values that the changes bring to a table.
+#[derive(Default)]
+struct Lookup {
+    /// For each link, the values that no row of its parent holds.
+    absent: Vec<HashSet<Vec<Cell>>>,
+    /// For each unique key, the values that a row already holds.
+    taken: Vec<HashSet<Vec<Cell>>>,
 }
 
 impl SettledChanges {
@@ -352,10 +363,115 @@ impl SettledChanges {
         Ok(found)
     }
 
-    /// Holds back what the changes already held back make impossible, or
-    /// destructive: a deletion in the source may cascade.
+    /// The values that the changes bring to these columns, each with whether a
+    /// row of `table` holds it in the source, in `names`.
+    async fn brought(
+        &self,
+        source: &SourceRows,
+        changes: &TableChanges,
+        ranks: &[usize],
+        table: &TableRef,
+        names: &[String],
+    ) -> Result<Vec<(Vec<Cell>, bool)>, ServiceError> {
+        let values: HashSet<Vec<Cell>> = changes
+            .written()
+            .filter_map(|(_, change)| brings(change, ranks))
+            .map(|values| values.into_iter().cloned().collect())
+            .collect();
+        let values: Vec<Vec<Cell>> = values.into_iter().collect();
+        if values.is_empty() {
+            return Ok(Vec::new());
+        }
+        let known = source
+            .tables
+            .iter()
+            .find(|(known, _)| is_same_table(known, table));
+        let Some((known, (_, schema))) = known else {
+            return Ok(values.into_iter().map(|values| (values, false)).collect());
+        };
+        let columns: Option<Vec<DiffColumn>> = names
+            .iter()
+            .map(|name| {
+                let mut columns = schema.columns.iter();
+                let column = columns.find(|column| column.name.eq_ignore_ascii_case(name))?;
+                Some(DiffColumn {
+                    name: column.name.clone(),
+                    data_type: column.data_type.clone(),
+                    added: false,
+                    default_literal: None,
+                })
+            })
+            .collect();
+        // The migration adds them: no row of the source has a value there yet.
+        let Some(columns) = columns else {
+            return Ok(values.into_iter().map(|values| (values, false)).collect());
+        };
+        let key: Vec<String> = columns.iter().map(|column| column.name.clone()).collect();
+        let rows = source
+            .engine()?
+            .read_rows(source.file.session, known, &key, &columns, &values)
+            .await?;
+        Ok(values
+            .into_iter()
+            .zip(rows.iter().map(Option::is_some))
+            .collect())
+    }
+
+    async fn look_up(&self, source: &SourceRows) -> Result<Vec<Lookup>, ServiceError> {
+        let mut found = Vec::with_capacity(self.tables.len());
+        for table in &self.tables {
+            let mut lookup = Lookup::default();
+            for link in &table.links {
+                let brought = self
+                    .brought(
+                        source,
+                        table,
+                        &link.columns,
+                        &link.parent,
+                        &link.parent_columns,
+                    )
+                    .await?;
+                let absent = brought.into_iter().filter(|(_, is_there)| !is_there);
+                lookup
+                    .absent
+                    .push(absent.map(|(values, _)| values).collect());
+            }
+            for unique in &table.uniques {
+                let columns = &table.request.columns;
+                let names: Vec<String> = unique
+                    .iter()
+                    .map(|&rank| columns[rank].name.clone())
+                    .collect();
+                let brought = self
+                    .brought(source, table, unique, &table.request.table, &names)
+                    .await?;
+                let taken = brought.into_iter().filter(|(_, is_there)| *is_there);
+                lookup.taken.push(taken.map(|(values, _)| values).collect());
+            }
+            found.push(lookup);
+        }
+        Ok(found)
+    }
+
+    /// The referenced values that the script itself gives to the source.
+    fn values_given(&self, link: &Link) -> HashSet<Vec<&Cell>> {
+        let Some(parent) = self.position(&link.parent).map(|at| &self.tables[at]) else {
+            return HashSet::new();
+        };
+        let Some(columns) = parent.ranks_of(&link.parent_columns) else {
+            return HashSet::new();
+        };
+        parent
+            .written()
+            .filter_map(|(_, change)| brings(change, &columns))
+            .collect()
+    }
+
+    /// Holds back what the source, or the changes already held back, make
+    /// impossible, or destructive: a deletion in the source may cascade.
     pub async fn hold_back_references(&mut self, source: &SourceRows) -> Result<(), ServiceError> {
         let dependents = self.dependents(source).await?;
+        let lookups = self.look_up(source).await?;
         loop {
             let mut held_back: Vec<(usize, usize, ExclusionReason)> = Vec::new();
             for Dependents { parent, child } in &dependents {
@@ -367,9 +483,31 @@ impl SettledChanges {
                     held_back.push((parent.0, parent.1, ExclusionReason::Referenced));
                 }
             }
-            for (at, table) in self.tables.iter().enumerate() {
-                for link in &table.links {
-                    let missing = self.values_held_back(link);
+            for (at, (table, lookup)) in self.tables.iter().zip(&lookups).enumerate() {
+                for (unique, taken) in table.uniques.iter().zip(&lookup.taken) {
+                    let mut taken: HashSet<Vec<&Cell>> =
+                        taken.iter().map(|values| values.iter().collect()).collect();
+                    for (_, change) in table.written() {
+                        if let Some(freed) = leaves(change, unique) {
+                            taken.remove(&freed);
+                        }
+                    }
+                    held_back.extend(
+                        table
+                            .written()
+                            .filter(|(_, change)| {
+                                brings(change, unique).is_some_and(|values| taken.contains(&values))
+                            })
+                            .map(|(rank, _)| (at, rank, ExclusionReason::KeyTaken)),
+                    );
+                }
+                for (link, absent) in table.links.iter().zip(&lookup.absent) {
+                    let mut missing = self.values_held_back(link);
+                    if !absent.is_empty() {
+                        let given = self.values_given(link);
+                        let absent = absent.iter().map(|values| values.iter().collect());
+                        missing.extend(absent.filter(|values| !given.contains(values)));
+                    }
                     if missing.is_empty() {
                         continue;
                     }

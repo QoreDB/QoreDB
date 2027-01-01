@@ -1119,6 +1119,79 @@ async fn a_script_runs_in_an_order_that_the_constraints_accept() {
 }
 
 #[tokio::test]
+async fn a_script_never_needs_what_the_source_lacks() {
+    for driver in DRIVERS {
+        let bench = Bench::new(
+            driver,
+            "CREATE TABLE owner(code VARCHAR PRIMARY KEY, email VARCHAR);
+             CREATE TABLE keyless(code VARCHAR UNIQUE);
+             CREATE TABLE pet(id INTEGER PRIMARY KEY, owner VARCHAR REFERENCES owner(code),
+                 tag VARCHAR REFERENCES keyless(code), nick VARCHAR UNIQUE);
+             INSERT INTO owner VALUES ('a', 'ann@secret.io'), ('b', 'bob@secret.io');
+             INSERT INTO pet VALUES (1, 'a', NULL, 'rex')",
+        )
+        .await;
+        let branch = bench.create("Parents").await;
+        bench
+            .change(
+                &branch,
+                "INSERT INTO keyless VALUES ('new');
+                 INSERT INTO pet VALUES (2, 'b', NULL, 'gone');
+                 INSERT INTO pet VALUES (3, 'a', 'new', 'untracked');
+                 INSERT INTO pet VALUES (4, 'a', NULL, 'taken');
+                 INSERT INTO pet VALUES (5, 'a', NULL, 'fine')",
+            )
+            .await;
+        bench
+            .run(
+                &bench.source_path(),
+                "DELETE FROM owner WHERE code = 'b'; INSERT INTO pet VALUES (9, 'a', NULL, 'taken')",
+            )
+            .await;
+        let read = "SELECT string_agg(id || nick, ',' ORDER BY id) FROM pet";
+        let (script, pets) = applied(&bench, &branch, read).await;
+        assert_eq!(pets, "1rex,5fine,9taken", "{driver}");
+        assert_eq!(
+            reasons(&script),
+            [
+                ("pet:2".into(), ExclusionReason::ReferenceExcluded),
+                ("pet:3".into(), ExclusionReason::ReferenceExcluded),
+                ("pet:4".into(), ExclusionReason::KeyTaken),
+            ],
+            "{driver}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_migration_says_what_it_deletes() {
+    for driver in DRIVERS {
+        let bench = Bench::new(
+            driver,
+            "CREATE TABLE t(id INTEGER PRIMARY KEY, label VARCHAR);
+             CREATE TABLE old(id INTEGER PRIMARY KEY)",
+        )
+        .await;
+        let branch = bench.create("Renamed").await;
+        bench
+            .change(
+                &branch,
+                "ALTER TABLE t RENAME COLUMN label TO title; ALTER TABLE old RENAME TO fresh",
+            )
+            .await;
+        let script = returned(&bench, &branch).await;
+        let deleted: Vec<&str> = script
+            .migration
+            .warnings
+            .iter()
+            .filter(|warning| warning.code == "data.deleted")
+            .map(|warning| warning.params["name"].as_str())
+            .collect();
+        assert_eq!(deleted, ["old", "t.label"], "{driver}");
+    }
+}
+
+#[tokio::test]
 async fn triggers_and_virtual_tables_are_reported() {
     let bench = Bench::new(
         "sqlite",

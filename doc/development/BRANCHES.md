@@ -82,7 +82,11 @@ them together. Before anything is written:
 - A deletion stays out while a row of the original that the script does not remove or
   move first still references it. It could otherwise cascade to rows that the branch
   never saw.
-- A row that references an excluded one is excluded too.
+- A row that references an excluded one is excluded too, as is one that references a
+  row that the original no longer has, or never had.
+- A row that takes a unique value now used in the original stays out.
+- A migration that would drop a masked column, renamed or replaced in the branch, is not
+  offered: the real values would go with it.
 
 The statements are then sorted by foreign keys and unique values, row by row. The
 SQLite script is a transaction. The DuckDB one is not, because DuckDB refuses to use
@@ -94,11 +98,13 @@ already made. The interface lists the tables concerned.
 
 ## Known limits
 
+- A renamed column reads as a removal and an addition: the migration drops the first
+  with its data, and says so.
 - A short number or an emptied column copied by hand cannot be told from a real value.
   The interface asks the user to check the script.
 - While it copies a large database, SQLite may write original values to its own
-  temporary files, deleted when the copy ends. DuckDB does it in the directory of the
-  branch being created, and they are deleted before the branch exists.
+  temporary files, deleted when the copy ends. DuckDB does it in its temporary
+  directory, `<file>.tmp` beside the source unless the session set another.
 - Reading a SQLite database in WAL mode may leave its empty `-wal` and `-shm` files
   beside it, as with any reader.
 

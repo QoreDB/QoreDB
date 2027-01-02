@@ -79,7 +79,7 @@ duckdb = "1.10505"
 
 [package]
 name = "qoredb"
-version = "0.1.44"
+version = "0.1.45"
 description = "Next gen DB Client"
 authors = ["Raphaël Plassart <raphael.plassart@gmail.com>"]
 edition = "2024"

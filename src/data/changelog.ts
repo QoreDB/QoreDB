@@ -21,7 +21,7 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     version: '0.1.45',
-    date: '2026-12-28',
+    date: '2027-01-01',
     items: [
       {
         title: 'Local branches of SQLite and DuckDB databases',
